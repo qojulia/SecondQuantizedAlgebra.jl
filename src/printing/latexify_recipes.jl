@@ -203,5 +203,6 @@ end
 
 const QLaTeX = Union{QField, Coeff, SuperOperator, SuperExpr, Lindbladian}
 Base.show(io::IO, ::MIME"text/latex", x::QLaTeX) = write(io, latex_string(latexify(x)))
+Base.show(io::IO, ::MIME"text/markdown", x::QLaTeX) = show(io, MIME"text/latex"(), x)
 Base.show(io::IO, ::MIME"text/latex", x::AbstractArray{<:QLaTeX}) =
     print(io, "\$\$ ", latex_string(latexify(x; env = :raw)), " \$\$")
