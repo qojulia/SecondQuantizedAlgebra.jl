@@ -63,7 +63,10 @@ makedocs(;
     modules = SecondQuantizedAlgebra,
     format = Documenter.HTML(;
         canonical = "https://qojulia.github.io/SecondQuantizedAlgebra.jl",
-        assets = [asset("assets/favicon.ico"; class = :ico, islocal = true)],
+        assets = [
+            asset("assets/favicon.ico"; class = :ico, islocal = true),
+            "assets/math.css",
+        ],
     ),
     pages = pages,
     plugins = [bib, CodeBlocks(), LandingPage(), links],
