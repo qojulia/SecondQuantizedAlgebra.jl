@@ -1,4 +1,5 @@
 using SecondQuantizedAlgebra
+using SecondQuantizedAlgebra: coefficient_terms
 using Symbolics: Symbolics, @variables, Num
 using SymbolicUtils: SymbolicUtils
 using Test
@@ -382,18 +383,21 @@ import SecondQuantizedAlgebra: Coeff, CNum, to_cnum, to_num, Monomial, ExactComp
         @variables g k
         roundtrip(e) = isequal(get_prefactor(e) * a, e)
 
-        # Radicals lower to one grouped root per exponent and rebuild the same coefficient.
+        # Exact radicals survive lowering and rebuild the original coefficient.
         six = sqrt(Num(2)) * sqrt(Num(3)) * a
-        @test string(real(get_prefactor(six))) == "sqrt(6)"
+        @test Set(only(coefficient_terms(real(get_prefactor(six)))).powers) ==
+            Set([Num(2) => 1 // 2, Num(3) => 1 // 2])
         @test roundtrip(six)
         mixed = sqrt(Num(2)) * cbrt(Num(9)) * a
-        @test string(real(get_prefactor(mixed))) == "(3^(2//3))*sqrt(2)"
+        @test Set(only(coefficient_terms(real(get_prefactor(mixed)))).powers) ==
+            Set([Num(2) => 1 // 2, Num(3) => 2 // 3])
         @test roundtrip(mixed)
 
         # Two radical primes whose product exceeds Int stay separate roots.
         p, q = 4294967291, 4294967279
         wide = sqrt(Num(p)) * sqrt(Num(q)) * a
-        @test string(real(get_prefactor(wide))) == "sqrt($p)*sqrt($q)"
+        @test Set(only(coefficient_terms(real(get_prefactor(wide)))).powers) ==
+            Set([Num(p) => 1 // 2, Num(q) => 1 // 2])
         @test roundtrip(wide)
         @test get_prefactor(wide * wide) == big(p) * q
 
