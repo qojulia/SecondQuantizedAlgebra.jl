@@ -270,6 +270,7 @@ adf = af'
 
     @testset "MIME text/latex" begin
         @test repr(MIME"text/latex"(), af) == latexify(af)
+        @test repr(MIME"text/markdown"(), af) == repr(MIME"text/latex"(), af)
         @test repr(MIME"text/latex"(), adf) == latexify(adf)
         @test repr(MIME"text/latex"(), af * adf) == latexify(af * adf)
         @test repr(MIME"text/latex"(), af + adf) == latexify(af + adf)
