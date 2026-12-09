@@ -1,11 +1,3 @@
-"""
-    map_args(f, q::QExpr, coeff = q.coeff, args...; kwargs...)
-
-`q` with each argument `x` replaced by `f(x, args...; kwargs...)` and its coefficient by
-`coeff`. `f` must reach its `QAdd` and `QExpr` arguments through different methods, as a
-generic function does and a closure does not: inference widens a method that a recursion
-calls with both, and the widened `QAdd` loses its algebras.
-"""
 function map_args(f::F, q::QExpr{A}, coeff::CNum = q.coeff, args...; kwargs...)::QExpr{A} where {F, A}
     q.kind == QEXPR_ADD || q.kind == QEXPR_MUL ||
         return qexpr_scale(qexpr_call(q.kind, f(only(q.args), args...; kwargs...)), coeff)

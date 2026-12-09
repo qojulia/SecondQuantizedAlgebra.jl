@@ -5,15 +5,16 @@ Supertype of an operator algebra: a set of operator kinds that act on one site, 
 for reordering, multiplying and adjoining them.
 
 An algebra is a singleton type with a one-byte [`algebra_id`](@ref); its kinds are the
-[`OpKind`](@ref)s with that id in their high byte. Its rules are methods of [`adjoint_rule`](@ref), [`is_ordered`](@ref), [`commute_rule`](@ref),
-[`reduce_rule`](@ref), [`reduces`](@ref), [`is_odd`](@ref), [`named_sites`](@ref), [`show_rule`](@ref) and
+[`OpKind`](@ref)s with that id in their high byte. Its rules are methods of
+[`adjoint_rule`](@ref), [`is_ordered`](@ref), [`commute_rule`](@ref), [`reduce_rule`](@ref),
+[`reduces`](@ref), [`is_odd`](@ref), [`named_sites`](@ref), [`show_rule`](@ref) and
 [`latex_rule`](@ref); each has a default, so an algebra defines only the rules that differ.
 Two operators interact through these rules only when they belong to the same algebra and
 provably act on the same site. Operators on different sites commute, or anticommute when
 both are odd.
 
-The built-in algebras are `FockAlgebra`, `TransitionAlgebra`, `PauliAlgebra`, `SpinAlgebra`,
-`PhaseSpaceAlgebra` and `CollectiveAlgebra`, together [`BuiltinAlgebras`](@ref).
+The algebras of the bosonic, transition, Pauli, spin, phase-space and collective transition
+operators are built in, together [`BuiltinAlgebras`](@ref).
 
 See also [`OpKind`](@ref), [`algebra_id`](@ref).
 """
@@ -25,6 +26,8 @@ abstract type OpAlgebra end
 Identifier of the algebra `alg`, the high byte of each of its [`OpKind`](@ref)s. Every
 algebra must define it. The built-in algebras use ids below `0x10`, and the algebras that
 meet in one expression must have distinct ids.
+
+See also [`OpAlgebra`](@ref), [`OpKind`](@ref).
 """
 function algebra_id end
 
@@ -32,6 +35,8 @@ function algebra_id end
     adjoint_rule(alg::OpAlgebra, o::Op) -> Op
 
 Adjoint of the operator `o` of the algebra `alg`. Defaults to `o`, a Hermitian operator.
+
+See also [`with_kind`](@ref), [`OpAlgebra`](@ref).
 """
 adjoint_rule(::OpAlgebra, o::Op) = o
 
@@ -41,6 +46,8 @@ adjoint_rule(::OpAlgebra, o::Op) = o
 Whether the product `a * b` of two operators of the algebra `alg` on the same site is in
 canonical order. When it is not, [`commute_rule`](@ref) gives the reordered form. Defaults
 to `true`.
+
+See also [`commute_rule`](@ref), [`OpAlgebra`](@ref).
 """
 is_ordered(::OpAlgebra, ::Op, ::Op) = true
 
@@ -49,8 +56,10 @@ is_ordered(::OpAlgebra, ::Op, ::Op) = true
 
 Reordering of a product `a * b` of two operators of the algebra `alg` on the same site that
 [`is_ordered`](@ref) rejects, as ``ab = s\\,ba + c_1 r_1 + c_2 r_2``. The sign `s` is `1` for
-a commutator and `-1` for an anticommutator; `c1` and `c2` are `CNum`s, and the residuals
-`r1` and `r2` are operators when `n == 1` and the identity when `n == 0`.
+a commutator and `-1` for an anticommutator; `c1` and `c2` are [`Coeff`](@ref)s, and the
+residuals `r1` and `r2` are operators when `n == 1` and the identity when `n == 0`.
+
+See also [`is_ordered`](@ref), [`is_odd`](@ref).
 """
 commute_rule(::OpAlgebra, a::Op, ::Op) = (1, CNUM_ZERO, a, CNUM_ZERO, a, 0)
 
@@ -58,8 +67,10 @@ commute_rule(::OpAlgebra, a::Op, ::Op) = (1, CNUM_ZERO, a, CNUM_ZERO, a, 0)
     reduce_rule(alg::OpAlgebra, a::Op, b::Op) -> (kind::ReduceKind, op::Op, factor)
 
 Product `a * b` of two operators of the algebra `alg` on the same site as a single operator
-`op * factor` (`OpReduction`) or a scalar `factor` (`ScalarReduction`). Algebras whose
-products do not contract return `NoReduction`, the default.
+`op * factor` (`OpReduction`) or a scalar `factor` (`ScalarReduction`), with `factor` a
+[`Coeff`](@ref). Algebras whose products do not contract return `NoReduction`, the default.
+
+See also [`reduces`](@ref), [`ReduceKind`](@ref).
 """
 reduce_rule(::OpAlgebra, a::Op, ::Op) = (NoReduction, a, CNUM_ZERO)
 
@@ -68,6 +79,8 @@ reduce_rule(::OpAlgebra, a::Op, ::Op) = (NoReduction, a, CNUM_ZERO)
 
 Whether products in the algebra `alg` contract, so that [`reduce_rule`](@ref) is consulted.
 Defaults to `false`; an algebra that defines `reduce_rule` sets it to `true`.
+
+See also [`reduce_rule`](@ref).
 """
 reduces(::OpAlgebra) = false
 
@@ -76,6 +89,8 @@ reduces(::OpAlgebra) = false
 
 Whether `o` is odd under the grading of the algebra `alg`. Two odd operators on different sites
 anticommute; fermionic operators are odd. Defaults to `false`.
+
+See also [`commute_rule`](@ref).
 """
 is_odd(::OpAlgebra, ::Op) = false
 
@@ -85,6 +100,8 @@ is_odd(::OpAlgebra, ::Op) = false
 Whether the name of an operator of the algebra `alg` is part of its site. Defaults to `true`.
 Quadratures are `false`: `x` and `p` of one subsystem act on the same site whatever their
 names.
+
+See also [`OpAlgebra`](@ref).
 """
 named_sites(::OpAlgebra) = true
 
@@ -93,6 +110,8 @@ named_sites(::OpAlgebra) = true
 
 Print the decoration of `o` after its name and index, such as `'` for a creation operator.
 Defaults to nothing.
+
+See also [`latex_rule`](@ref).
 """
 show_rule(::OpAlgebra, ::IO, ::Op) = nothing
 
@@ -100,16 +119,11 @@ show_rule(::OpAlgebra, ::IO, ::Op) = nothing
     latex_rule(alg::OpAlgebra, o::Op, name::String, suffix::String) -> String
 
 LaTeX of `o`, given its rendered `name` and index `suffix`. Defaults to a hat over the name.
+
+See also [`show_rule`](@ref).
 """
 latex_rule(::OpAlgebra, ::Op, name::String, suffix::String) = "\\hat{$(name)}$(suffix)"
 
-"""
-    algebra_members(::Type{G}) -> Type
-
-Union of the algebras that the group `G` stands for, or `G` itself for a single algebra. A
-group keeps the parameter `A` of an expression a short union: inference widens types whose
-parameter is a union of more than a few members.
-"""
 algebra_members(::Type{T}) where {T} = T
 
 @inline function owns(::Type{U}, k::OpKind) where {U}
@@ -119,14 +133,6 @@ algebra_members(::Type{T}) where {T} = T
     return kind_algebra(k) === algebra_id(U())
 end
 
-"""
-    with_algebra(f, ::Type{U}, k::OpKind)
-
-Call `f(alg)` with the instance `alg` of the algebra in the union `U` that owns the kind `k`.
-The union and its groups are walked at compile time, so each call site compiles to a switch
-on the algebra id. The kind of an `Op{U}` always belongs to `U`, so the last algebra needs
-no test, and a rule that is the same for every algebra folds to a constant.
-"""
 @inline function with_algebra(f::F, ::Type{U}, k::OpKind) where {F, U}
     if U isa Union
         owns(U.a, k) && return with_algebra(f, U.a, k)
@@ -157,6 +163,8 @@ algebra_id(::CollectiveAlgebra) = 0x05
 The built-in [`OpAlgebra`](@ref)s as one type, the parameter of every built-in operator.
 Every expression can hold their operators, so the parameter of an expression with an added
 algebra `X` is `Union{BuiltinAlgebras, X}`.
+
+See also [`OpAlgebra`](@ref), [`algebras`](@ref).
 """
 struct BuiltinAlgebras end
 
@@ -196,6 +204,8 @@ algebras(::Type{Op{A}}) where {A} = A
 Union of the [`OpAlgebra`](@ref)s of the operators that act on a Hilbert space of type `H`,
 always including [`BuiltinAlgebras`](@ref). A package that adds a Hilbert space for a new
 algebra extends it.
+
+See also [`algebras`](@ref).
 """
 space_algebras(::Type{<:HilbertSpace}) = BuiltinAlgebras
 space_algebras(::Type{ProductSpace{T}}) where {T} = product_algebras(T)

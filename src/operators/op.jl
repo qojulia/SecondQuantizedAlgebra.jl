@@ -1,7 +1,7 @@
 """
     OpKind(algebra::UInt8, role::UInt8)
 
-Kind of an operator, as returned by [`optype`](@ref): an isbits 16-bit code whose high byte
+Kind of an operator, as returned by [`optype`](@ref): a 16-bit code whose high byte
 is the [`algebra_id`](@ref) of its [`OpAlgebra`](@ref) and whose low byte numbers the kind
 within that algebra.
 
@@ -322,6 +322,8 @@ rename(o::Op, name::AbstractString) = name_must_be_symbol(name)
 
 The operator `o` with its kind replaced by `kind`, on the same site and with the same name and
 index. An [`adjoint_rule`](@ref) that swaps two kinds uses it.
+
+See also [`OpKind`](@ref), [`optype`](@ref).
 """
 with_kind(o::Op, kind::OpKind) =
     Op{algebras(o)}(kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)

@@ -153,25 +153,12 @@ end
 
 average_leaf(op::QField) = SymbolicUtils.Term{SymbolicUtils.SymReal}(sym_average, QField[op]; type = avg_symtype(op))
 
-"""
-    with_operand(f, x)
-
-`f(x)` for an operator or sum `x` read back from a symbolic expression, which stores it
-without its type. Built-in operands take a static path; an operand of an added algebra is
-dispatched at run time in [`erased_call`](@ref).
-"""
 @inline function with_operand(f::F, @nospecialize(x)) where {F}
     x isa Op{BuiltinAlgebras} && return f(x)
     x isa QAdd{BuiltinAlgebras} && return f(x)
     return erased_call(f, x)
 end
 
-"""
-    erased_call(f, x)
-
-`f(x)` dispatched at run time, for a value whose algebra a symbolic expression does not
-record. It is the only runtime dispatch on the paths of operators of added algebras.
-"""
 @noinline erased_call(f::F, @nospecialize(x)) where {F} = f(x)
 
 const BuiltinOperand = Union{Op{BuiltinAlgebras}, QAdd{BuiltinAlgebras}, QExpr{BuiltinAlgebras}}

@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased]
+## [v0.16.0]
 
 ### Added
 
@@ -411,5 +411,6 @@ The final `2` in `Transition` selects the atom's subsystem in `h`, not its level
 [v0.13.0]: https://github.com/qojulia/SecondQuantizedAlgebra.jl/releases/tag/v0.13.0
 [v0.14.0]: https://github.com/qojulia/SecondQuantizedAlgebra.jl/releases/tag/v0.14.0
 [v0.15.0]: https://github.com/qojulia/SecondQuantizedAlgebra.jl/releases/tag/v0.15.0
+[v0.16.0]: https://github.com/qojulia/SecondQuantizedAlgebra.jl/releases/tag/v0.16.0
 [#156]: https://github.com/qojulia/SecondQuantizedAlgebra.jl/issues/156
 [#291]: https://github.com/qojulia/SecondQuantizedAlgebra.jl/issues/291

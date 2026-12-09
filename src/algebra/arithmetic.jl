@@ -108,13 +108,6 @@ function merge_into!(d::QTermDict{A}, r::QAdd{A}) where {A}
     return r.indices
 end
 
-"""
-    with_algebras(::Type{A}, x)
-
-`x` with its operators retagged to the algebra union `A`, a superset of `algebras(x)`.
-Expressions built with different algebra unions meet through it, in the generic methods of
-`+`, `*` and `commutator`.
-"""
 with_algebras(::Type{A}, x::Op) where {A} = retag(A, x)
 with_algebras(::Type{A}, x::QAdd{A}) where {A} = x
 function with_algebras(::Type{A}, x::QAdd) where {A}
