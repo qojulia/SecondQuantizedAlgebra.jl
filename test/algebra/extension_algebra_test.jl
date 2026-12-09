@@ -76,6 +76,7 @@ SQA.latex_rule(::FermionAlgebra, o::Op, name::String, suffix::String) =
         @inferred c' * c * c'
         @test @allocations(SQA.op_is_odd(c)) == 0
         @test SQA.op_is_odd(c) && !SQA.op_is_odd(Destroy(FockSpace(:a), :a))
+        @test_throws ArgumentError Op{BuiltinAlgebras}(F_DESTROY, :w, 1)
     end
 
     @testset "presentation" begin

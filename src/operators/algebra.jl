@@ -180,13 +180,17 @@ Op(kind::OpKind, args...) = Op{BuiltinAlgebras}(kind, args...)
     Op{A}(kind::OpKind, name::Symbol, subsystem::Int)
 
 Operator of the kind `kind` named `name` on factor `subsystem`, for an algebra added by a
-package. `A` must contain the algebra of `kind`; this is not checked, and an operator whose
-kind is outside `A` silently follows the rules of another algebra in `A`.
+package. Throws an `ArgumentError` when no algebra in `A` owns `kind`.
 
 See also [`space_algebras`](@ref), [`with_kind`](@ref).
 """
-Op{A}(kind::OpKind, name::Symbol, subsystem::Int) where {A} =
-    Op{A}(kind, name_id(name), Int32(subsystem), NO_INDEX, Int32(0), Int32(0), Int32(0), Int32(0))
+function Op{A}(kind::OpKind, name::Symbol, subsystem::Int) where {A}
+    owns(A, kind) || foreign_kind_error(A, kind)
+    return Op{A}(kind, name_id(name), Int32(subsystem), NO_INDEX, Int32(0), Int32(0), Int32(0), Int32(0))
+end
+
+@noinline foreign_kind_error(::Type{A}, kind::OpKind) where {A} =
+    throw(ArgumentError("no algebra in $A owns the kind $kind"))
 
 """
     algebras(x) -> Type

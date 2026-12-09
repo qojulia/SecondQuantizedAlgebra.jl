@@ -99,10 +99,8 @@ c * c', d * c, c * c
 
 A built-in operator carries `BuiltinAlgebras`, which every union contains, so it combines with a fermion and the result carries the larger union. An average stores its operator without the type, so reading back an operator of an added algebra costs one runtime dispatch, and the first expression with a new union compiles the pipeline for it. Numeric conversion of odd operators needs a Jordan-Wigner string and is not provided.
 
-!!! warning "Algebra ids and kinds are not checked"
-    Rules are found from the algebra byte of a kind alone, so two mistakes give wrong results without an error.
-    - Two algebras with the same id in one expression: the operators of one follow the rules of the other. The ids `0x00` to `0x0f` are reserved for the built-in algebras. There is no registry, so a package should state its id in its documentation; two added algebras can meet only when their ids differ.
-    - An `Op{A}` whose kind belongs to no algebra in `A`: it follows the rules of another algebra in `A`. Build operators with the [`space_algebras`](@ref) of their Hilbert space, as `FDestroy` does above.
+!!! warning "Algebra ids are not checked"
+    Rules are found from the algebra byte of a kind alone, so two algebras with the same id in one expression give wrong results without an error: the operators of one follow the rules of the other. The ids `0x00` to `0x0f` are reserved for the built-in algebras. There is no registry, so a package should state its id in its documentation; two added algebras can meet only when their ids differ.
 
 ```@docs
 OpAlgebra
