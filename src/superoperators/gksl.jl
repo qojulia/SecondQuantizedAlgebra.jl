@@ -269,14 +269,15 @@ function independent_basis(candidates::AbstractVector)
             ArgumentError("a jump-basis candidate must be an operator or a polynomial, got $(typeof(candidate))")
         )
     end
-    all(c -> c isa Union{Op{BuiltinAlgebras}, QAdd{BuiltinAlgebras}}, candidates) || return erased_call(
-        c -> typed_independent_basis(QAdd{candidate_algebras(c)}[with_algebras(candidate_algebras(c), to_qadd(x)) for x in c]),
-        candidates,
-    )::JumpBasis
+    all(c -> c isa Union{Op{BuiltinAlgebras}, QAdd{BuiltinAlgebras}}, candidates) ||
+        return erased_call(erased_independent_basis, candidates)::JumpBasis
     return typed_independent_basis(QAdd{BuiltinAlgebras}[with_operand(to_qadd, c)::QAdd{BuiltinAlgebras} for c in candidates])
 end
 
-candidate_algebras(candidates::AbstractVector) = mapreduce(algebras, (x, y) -> Union{x, y}, candidates; init = BuiltinAlgebras)
+function erased_independent_basis(candidates::AbstractVector)
+    A = algebra_union(algebras, candidates)
+    return typed_independent_basis(QAdd{A}[with_algebras(A, to_qadd(x)) for x in candidates])
+end
 
 independent_basis(candidates::AbstractVector{<:Union{Op{A}, QAdd{A}}}) where {A} =
     typed_independent_basis(candidates)

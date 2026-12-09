@@ -425,7 +425,7 @@ function undo_average(::Type{A}, x::SymbolicUtils.BasicSymbolic) where {A}
 end
 undo_average(::Type{A}, x::Number) where {A} = single_qadd(to_cnum(x), no_ops(A))
 
-undo_average(x::Number) = single_qadd(to_cnum(x), no_ops(BuiltinAlgebras))
+undo_average(x::Number) = undo_average(BuiltinAlgebras, x)
 undo_average(x::Num) = undo_average(SymbolicUtils.unwrap(x))
 undo_average(x::QSym) = to_qadd(x)
 undo_average(x::QAdd) = x

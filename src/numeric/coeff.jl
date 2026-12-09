@@ -3,7 +3,7 @@ const NO_TIME_PARAMETER = ()
 const NO_PARAMETER = ScalarRules()
 
 function expand_parameter(parameter::AbstractDict)
-    A = mapreduce(((k, v),) -> Union{operand_algebras(k), operand_algebras(v)}, (x, y) -> Union{x, y}, parameter; init = BuiltinAlgebras)
+    A = algebra_union(pair_algebras, parameter)
     return expand_parameter(A, parameter)
 end
 

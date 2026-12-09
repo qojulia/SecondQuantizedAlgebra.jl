@@ -65,8 +65,7 @@ function commutator(a::QAdd{A}, b::QAdd{A}) where {A}
     end
 end
 
-commutator(a::Union{Op, QAdd}, b::Union{Op, QAdd}) =
-    commutator(with_algebras(joint_algebras(a, b), a), with_algebras(joint_algebras(a, b), b))
+commutator(a::Union{Op, QAdd}, b::Union{Op, QAdd}) = with_joint(commutator, a, b)
 
 function commute_terms(
         bfactor::F, a::QAdd{A}, bside::Vector{Tuple{QTerm{A}, CNum, Vector{Int}}},
@@ -77,9 +76,10 @@ function commute_terms(
     indices = EMPTY_INDICES
     for (ta, ca) in a.arguments
         aon_a = acts_on(ta)
+        odd_a = term_is_odd(ta.ops)
         qa = indexed ? QAdd(QTermDict{A}(copy_key(ta) => ca), a.indices) : zero_qadd(A)
         for (tb, cb, aon_b) in bside
-            isdisjoint(aon_a, aon_b) && !(term_is_odd(ta.ops) & term_is_odd(tb.ops)) && continue
+            isdisjoint(aon_a, aon_b) && !(odd_a && term_is_odd(tb.ops)) && continue
             if indexed
                 qb = bfactor(tb, cb)
                 indices = merge_unique(indices, merge_into!(d, qa * qb - qb * qa))

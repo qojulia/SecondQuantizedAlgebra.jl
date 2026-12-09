@@ -392,7 +392,7 @@ function qexpr_lex_order(factors::Vector{QExprArg{A}})::Vector{Int} where {A}
     return order
 end
 
-qexpr_has_odd(q::QAdd) = any(t -> has_odd(t.ops), keys(q.arguments))
+qexpr_has_odd(q::QAdd) = any(t -> any(op_is_odd, t.ops), keys(q.arguments))
 qexpr_has_odd(q::QExpr) = any(qexpr_has_odd, q.args)
 
 function qexpr_commuting_order(factors::Vector{QExprArg{A}}, coeff::CNum) where {A}
@@ -562,10 +562,8 @@ Base.:+(a::Op{A}, b::QExpr{A}) where {A} = qexpr_sum(QExprArg{A}[to_qadd(a), b])
 Base.:+(a::QExpr{A}, b::Coefficient) where {A} =
     qexpr_sum(QExprArg{A}[a, single_qadd(to_cnum(b), no_ops(A))])
 Base.:+(a::Coefficient, b::QExpr) = b + a
-Base.:+(a::QExpr, b::Union{Op, QAdd, QExpr}) =
-    with_algebras(joint_algebras(a, b), a) + with_algebras(joint_algebras(a, b), b)
-Base.:+(a::Union{Op, QAdd}, b::QExpr) =
-    with_algebras(joint_algebras(a, b), a) + with_algebras(joint_algebras(a, b), b)
+Base.:+(a::QExpr, b::Union{Op, QAdd, QExpr}) = with_joint(+, a, b)
+Base.:+(a::Union{Op, QAdd}, b::QExpr) = with_joint(+, a, b)
 
 Base.:-(a::QExpr) = qexpr_scale(a, CNUM_NEG1)
 
@@ -575,10 +573,8 @@ Base.:*(a::QExpr{A}, b::Op{A}) where {A} = qexpr_product(QExprArg{A}[a, to_qadd(
 Base.:*(a::Op{A}, b::QExpr{A}) where {A} = qexpr_product(QExprArg{A}[to_qadd(a), b])
 Base.:*(a::QExpr, b::Coefficient) = qexpr_scale(a, to_cnum(b))
 Base.:*(a::Coefficient, b::QExpr) = qexpr_scale(b, to_cnum(a))
-Base.:*(a::QExpr, b::Union{Op, QAdd, QExpr}) =
-    with_algebras(joint_algebras(a, b), a) * with_algebras(joint_algebras(a, b), b)
-Base.:*(a::Union{Op, QAdd}, b::QExpr) =
-    with_algebras(joint_algebras(a, b), a) * with_algebras(joint_algebras(a, b), b)
+Base.:*(a::QExpr, b::Union{Op, QAdd, QExpr}) = with_joint(*, a, b)
+Base.:*(a::Union{Op, QAdd}, b::QExpr) = with_joint(*, a, b)
 
 Base.:/(a::QExpr, b::Number) =
     b isa Integer && !(b isa Bool) && !iszero(b) ? a * (1 // b) : a * inv(b)

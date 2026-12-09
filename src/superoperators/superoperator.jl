@@ -93,7 +93,7 @@ function with_algebras(::Type{A}, S::SuperOperator) where {A}
     d = SuperTermDict{A}()
     sizehint!(d, length(S.arguments))
     for (t, c) in S.arguments
-        d[SuperTerm(Op{A}[retag(A, o) for o in t.left], Op{A}[retag(A, o) for o in t.right], copy_ne(t.ne))] = c
+        d[SuperTerm(retag(A, t.left), retag(A, t.right), copy_ne(t.ne))] = c
     end
     return superop(d, copy(S.indices))
 end
@@ -271,7 +271,7 @@ end
 
 as_side(x::Union{QAdd, QExpr}) = x
 as_side(x::QSym) = to_qadd(x)
-as_side(x::Coefficient) = single_qadd(to_cnum(x), no_ops(BuiltinAlgebras))
+as_side(x::Coefficient) = as_side(x, BuiltinAlgebras)
 as_side(x::Coefficient, ::Type{A}) where {A} = single_qadd(to_cnum(x), no_ops(A))
 as_side(x::Union{QAdd, QSym}, ::Type) = as_side(x)
 
@@ -306,10 +306,7 @@ end
 sprepost_poly(A::QAdd{X}, B::QAdd{X}) where {X} =
     superop(add_sandwiches!(SuperTermDict{X}(), CNUM_ONE, A, B, "`sprepost`"), Index[])
 
-function sprepost_poly(A::QAdd, B::QAdd)
-    X = joint_algebras(A, B)
-    return sprepost_poly(with_algebras(X, A), with_algebras(X, B))
-end
+sprepost_poly(A::QAdd, B::QAdd) = with_joint(sprepost_poly, A, B)
 
 function add_sandwiches!(out::SuperTermDict{X}, c::CNum, A::QAdd{X}, B::QAdd{X}, what::AbstractString) where {X}
     isempty(A.indices) || summed_side_error(what)
@@ -366,8 +363,7 @@ function Base.:+(a::SuperOperator{A}, b::SuperOperator{A}) where {A}
     return superop_pruned(d, merge_unique(copy(a.indices), b.indices))
 end
 Base.:+(a::SuperOperator) = a
-Base.:+(a::SuperOperator, b::SuperOperator) =
-    with_algebras(joint_algebras(a, b), a) + with_algebras(joint_algebras(a, b), b)
+Base.:+(a::SuperOperator, b::SuperOperator) = with_joint(+, a, b)
 
 function Base.:-(a::SuperOperator{A}) where {A}
     d = SuperTermDict{A}()
@@ -450,10 +446,7 @@ function apply_map(S::SuperOperator{A}, ρ::QAdd{A}) where {A}
 end
 
 (S::SuperOperator{A})(ρ::QAdd{A}) where {A} = apply_map(S, ρ)
-function (S::SuperOperator)(ρ::QAdd)
-    A = joint_algebras(S, ρ)
-    return apply_map(with_algebras(A, S), with_algebras(A, ρ))
-end
+(S::SuperOperator)(ρ::QAdd) = with_joint(apply_map, S, ρ)
 (S::SuperOperator)(ρ::QSym) = S(to_qadd(ρ))
 (S::SuperOperator)(ρ::Coefficient) = apply_map(S, single_qadd(to_cnum(ρ), no_ops(algebras(S))))
 

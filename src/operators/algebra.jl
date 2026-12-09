@@ -214,5 +214,6 @@ function Base.convert(::Type{Op{A}}, o::Op) where {A}
     return retag(A, o)
 end
 retag(::Type{A}, o::Op) where {A} = Op{A}(o.kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+retag(::Type{A}, ops::Vector{<:Op}) where {A} = Op{A}[retag(A, o) for o in ops]
 
 no_ops(::Type{A}) where {A} = Op{A}[]

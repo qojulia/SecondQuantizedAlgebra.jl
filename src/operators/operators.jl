@@ -81,8 +81,6 @@ function term_is_odd(ops::Vector{<:Op})
     return odd
 end
 
-has_odd(ops::Vector{<:Op}) = any(op_is_odd, ops)
-
 @inline site_equal(a::Op, b::Op) =
     a.space_index == b.space_index && kind_algebra(a.kind) === kind_algebra(b.kind) &&
     a.index == b.index &&

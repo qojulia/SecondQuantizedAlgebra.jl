@@ -121,17 +121,23 @@ function with_algebras(::Type{A}, x::QAdd) where {A}
     d = QTermDict{A}()
     sizehint!(d, length(x.arguments))
     for (t, c) in x.arguments
-        d[QTerm(Op{A}[retag(A, o) for o in t.ops], copy_ne(t.ne))] = c
+        d[QTerm(retag(A, t.ops), copy_ne(t.ne))] = c
     end
     return QAdd(d, copy(x.indices))
 end
 
 joint_algebras(a, b) = Union{algebras(a), algebras(b)}
 
+function with_joint(f::F, a, b) where {F}
+    X = joint_algebras(a, b)
+    return f(with_algebras(X, a), with_algebras(X, b))
+end
+
+algebra_union(f::F, xs) where {F} = mapreduce(f, (x, y) -> Union{x, y}, xs; init = BuiltinAlgebras)
+
 operand_algebras(x::QField) = algebras(x)
 operand_algebras(::Any) = BuiltinAlgebras
+pair_algebras((k, v)::Pair) = Union{operand_algebras(k), operand_algebras(v)}
 
-Base.:+(a::Union{Op, QAdd}, b::Union{Op, QAdd}) =
-    with_algebras(joint_algebras(a, b), a) + with_algebras(joint_algebras(a, b), b)
-Base.:*(a::Union{Op, QAdd}, b::Union{Op, QAdd}) =
-    with_algebras(joint_algebras(a, b), a) * with_algebras(joint_algebras(a, b), b)
+Base.:+(a::Union{Op, QAdd}, b::Union{Op, QAdd}) = with_joint(+, a, b)
+Base.:*(a::Union{Op, QAdd}, b::Union{Op, QAdd}) = with_joint(*, a, b)

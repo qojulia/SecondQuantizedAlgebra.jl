@@ -124,10 +124,7 @@ SubstitutionRules(
 algebras(::SubstitutionRules{A}) where {A} = A
 
 function SubstitutionRules(rules::AbstractDict, replace_adjoint::Bool)
-    A = mapreduce(
-        ((k, v),) -> Union{operand_algebras(k), operand_algebras(v)}, (x, y) -> Union{x, y}, rules;
-        init = BuiltinAlgebras,
-    )
+    A = algebra_union(pair_algebras, rules)
     return substitution_rules(A, rules, replace_adjoint)
 end
 
@@ -154,8 +151,7 @@ Base.isempty(r::SubstitutionRules) = isempty(r.ops) && isempty(r.scalars)
 
 substitute_cnum(c::CNum, r::SubstitutionRules) = substitute_cnum(c, r.scalars, r.phases)
 
-substitute_with(q::QAdd, r::SubstitutionRules) =
-    substitute_with(with_algebras(joint_algebras(q, r), q), with_algebras(joint_algebras(q, r), r))
+substitute_with(q::QAdd, r::SubstitutionRules) = with_joint(substitute_with, q, r)
 
 function substitute_with(q::QAdd{A}, r::SubstitutionRules{A}) where {A}
     (iszero(q) || isempty(r)) && return q

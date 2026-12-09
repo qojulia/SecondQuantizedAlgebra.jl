@@ -381,8 +381,7 @@ function with_algebras(::Type{A}, L::Lindbladian{<:QAdd}) where {A}
     end
     return Lindbladian{QAdd{A}}(with_algebras(A, L.hamiltonian), chans)
 end
-Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QAdd}) =
-    with_algebras(joint_algebras(a, b), a) + with_algebras(joint_algebras(a, b), b)
+Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QAdd}) = with_joint(+, a, b)
 function add_lindbladians(a::Lindbladian{O}, b::Lindbladian{O}) where {O}
     builder = LindbladianBuilder{O}()
     accumulate!(builder, a)

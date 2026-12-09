@@ -192,10 +192,7 @@ function sandwich_of(A::QExprArg{X}, B::QExprArg{X}) where {X}
     add_sandwich!(b, CNUM_ONE, A, B)
     return finish!(b)
 end
-function sandwich_of(A::QExprArg, B::QExprArg)
-    X = joint_algebras(A, B)
-    return sandwich_of(with_algebras(X, A), with_algebras(X, B))
-end
+sandwich_of(A::QExprArg, B::QExprArg) = with_joint(sandwich_of, A, B)
 
 function Base.:+(a::SuperExpr{A}, b::SuperExpr{A}) where {A}
     builder = SuperExprBuilder(A)
@@ -212,8 +209,7 @@ function with_algebras(::Type{A}, X::SuperExpr) where {A}
     end
     return SuperExpr(with_algebras(A, X.poly), formal)
 end
-Base.:+(a::SuperExpr, b::SuperExpr) =
-    with_algebras(joint_algebras(a, b), a) + with_algebras(joint_algebras(a, b), b)
+Base.:+(a::SuperExpr, b::SuperExpr) = with_joint(+, a, b)
 Base.:+(a::SuperExpr) = a
 
 function scale(X::SuperExpr{A}, c::CNum) where {A}
@@ -371,10 +367,7 @@ function apply_formal(S::SuperOperator{A}, ρ::QExpr{A}) where {A}
 end
 
 (S::SuperOperator{A})(ρ::QExpr{A}) where {A} = apply_formal(S, ρ)
-function (S::SuperOperator)(ρ::QExpr)
-    A = joint_algebras(S, ρ)
-    return apply_formal(with_algebras(A, S), with_algebras(A, ρ))
-end
+(S::SuperOperator)(ρ::QExpr) = with_joint(apply_formal, S, ρ)
 
 function apply_map(X::SuperExpr{A}, ρ::QExprArg{A}) where {A}
     terms = QExprArg{A}[]
@@ -386,10 +379,7 @@ function apply_map(X::SuperExpr{A}, ρ::QExprArg{A}) where {A}
 end
 
 (X::SuperExpr{A})(ρ::Union{QAdd{A}, QExpr{A}}) where {A} = apply_map(X, ρ)
-function (X::SuperExpr)(ρ::Union{QAdd, QExpr})
-    A = joint_algebras(X, ρ)
-    return apply_map(with_algebras(A, X), with_algebras(A, ρ))
-end
+(X::SuperExpr)(ρ::Union{QAdd, QExpr}) = with_joint(apply_map, X, ρ)
 (X::SuperExpr)(ρ::QSym) = X(to_qadd(ρ))
 (X::SuperExpr)(ρ::Coefficient) = apply_map(X, single_qadd(to_cnum(ρ), no_ops(algebras(X))))
 

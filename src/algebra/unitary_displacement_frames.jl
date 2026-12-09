@@ -14,7 +14,7 @@ end
 function hamiltonian_drift(basis::Vector{Op{A}}, primary::Int, H::QAdd{B}, scale::CNum) where {A, B}
     if A !== B
         C = Union{A, B}
-        return hamiltonian_drift(Op{C}[retag(C, o) for o in basis], primary, with_algebras(C, H), scale)
+        return hamiltonian_drift(retag(C, basis), primary, with_algebras(C, H), scale)
     end
     isempty(H.indices) || unitary_error(
         "`DisplacementFrame` does not support summed reference Hamiltonians",

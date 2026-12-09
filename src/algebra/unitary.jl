@@ -381,7 +381,7 @@ algebras(::UnitaryTransform{T, A}) where {T, A} = A
 with_algebras(::Type{A}, U::UnitaryTransform{T, A}) where {T, A} = U
 function with_algebras(::Type{C}, U::UnitaryTransform{T}) where {C, T}
     blocks = AffineBlock{C}[
-        AffineBlock(block.structure, Op{C}[retag(C, o) for o in block.basis], block.linear, block.shift)
+        AffineBlock(block.structure, retag(C, block.basis), block.linear, block.shift)
             for block in U.action.blocks
     ]
     rules = Dict{Op{C}, QAdd{C}}(retag(C, k) => with_algebras(C, v) for (k, v) in U.rules)
