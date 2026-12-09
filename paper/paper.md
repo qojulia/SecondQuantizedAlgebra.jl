@@ -82,4 +82,6 @@ Generative AI tools assisted the development of the software, its documentation,
 
 # Acknowledgements
 
+This research was funded in whole or in part by the Austrian Science Fund (FWF) 10.55776/J4865. For the purpose of open access, the author has applied a CC BY public copyright license to any Author Accepted Manuscript (AAM) version arising from this submission.
+
 # References
