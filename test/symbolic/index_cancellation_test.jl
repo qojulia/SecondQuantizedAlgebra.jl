@@ -156,16 +156,16 @@ import SecondQuantizedAlgebra as SQA
         h5 = NLevelSpace(:atom, 2)
         i5, k5, l5 = Index(h5, :i, 5, h5), Index(h5, :k, 5, h5), Index(h5, :l, 5, h5)
         ne = SQA.NonEqualPair[(i5, k5), (i5, l5)]
-        temp = SQA.QTermDict(SQA.QTerm(SQA.Op[], ne) => SQA.CNUM_ONE)
-        out = SQA.settle_scope!(SQA.QTermDict(), temp, [i5, k5, l5])
+        temp = SQA.QTermDict{SQA.BuiltinAlgebras}(SQA.QTerm(SQA.no_ops(SQA.BuiltinAlgebras), ne) => SQA.CNUM_ONE)
+        out = SQA.settle_scope!(SQA.QTermDict{SQA.BuiltinAlgebras}(), temp, [i5, k5, l5])
         @test only(values(out)) == SQA.to_cnum(80)
         @test isempty(only(keys(out)).ne)
 
-        stemp = SQA.SuperTermDict(SQA.SuperTerm(SQA.Op[], SQA.Op[], ne) => SQA.CNUM_ONE)
-        sout = SQA.settle_scope!(SQA.SuperTermDict(), stemp, [i5, k5, l5])
+        stemp = SQA.SuperTermDict{SQA.BuiltinAlgebras}(SQA.SuperTerm(SQA.no_ops(SQA.BuiltinAlgebras), SQA.no_ops(SQA.BuiltinAlgebras), ne) => SQA.CNUM_ONE)
+        sout = SQA.settle_scope!(SQA.SuperTermDict{SQA.BuiltinAlgebras}(), stemp, [i5, k5, l5])
         @test only(values(sout)) == SQA.to_cnum(80)
 
-        J = SQA.single_qadd(SQA.CNUM_ONE, SQA.Op[Transition(h5, :σ, 1, 2)])
+        J = SQA.single_qadd(SQA.CNUM_ONE, [Transition(h5, :σ, 1, 2)])
         kept, cne, rate = SQA.count_unmentioned_binders(J, J, SQA.CNUM_ONE, [i5, k5, l5], ne)
         @test isempty(kept) && isempty(cne) && rate == SQA.to_cnum(80)
     end

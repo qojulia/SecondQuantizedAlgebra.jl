@@ -122,8 +122,8 @@ function SQA.numeric_assemble_td(be::QuantumToolboxBackend, basis, terms)
     return native_time_operator((c for (c, _) in terms), ops)
 end
 
-function SQA.to_numeric_td(terms::Vector{SQA.CoeffTerm}, ctx::SQA.NumericContext{QuantumToolboxBackend}, time_parameter)
-    leaves = SQA.leaf_cache(ctx)
+function SQA.to_numeric_td(terms::Vector{SQA.CoeffTerm{A}}, ctx::SQA.NumericContext{QuantumToolboxBackend}, time_parameter) where {A}
+    leaves = SQA.leaf_cache(A, ctx)
     ops = [fuse(ctx.backend, ctx.basis, SQA.term_factors(factors, ctx, leaves)) for (_, factors) in terms]
     if isempty(ops)
         return QTB.QobjEvo(SQA.numeric_identity(ctx.backend, ctx.basis), (p, t) -> 0.0im)
@@ -173,8 +173,8 @@ qtb_eager(op::QTB.QuantumObjectEvolution) =
     QTB.Qobj(SO.concretize(op.data), QTB.Operator(), op.dimensions)
 qtb_eager(op::QTB.QuantumObject) = op
 
-SQA.to_numeric_lazy(op::Op, ctx::SQA.NumericContext{QuantumToolboxBackend}) =
-    SQA.to_numeric_lazy(SQA.single_qadd(SQA.CNUM_ONE, Op[op]), ctx)
+SQA.to_numeric_lazy(op::Op{A}, ctx::SQA.NumericContext{QuantumToolboxBackend}) where {A} =
+    SQA.to_numeric_lazy(SQA.single_qadd(SQA.CNUM_ONE, Op{A}[op]), ctx)
 
 function trace_product(A::SparseMatrixCSC, ρ::AbstractMatrix)
     value = 0.0im
@@ -232,9 +232,9 @@ qtb_numeric_basis(ds) = qtb_numeric_basis(Tuple(ds))
 SQA.numeric_basis(o::QTB.AbstractQuantumObject{QTB.Bra}) = qtb_numeric_basis(o.dims[2])
 SQA.numeric_basis(o::QTB.AbstractQuantumObject) = qtb_numeric_basis(o.dims[1])
 
-SQA.to_numeric(op::Op, dims::QTBDims, d::AbstractDict{<:SQA.QSym} = SQA.NO_SUBS) =
+SQA.to_numeric(op::Op{A}, dims::QTBDims, d::AbstractDict{<:SQA.QSym} = SQA.NO_SUBS) where {A} =
     SQA.static_operator(
-    SQA.single_qadd(SQA.CNUM_ONE, Op[op]),
+    SQA.single_qadd(SQA.CNUM_ONE, Op{A}[op]),
     SQA.NumericContext(QuantumToolboxBackend(), dims, d),
     SQA.EagerOperator(),
 )
@@ -290,7 +290,7 @@ SQA.to_numeric(x::Number, state::QTB.QuantumObject) = SQA.to_numeric(x, SQA.nume
 SQA.numeric_average(op, state::QTB.QuantumObject, d::AbstractDict{<:SQA.QSym} = SQA.NO_SUBS) =
     SQA.numeric_average_impl(op, state, d)
 
-sandwich_matrix(left::Vector{Op}, right::Vector{Op}, ctx::SQA.NumericContext, cache::Dict{SQA.SideKey}) =
+sandwich_matrix(left::Vector{Op{A}}, right::Vector{Op{A}}, ctx::SQA.NumericContext, cache::Dict{SQA.SideKey{A}}) where {A} =
     kron(transpose(SQA.side_matrix(right, ctx, cache)), SQA.side_matrix(left, ctx, cache))
 
 super_dimensions(be::QuantumToolboxBackend, basis) =
@@ -306,8 +306,8 @@ function SQA.numeric_superoperator(be::QuantumToolboxBackend, basis, terms::Vect
     return QTB.Qobj(data, QTB.SuperOperator(), super_dimensions(be, basis))
 end
 
-function SQA.to_numeric_td(S::SQA.SuperOperator, ctx::SQA.NumericContext{QuantumToolboxBackend}, time_parameter)
-    cache = SQA.side_cache(ctx)
+function SQA.to_numeric_td(S::SQA.SuperOperator{A}, ctx::SQA.NumericContext{QuantumToolboxBackend}, time_parameter) where {A}
+    cache = SQA.side_cache(A, ctx)
     dimensions = super_dimensions(ctx.backend, ctx.basis)
     ops = [QTB.Qobj(sandwich_matrix(t.left, t.right, ctx, cache), QTB.SuperOperator(), dimensions) for (t, _) in S.arguments]
     if isempty(ops)
@@ -363,8 +363,8 @@ QTB.liouvillian(H::SQA.QField, c_ops::Tuple{Vararg{SQA.QField}}) = SQA.liouvilli
 
 SQA.numeric_zero(be::QuantumToolboxBackend, basis) = QTB.to_sparse(0.0im * SQA.numeric_identity(be, basis))
 
-function SQA.numeric_add_term!(result, coefficient::ComplexF64, ops::Vector{Op}, ctx::SQA.NumericContext{QuantumToolboxBackend})
-    term = SQA.static_operator(SQA.OpTerm[(1.0 + 0.0im, ops)], ctx, SQA.EagerOperator())
+function SQA.numeric_add_term!(result, coefficient::ComplexF64, ops::Vector{Op{A}}, ctx::SQA.NumericContext{QuantumToolboxBackend}) where {A}
+    term = SQA.static_operator(SQA.OpTerm{A}[(1.0 + 0.0im, ops)], ctx, SQA.EagerOperator())
     result.data .+= coefficient .* term.data
     return result
 end
@@ -407,7 +407,7 @@ function SQA.numeric_time_parameters(
     q = if op isa SQA.QField
         SQA.substitute_with(op isa SQA.QSym ? SQA.to_qadd(op) : op, rules)
     else
-        SQA.single_qadd(SQA.to_cnum(SQA.as_cnum(SQA.apply_parameter(op, rules))), Op[])
+        SQA.single_qadd(SQA.to_cnum(SQA.as_cnum(SQA.apply_parameter(op, rules))), SQA.no_ops(SQA.BuiltinAlgebras))
     end
     result = isempty(time_parameter) ? Dict{Num, Any}() : copy(time_parameter)
     specified = isempty(result) ? Num[] : first(SQA.time_basis(result))

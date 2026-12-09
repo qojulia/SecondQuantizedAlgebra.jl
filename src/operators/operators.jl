@@ -1,15 +1,8 @@
-function Base.adjoint(o::Op)
-    k = o.kind
-    if k === OP_DESTROY
-        return with_kind(o, OP_CREATE)
-    elseif k === OP_CREATE
-        return with_kind(o, OP_DESTROY)
-    elseif k === OP_TRANSITION || k === OP_COLLECTIVE_TRANSITION
-        return with_levels(o, o.l2, o.l1)
-    else
-        return o
-    end
-end
+Base.adjoint(o::Op) = with_algebra(alg -> adjoint_rule(alg, o), algebras(o), o.kind)
+
+adjoint_rule(::FockAlgebra, o::Op) = with_kind(o, o.kind === OP_DESTROY ? OP_CREATE : OP_DESTROY)
+adjoint_rule(::TransitionAlgebra, o::Op) = with_levels(o, o.l2, o.l1)
+adjoint_rule(::CollectiveAlgebra, o::Op) = with_levels(o, o.l2, o.l1)
 
 """
     order_key(op::Op) -> Tuple
@@ -21,7 +14,7 @@ subspace, then by kind, then alphabetically by name, and the packed level and ax
 keep the remaining operators apart. Unlike `hash`, the key is reproducible across sessions
 and Julia versions.
 """
-order_key(o::Op) = (o.space_index, Int(o.kind), name_rank(o.name_id), index_key(o.index), Int(o.l1), Int(o.l2), Int(o.g), Int(o.nlev))
+order_key(o::Op) = (o.space_index, Int(o.kind.code), name_rank(o.name_id), index_key(o.index), Int(o.l1), Int(o.l2), Int(o.g), Int(o.nlev))
 
 """
     canonical_isless(a, b) -> Bool
@@ -48,7 +41,7 @@ julia> canonical_isless(a, b), canonical_isless(b, a)
 (true, false)
 
 julia> sort([b, a]; lt = canonical_isless)
-2-element Vector{Op}:
+2-element Vector{Op{SecondQuantizedAlgebra.BuiltinAlgebras}}:
  a
  b
 ```
@@ -59,64 +52,68 @@ canonical_isless(a::Op, b::Op) = isless(order_key(a), order_key(b))
 
 const SiteKey = Tuple{Int32, Index, Int32}
 
-site_key(o::Op) =
-    (o.space_index, o.index, (is_position(o) || is_momentum(o)) ? Int32(0) : o.name_id)
-
-@inline site_family(k::OpKind) =
-    (k === OP_DESTROY || k === OP_CREATE) ? 0x00 :
-    (k === OP_POSITION || k === OP_MOMENTUM) ? 0x05 :
-    UInt8(k)
+site_key(o::Op) = (
+    o.space_index, o.index,
+    with_algebra(named_sites, algebras(o), o.kind) ? o.name_id : Int32(0),
+)
 
 function site_compare(a::Op, b::Op, ne::Vector{NonEqualPair})
-    ka = a.kind; kb = b.kind
     a.space_index == b.space_index || return a.space_index < b.space_index ? Less : Greater
-    fa = site_family(ka)
-    fa === site_family(kb) || return UInt8(ka) < UInt8(kb) ? Less : Greater
-    if !(fa === 0x05 && ka !== kb)
+    ka = a.kind; kb = b.kind
+    kind_algebra(ka) === kind_algebra(kb) || return ka < kb ? Less : Greater
+    named = with_algebra(named_sites, algebras(a), ka)
+    if named || ka === kb
         a.name_id == b.name_id || return name_rank(a.name_id) < name_rank(b.name_id) ? Less : Greater
     end
     a.index == b.index && return Equal
-    fa === 0x05 && return Undetermined
+    named || return Undetermined
     ne_contains(ne, a.index, b.index) && return a.index < b.index ? Less : Greater
     return Undetermined
 end
 
-function can_commute(a::Op, b::Op)
-    ka = a.kind; kb = b.kind
-    if ka === OP_DESTROY && kb === OP_CREATE
-        return false
-    elseif ka === OP_TRANSITION && kb === OP_TRANSITION
-        return false
-    elseif ka === OP_PAULI && kb === OP_PAULI
-        return false
-    elseif ka === OP_SPIN && kb === OP_SPIN
-        return a.l1 <= b.l1
-    elseif ka === OP_COLLECTIVE_TRANSITION && kb === OP_COLLECTIVE_TRANSITION
-        a.name_id == b.name_id || return true
-        return a.l1 > b.l1 || (a.l1 == b.l1 && a.l2 >= b.l2)
-    elseif ka === OP_MOMENTUM && kb === OP_POSITION
-        return false
-    else
-        return true
+@inline op_is_odd(o::Op) = with_algebra(alg -> is_odd(alg, o), algebras(o), o.kind)
+
+function term_is_odd(ops::Vector{<:Op})
+    odd = false
+    for o in ops
+        odd ⊻= op_is_odd(o)
     end
+    return odd
 end
 
-function commute_pair(a::Op, b::Op)
-    ka = a.kind; kb = b.kind
-    if ka === OP_DESTROY && kb === OP_CREATE
-        return (CNUM_ONE, a, CNUM_ZERO, a, 0)
-    elseif ka === OP_MOMENTUM && kb === OP_POSITION
-        return (CNUM_NEG_IM, a, CNUM_ZERO, a, 0)
-    elseif ka === OP_SPIN && kb === OP_SPIN
-        contracted, c = axis_product(a, b)
-        return (c, contracted, CNUM_ZERO, contracted, 1)
-    elseif ka === OP_COLLECTIVE_TRANSITION && kb === OP_COLLECTIVE_TRANSITION
-        c1 = a.l2 == b.l1 ? CNUM_ONE : CNUM_ZERO
-        c2 = b.l2 == a.l1 ? CNUM_NEG1 : CNUM_ZERO
-        return (c1, with_levels(a, a.l1, b.l2), c2, with_levels(a, b.l1, a.l2), 1)
-    else
-        return (CNUM_ZERO, a, CNUM_ZERO, a, 0)
-    end
+has_odd(ops::Vector{<:Op}) = any(op_is_odd, ops)
+
+@inline site_equal(a::Op, b::Op) =
+    a.space_index == b.space_index && kind_algebra(a.kind) === kind_algebra(b.kind) &&
+    a.index == b.index &&
+    (a.name_id == b.name_id || (a.kind !== b.kind && !with_algebra(named_sites, algebras(a), a.kind)))
+
+can_commute(a::Op, b::Op) = with_algebra(alg -> is_ordered(alg, a, b), algebras(a), a.kind)
+
+commute_pair(a::Op, b::Op) = with_algebra(alg -> commute_rule(alg, a, b), algebras(a), a.kind)
+
+is_ordered(::FockAlgebra, a::Op, b::Op) = !(a.kind === OP_DESTROY && b.kind === OP_CREATE)
+is_ordered(::TransitionAlgebra, ::Op, ::Op) = false
+is_ordered(::PauliAlgebra, ::Op, ::Op) = false
+is_ordered(::SpinAlgebra, a::Op, b::Op) = a.l1 <= b.l1
+function is_ordered(::CollectiveAlgebra, a::Op, b::Op)
+    a.name_id == b.name_id || return true
+    return a.l1 > b.l1 || (a.l1 == b.l1 && a.l2 >= b.l2)
+end
+is_ordered(::PhaseSpaceAlgebra, a::Op, b::Op) = !(a.kind === OP_MOMENTUM && b.kind === OP_POSITION)
+
+named_sites(::PhaseSpaceAlgebra) = false
+
+commute_rule(::FockAlgebra, a::Op, ::Op) = (1, CNUM_ONE, a, CNUM_ZERO, a, 0)
+commute_rule(::PhaseSpaceAlgebra, a::Op, ::Op) = (1, CNUM_NEG_IM, a, CNUM_ZERO, a, 0)
+function commute_rule(::SpinAlgebra, a::Op, b::Op)
+    contracted, c = axis_product(a, b)
+    return (1, c, contracted, CNUM_ZERO, contracted, 1)
+end
+function commute_rule(::CollectiveAlgebra, a::Op, b::Op)
+    c1 = a.l2 == b.l1 ? CNUM_ONE : CNUM_ZERO
+    c2 = b.l2 == a.l1 ? CNUM_NEG1 : CNUM_ZERO
+    return (1, c1, with_levels(a, a.l1, b.l2), c2, with_levels(a, b.l1, a.l2), 1)
 end
 
 const levi_civita = ((0, 1, -1), (-1, 0, 1), (1, -1, 0))
@@ -129,24 +126,25 @@ const levi_civita = ((0, 1, -1), (-1, 0, 1), (1, -1, 0))
 @inline same_site(a::Op, b::Op) =
     a.name_id == b.name_id && a.space_index == b.space_index && a.index == b.index
 
-may_reduce(a::Op, b::Op) =
-    (a.kind === OP_TRANSITION && b.kind === OP_TRANSITION) ||
-    (a.kind === OP_PAULI && b.kind === OP_PAULI)
+@inline may_reduce(a::Op, b::Op) =
+    kind_algebra(a.kind) === kind_algebra(b.kind) && with_algebra(reduces, algebras(a), a.kind)
 
 function reduce_pair(a::Op, b::Op)
-    ka = a.kind
-    if ka === OP_TRANSITION && b.kind === OP_TRANSITION
-        same_site(a, b) || return (NoReduction, a, CNUM_ZERO)
-        a.l2 == b.l1 || return (ScalarReduction, a, CNUM_ZERO)
-        return (OpReduction, with_levels(a, a.l1, b.l2), CNUM_ONE)
-    elseif ka === OP_PAULI && b.kind === OP_PAULI
-        same_site(a, b) || return (NoReduction, a, CNUM_ZERO)
-        a.l1 == b.l1 && return (ScalarReduction, a, CNUM_ONE)
-        product, c = axis_product(a, b)
-        return (OpReduction, product, c)
-    else
-        return (NoReduction, a, CNUM_ZERO)
-    end
+    same_site(a, b) || return (NoReduction, a, CNUM_ZERO)
+    return with_algebra(alg -> reduce_rule(alg, a, b), algebras(a), a.kind)
+end
+
+reduces(::TransitionAlgebra) = true
+reduces(::PauliAlgebra) = true
+
+function reduce_rule(::TransitionAlgebra, a::Op, b::Op)
+    a.l2 == b.l1 || return (ScalarReduction, a, CNUM_ZERO)
+    return (OpReduction, with_levels(a, a.l1, b.l2), CNUM_ONE)
+end
+function reduce_rule(::PauliAlgebra, a::Op, b::Op)
+    a.l1 == b.l1 && return (ScalarReduction, a, CNUM_ONE)
+    product, c = axis_product(a, b)
+    return (OpReduction, product, c)
 end
 
 function ground_state_expand(op::Op)

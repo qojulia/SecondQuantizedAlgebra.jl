@@ -32,10 +32,11 @@ const QTB_OWNER = parentmodule(QuantumToolbox.position)
         # The whole point of the interned-id encoding (#137): Op/Index are isbits,
         # so Vector{Op} stores inline with no GC scanning. Guard the layout.
         @test isbitstype(SecondQuantizedAlgebra.Index)
-        @test isbitstype(SecondQuantizedAlgebra.Op)
-        @test Base.allocatedinline(SecondQuantizedAlgebra.Op)
+        Op = SecondQuantizedAlgebra.Op{SecondQuantizedAlgebra.BuiltinAlgebras}
+        @test isbitstype(Op)
+        @test Base.allocatedinline(Op)
         # Pinned to the documented 44 bytes so a layout regression can't slip through.
-        @test sizeof(SecondQuantizedAlgebra.Op) == 44
+        @test sizeof(Op) == 44
     end
 
     @testset "CheckConcreteStructs" begin
@@ -44,18 +45,21 @@ const QTB_OWNER = parentmodule(QuantumToolbox.position)
             T = getfield(SecondQuantizedAlgebra, name)
             T isa Type || continue
             isabstracttype(T) && continue
-            T isa UnionAll && continue
+            if T isa UnionAll
+                T.var.name === :A && !(T.body isa UnionAll) || continue
+                T = T{SecondQuantizedAlgebra.BuiltinAlgebras}
+            end
             isstructtype(T) || continue
             parentmodule(T) === SecondQuantizedAlgebra || continue
             @testset "$name" begin
                 @test all_concrete(T; verbose = false)
             end
         end
-        # Parametric types are skipped above; check their concrete instances.
+        # Other parametric types are skipped above; check their concrete instances.
         S = SecondQuantizedAlgebra
         for T in (
-                S.Lindbladian{S.QAdd}, S.Lindbladian{S.QExpr},
-                S.Channel{S.QAdd}, S.Channel{S.QExpr},
+                S.Lindbladian{S.QAdd{S.BuiltinAlgebras}}, S.Lindbladian{S.QExpr{S.BuiltinAlgebras}},
+                S.Channel{S.QAdd{S.BuiltinAlgebras}}, S.Channel{S.QExpr{S.BuiltinAlgebras}},
                 typeof(S.LindbladianBuilder{S.QAdd}()), typeof(S.LindbladianBuilder{S.QExpr}()),
             )
             @testset "$T" begin

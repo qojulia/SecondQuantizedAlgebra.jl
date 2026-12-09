@@ -1,4 +1,4 @@
-const SandwichTerm = Tuple{ComplexF64, Vector{Op}, Vector{Op}}
+const SandwichTerm{A} = Tuple{ComplexF64, Vector{Op{A}}, Vector{Op{A}}}
 
 """
     numeric_superoperator(be, basis, terms::Vector{<:Tuple{ComplexF64, Any, Any}})
@@ -33,8 +33,8 @@ The matrix of an eager backend operator, used for the Hermiticity check of
 """
 function numeric_matrix end
 
-const NumericMap = Union{SuperOperator, Lindbladian{QAdd}}
-const FormalMap = Union{SuperExpr, Lindbladian{QExpr}}
+const NumericMap = Union{SuperOperator, Lindbladian{<:QAdd}}
+const FormalMap = Union{SuperExpr, Lindbladian{<:QExpr}}
 
 @noinline formal_map_numeric_error() = throw(
     ArgumentError(
@@ -57,8 +57,8 @@ const FormalMap = Union{SuperExpr, Lindbladian{QExpr}}
     ),
 )
 
-const SideKey = Tuple{Vector{Op}, Vector{Int}}
-side_key(ops::Vector{Op}, ctx::NumericContext) = (ops, Int[resolve_slot(o, ctx.sites) for o in ops])
+const SideKey{A} = Tuple{Vector{Op{A}}, Vector{Int}}
+side_key(ops::Vector{Op{A}}, ctx::NumericContext) where {A} = (ops, Int[resolve_slot(o, ctx.sites) for o in ops])
 
 """
     side_matrix(ops, ctx, cache::Dict{SideKey, M}) -> M
@@ -66,26 +66,26 @@ side_key(ops::Vector{Op}, ctx::NumericContext) = (ops, Int[resolve_slot(o, ctx.s
 The matrix of the operator product `ops` in the backend of `ctx`, converted to the cache's
 matrix type `M` and cached by [`side_key`](@ref).
 """
-function side_matrix(ops::Vector{Op}, ctx::NumericContext, cache::Dict{SideKey, M}) where {M}
+function side_matrix(ops::Vector{Op{A}}, ctx::NumericContext, cache::Dict{SideKey{A}, M}) where {A, M}
     return get!(cache, side_key(ops, ctx)) do
-        op = static_operator(OpTerm[(1.0 + 0.0im, ops)], ctx, EagerOperator())
+        op = static_operator(OpTerm{A}[(1.0 + 0.0im, ops)], ctx, EagerOperator())
         convert(M, numeric_matrix(ctx.backend, op))
     end
 end
 
-side_cache(ctx::C) where {C <: NumericContext} =
-    Dict{SideKey, Base.promote_op(numeric_matrix, typeof(ctx.backend), Base.promote_op(static_operator, Vector{OpTerm}, C, EagerOperator))}()
+side_cache(::Type{A}, ctx::C) where {A, C <: NumericContext} =
+    Dict{SideKey{A}, Base.promote_op(numeric_matrix, typeof(ctx.backend), Base.promote_op(static_operator, Vector{OpTerm{A}}, C, EagerOperator))}()
 
-function sandwich_matrices(terms::Vector{SandwichTerm}, ctx::NumericContext)
-    cache = side_cache(ctx)
+function sandwich_matrices(terms::Vector{SandwichTerm{A}}, ctx::NumericContext) where {A}
+    cache = side_cache(A, ctx)
     return [(c, side_matrix(l, ctx, cache), side_matrix(r, ctx, cache)) for (c, l, r) in terms if !iszero(c)]
 end
 
-eager_superoperator(terms::Vector{SandwichTerm}, ctx::NumericContext) =
+eager_superoperator(terms::Vector{<:SandwichTerm}, ctx::NumericContext) =
     numeric_superoperator(ctx.backend, ctx.basis, sandwich_matrices(terms, ctx))
 
-sandwich_terms(S::SuperOperator) =
-    SandwichTerm[(to_complex(c), t.left, t.right) for (t, c) in S.arguments]
+sandwich_terms(S::SuperOperator{A}) where {A} =
+    SandwichTerm{A}[(to_complex(c), t.left, t.right) for (t, c) in S.arguments]
 
 apply_parameter(S::SuperOperator, r::SubstitutionRules) = substitute_with(S, r)
 
@@ -103,7 +103,7 @@ function to_numeric_translated(S::SuperOperator, ctx::NumericContext, parameter,
     return to_numeric_td(S_, ctx, time_parameter)
 end
 
-to_numeric_translated(L::Lindbladian{QAdd}, ctx::NumericContext, parameter, time_parameter, op_type) =
+to_numeric_translated(L::Lindbladian{<:QAdd}, ctx::NumericContext, parameter, time_parameter, op_type) =
     to_numeric_translated(SuperOperator(L), ctx, parameter, time_parameter, op_type)
 to_numeric_translated(::FormalMap, ::NumericContext, parameter, time_parameter, op_type) =
     formal_map_numeric_error()
@@ -130,13 +130,13 @@ to_numeric(S::Union{NumericMap, FormalMap}, state::QuantumState, d::AbstractDict
     to_numeric(S, numeric_basis(state), d)
 
 function to_numeric_indexed(
-        be::NumericBackend, basis, S::SuperOperator,
+        be::NumericBackend, basis, S::SuperOperator{A},
         sites::AbstractDict{Int, Vector{Int}},
         d::AbstractDict{<:QSym}, scalar_subs::AbstractDict,
-    )
+    ) where {A}
     validate_sites(be, basis, sites)
     ctx = NumericContext(be, basis, d, Dict{Int, Vector{Int}}(sites))
-    terms = SandwichTerm[]
+    terms = SandwichTerm{A}[]
     foreach_unrolled(S, ctx.sites, split_scalar_subs(scalar_subs)) do t, c, sub_op
         push!(terms, (to_complex(c), relabel(t.left, sub_op), relabel(t.right, sub_op)))
     end
@@ -144,7 +144,7 @@ function to_numeric_indexed(
 end
 
 to_numeric_indexed(
-    be::NumericBackend, basis, L::Lindbladian{QAdd}, sites::AbstractDict{Int, Vector{Int}},
+    be::NumericBackend, basis, L::Lindbladian{<:QAdd}, sites::AbstractDict{Int, Vector{Int}},
     d::AbstractDict{<:QSym}, scalar_subs::AbstractDict,
 ) = to_numeric_indexed(be, basis, SuperOperator(L), sites, d, scalar_subs)
 
@@ -203,7 +203,7 @@ true
 See also [`to_numeric`](@ref), [`Lindbladian`](@ref).
 """
 function to_numeric_master(
-        L::Lindbladian{QAdd}, h::HilbertSpace, dims;
+        L::Lindbladian{<:QAdd}, h::HilbertSpace, dims;
         backend::NumericBackend = default_backend(), parameter = NO_PARAMETER,
         time_parameter = NO_TIME_PARAMETER, sites::AbstractDict = EMPTY_SITES,
         scalar_subs::AbstractDict = NO_SCALAR_SUBS, tol::Real = sqrt(eps()),
@@ -220,10 +220,10 @@ function to_numeric_master(
     return (hamiltonian = H, collapse_operators = c_ops)
 end
 
-to_numeric_master(::Lindbladian{QExpr}, h::HilbertSpace, dims; kwargs...) = formal_map_numeric_error()
+to_numeric_master(::Lindbladian{<:QExpr}, h::HilbertSpace, dims; kwargs...) = formal_map_numeric_error()
 
-struct CoefficientRules
-    parameter::SubstitutionRules
+struct CoefficientRules{A}
+    parameter::SubstitutionRules{A}
     sites::SplitScalarRules
 end
 
@@ -234,14 +234,14 @@ resolve_coefficient(c::CNum, sub_coef::Dict{Index, Index}, r::CoefficientRules) 
     ArgumentError("`to_numeric_master` requires a Hermitian Hamiltonian"),
 )
 
-function master_hamiltonian(H::QAdd, ctx::NumericContext, r::CoefficientRules, tp)
+function master_hamiltonian(H::QAdd{A}, ctx::NumericContext, r::CoefficientRules, tp) where {A}
     H_ = apply_parameter(H, r.parameter)
     terms = unrolled_terms(H_, ctx.sites, r.sites)
     if !isempty(tp)
         check_td_hermitian(H_, terms, ctx, tp)
         return to_numeric_td(terms, ctx, tp)
     end
-    op = static_operator(OpTerm[(to_complex(c), ops) for (c, ops) in terms], ctx, EagerOperator())
+    op = static_operator(OpTerm{A}[(to_complex(c), ops) for (c, ops) in terms], ctx, EagerOperator())
     hermitian_matrix(numeric_matrix(ctx.backend, op)) || non_hermitian_error()
     return op
 end
@@ -254,7 +254,7 @@ coefficient_at(f, t::Float64) = ComplexF64(f(t))
 hermitian_matrix(m, scale::Real) = maximum(abs, m - m'; init = 0.0) <= sqrt(eps()) * scale
 hermitian_matrix(m) = hermitian_matrix(m, max(1.0, maximum(abs, m; init = 0.0)))
 
-function check_td_hermitian(H::QAdd, terms::Vector{CoeffTerm}, ctx::NumericContext, tp)
+function check_td_hermitian(H::QAdd{A}, terms::Vector{CoeffTerm{A}}, ctx::NumericContext, tp) where {A}
     basevars, valuefuncs, p_aware = time_basis(tp)
     if p_aware
         iszero(simplify(H - adjoint(H))) || non_hermitian_error()
@@ -262,7 +262,7 @@ function check_td_hermitian(H::QAdd, terms::Vector{CoeffTerm}, ctx::NumericConte
     end
     coeffs = [td_coeff(to_num(c), basevars, valuefuncs, false) for (c, _) in terms]
     mats = [
-        numeric_matrix(ctx.backend, static_operator(OpTerm[(1.0 + 0.0im, ops)], ctx, EagerOperator()))
+        numeric_matrix(ctx.backend, static_operator(OpTerm{A}[(1.0 + 0.0im, ops)], ctx, EagerOperator()))
             for (_, ops) in terms
     ]
     isempty(mats) && return nothing
@@ -276,17 +276,17 @@ end
 const MonomialKey = Vector{NTuple{8, Int}}
 
 monomial_op_key(o::Op, slot::Int) = (
-    Int(o.kind), Int(o.name_id), Int(o.space_index), slot, Int(o.l1), Int(o.l2), Int(o.g),
+    Int(o.kind.code), Int(o.name_id), Int(o.space_index), slot, Int(o.l1), Int(o.l2), Int(o.g),
     Int(o.nlev),
 )
 
-struct MonomialBasis
+struct MonomialBasis{A}
     index::Dict{MonomialKey, Int}
-    ops::Vector{Vector{Op}}
+    ops::Vector{Vector{Op{A}}}
 end
-MonomialBasis() = MonomialBasis(Dict{MonomialKey, Int}(), Vector{Op}[])
+MonomialBasis(::Type{A}) where {A} = MonomialBasis(Dict{MonomialKey, Int}(), Vector{Op{A}}[])
 
-function monomial!(basis::MonomialBasis, ops::Vector{Op}, ctx::NumericContext)
+function monomial!(basis::MonomialBasis{A}, ops::Vector{Op{A}}, ctx::NumericContext) where {A}
     slots = Int[resolve_slot(o, ctx.sites) for o in ops]
     perm = sortperm(slots)
     key = MonomialKey([monomial_op_key(ops[p], slots[p]) for p in perm])
@@ -299,9 +299,9 @@ end
 const JumpVector = Dict{Int, ComplexF64}
 
 function unrolled_jump(
-        J::QAdd, sub_op::Dict{Index, Index}, sub_coef::Dict{Index, Index}, r::CoefficientRules,
-        basis::MonomialBasis, ctx::NumericContext,
-    )
+        J::QAdd{A}, sub_op::Dict{Index, Index}, sub_coef::Dict{Index, Index}, r::CoefficientRules,
+        basis::MonomialBasis{A}, ctx::NumericContext,
+    ) where {A}
     u = JumpVector()
     for (t, c) in J.arguments
         m = monomial!(basis, relabel(t.ops, sub_op), ctx)
@@ -310,8 +310,8 @@ function unrolled_jump(
     return u
 end
 
-jump_terms(u::JumpVector, basis::MonomialBasis) =
-    OpTerm[(c, basis.ops[m]) for (m, c) in u if !iszero(c)]
+jump_terms(u::JumpVector, basis::MonomialBasis{A}) where {A} =
+    OpTerm{A}[(c, basis.ops[m]) for (m, c) in u if !iszero(c)]
 
 @noinline not_psd_error(λ) = throw(
     ArgumentError(
@@ -340,9 +340,9 @@ jump_terms(u::JumpVector, basis::MonomialBasis) =
 )
 
 function master_collapse_operators(
-        L::Lindbladian{QAdd}, ctx::NumericContext, r::CoefficientRules, tp, tol::Real,
-    )
-    basis = MonomialBasis()
+        L::Lindbladian{QAdd{A}}, ctx::NumericContext, r::CoefficientRules, tp, tol::Real,
+    ) where {A}
+    basis = MonomialBasis(A)
     Γ = Dict{Tuple{Int, Int}, ComplexF64}()
     td = Tuple{JumpVector, Complex{Num}}[]
     for (ch, γ) in channels(L)
@@ -366,7 +366,7 @@ function master_collapse_operators(
             return nothing
         end
     end
-    static_terms = Vector{OpTerm}[]
+    static_terms = Vector{OpTerm{A}}[]
     for block in rate_blocks(length(basis.ops), Γ)
         append_block_terms!(static_terms, block, Γ, basis, tol)
     end
@@ -399,9 +399,9 @@ function rate_blocks(n::Int, Γ::Dict{Tuple{Int, Int}, ComplexF64})
 end
 
 function append_block_terms!(
-        out::Vector{Vector{OpTerm}}, block::Vector{Int}, Γ::Dict{Tuple{Int, Int}, ComplexF64},
-        basis::MonomialBasis, tol::Real,
-    )
+        out::Vector{Vector{OpTerm{A}}}, block::Vector{Int}, Γ::Dict{Tuple{Int, Int}, ComplexF64},
+        basis::MonomialBasis{A}, tol::Real,
+    ) where {A}
     G = ComplexF64[get(Γ, (a, b), 0.0im) for a in block, b in block]
     scale_ = maximum(abs, G; init = 0.0)
     iszero(scale_) && return out
@@ -412,7 +412,7 @@ function append_block_terms!(
         λ = F.values[k]
         λ < -cutoff && not_psd_error(λ)
         λ <= cutoff && continue
-        terms = OpTerm[]
+        terms = OpTerm{A}[]
         for (row, m) in enumerate(block)
             w = sqrt(λ) * F.vectors[row, k]
             iszero(w) || push!(terms, (w, basis.ops[m]))
@@ -435,9 +435,9 @@ function collapse_amplitude(r::Number, t)
     return sqrt(max(real(r), 0.0))
 end
 
-td_collapse(::Vector{OpTerm}, ::Complex{Num}, ::NumericContext, ::Tuple{}) = symbolic_rate_error()
+td_collapse(::Vector{<:OpTerm}, ::Complex{Num}, ::NumericContext, ::Tuple{}) = symbolic_rate_error()
 
-function td_collapse(terms::Vector{OpTerm}, rate::Complex{Num}, ctx::NumericContext, tp::AbstractDict)
+function td_collapse(terms::Vector{<:OpTerm}, rate::Complex{Num}, ctx::NumericContext, tp::AbstractDict)
     op = static_operator(terms, ctx, EagerOperator())
     basevars, valuefuncs, p_aware = time_basis(tp)
     check_time_variables(rate, basevars)

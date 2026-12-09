@@ -12,21 +12,21 @@ of indices the term requires to differ. It is public but not exported.
 julia> a = Destroy(FockSpace(:cavity), :a);
 
 julia> [term.ops for (term, c) in 2 * a' * a]
-1-element Vector{Vector{Op}}:
+1-element Vector{Vector{Op{SecondQuantizedAlgebra.BuiltinAlgebras}}}:
  [a', a]
 ```
 
 See also [`Coeff`](@ref), [`get_operators`](@ref).
 """
-struct QTerm
-    ops::Vector{Op}
+struct QTerm{A}
+    ops::Vector{Op{A}}
     ne::Vector{NonEqualPair}
     hash::UInt
-    QTerm(ops::Vector{Op}, ne::Vector{NonEqualPair}) = new(ops, ne, qterm_hash(ops, ne))
-    QTerm(ops::Vector{Op}, ne::Vector{NonEqualPair}, h::UInt) = new(ops, ne, h)
+    QTerm(ops::Vector{Op{A}}, ne::Vector{NonEqualPair}) where {A} = new{A}(ops, ne, qterm_hash(ops, ne))
+    QTerm(ops::Vector{Op{A}}, ne::Vector{NonEqualPair}, h::UInt) where {A} = new{A}(ops, ne, h)
 end
 
-@inline qterm_hash(ops::Vector{Op}, ne::Vector{NonEqualPair}) =
+@inline qterm_hash(ops::Vector{<:Op}, ne::Vector{NonEqualPair}) =
     hash(:QTerm, hash(ops, hash(ne, zero(UInt))))
 
 Base.isequal(a::QTerm, b::QTerm) = a.hash == b.hash && isequal(a.ops, b.ops) && isequal(a.ne, b.ne)
@@ -34,13 +34,13 @@ Base.:(==)(a::QTerm, b::QTerm) = isequal(a, b)
 Base.hash(term::QTerm, h::UInt) = hash(term.hash, h)
 
 """
-    QTermDict
+    QTermDict{A}
 
-Alias for `Dict{QTerm, CNum}`, the storage type backing every [`QAdd`](@ref).
+Alias for `Dict{QTerm{A}, CNum}`, the storage type backing every [`QAdd`](@ref).
 Each entry maps an exact term identity `(ops, ne)` to its prefactor. Iteration
-yields `Pair{QTerm, CNum}`; callers reach `term.ops` and `term.ne` directly.
+yields `Pair{QTerm{A}, CNum}`; callers reach `term.ops` and `term.ne` directly.
 """
-const QTermDict = Dict{QTerm, CNum}
+const QTermDict{A} = Dict{QTerm{A}, CNum}
 
 @inline copy_ne(ne::Vector{NonEqualPair}) = isempty(ne) ? EMPTY_NE : copy(ne)
 
@@ -123,7 +123,7 @@ canonicalizes `ne`. Every [`QTermDict`](@ref) insertion goes through this so tha
 structural equality of `(ops, ne)` always implies equal hash keys.
 """
 function term_key(
-        ops::Vector{Op},
+        ops::Vector{<:Op},
         ne::Vector{NonEqualPair} = EMPTY_NE,
     )
     return QTerm(copy(ops), canonical_ne(ne))
@@ -137,9 +137,9 @@ collection applies only when both the operator sequence and the constraint set
 match exactly.
 """
 function addto!(
-        d::QTermDict, ops::Vector{Op}, c::CNum,
+        d::QTermDict{A}, ops::Vector{Op{A}}, c::CNum,
         ne::Vector{NonEqualPair} = EMPTY_NE,
-    )
+    ) where {A}
     return addto_key!(d, term_key(ops, ne), c)
 end
 

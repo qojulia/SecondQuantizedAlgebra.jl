@@ -213,13 +213,13 @@ function numeric_average_impl(avg::RawExpression, state, d::AbstractDict{<:QSym}
     if SymbolicUtils.hasmetadata(avg, AverageOperator) ||
             (SymbolicUtils.iscall(avg) && SymbolicUtils.operation(avg) isa AvgFunc) ||
             is_indexed_sum(avg)
-        return to_complex(numeric_average_impl(undo_average(avg), state, d))
+        return with_operand(q -> to_complex(numeric_average_impl(q, state, d)), undo_average(avg))::Union{Float64, ComplexF64}
     end
     avg === Symbolics.IM && return ComplexF64(im)
     if SymbolicUtils.isconst(avg)
         v = avg.val
-        v isa Op && return to_complex(numeric_average_impl(v, state, d))
-        v isa QAdd && return to_complex(numeric_average_impl(v, state, d))
+        v isa Union{Op, QAdd} &&
+            return with_operand(q -> to_complex(numeric_average_impl(q, state, d)), v)::Union{Float64, ComplexF64}
         return to_complex(avg)
     end
     SymbolicUtils.iscall(avg) || throw(ArgumentError("numeric_average not implemented for $(typeof(avg))"))

@@ -142,14 +142,14 @@ function change_index(op::QSym, m::IndexMap)
     return new_idx === op.index ? op : IndexedOperator(op, new_idx)
 end
 
-function change_index(s::QAdd, m::IndexMap)
+function change_index(s::QAdd{A}, m::IndexMap) where {A}
     renames_nothing(m) && return s
-    out = QTermDict()
+    out = QTermDict{A}()
     needs = !isempty(s.indices)
     for (term, c) in s.arguments
         ne_becomes_contradictory(term.ne, m) && continue
         new_c = change_index(c, m)
-        new_ops = Op[change_index(op, m) for op in term.ops]
+        new_ops = Op{A}[change_index(op, m) for op in term.ops]
         new_ne = substitute_ne(term.ne, m)
         if needs
             accumulate_with_diag!(out, new_ops, new_c, s.indices, new_ne)
@@ -220,7 +220,7 @@ function collect_identical_zeros!(acc, x)
 end
 
 
-function depends_on_index_term(c::CNum, ops::Vector{Op}, idx::Index)
+function depends_on_index_term(c::CNum, ops::Vector{<:Op}, idx::Index)
     for op in ops
         op.index == idx && return true
     end
@@ -228,12 +228,12 @@ function depends_on_index_term(c::CNum, ops::Vector{Op}, idx::Index)
 end
 
 function depends_on_scope_index(
-        c::CNum, ops::Vector{Op}, ne::Vector{NonEqualPair}, idx::Index,
+        c::CNum, ops::Vector{<:Op}, ne::Vector{NonEqualPair}, idx::Index,
     )
     return depends_on_index_term(c, ops, idx) || ne_mentions(ne, idx)
 end
 
-bound_indices(c::CNum, ops::Vector{Op}, ne::Vector{NonEqualPair}, indices::Vector{Index}) =
+bound_indices(c::CNum, ops::Vector{<:Op}, ne::Vector{NonEqualPair}, indices::Vector{Index}) =
     Index[idx for idx in indices if depends_on_scope_index(c, ops, ne, idx)]
 bound_indices(t::QTerm, c::CNum, indices::Vector{Index}) = bound_indices(c, t.ops, t.ne, indices)
 
@@ -349,12 +349,12 @@ julia> Σ(σ(2, 2, j), i, [j])
 
 See also [`Index`](@ref), [`IndexedOperator`](@ref), [`assume_distinct_index`](@ref).
 """
-function Σ(expr::QAdd, i::Index, non_equal::Vector{Index} = Index[])
+function Σ(expr::QAdd{A}, i::Index, non_equal::Vector{Index} = Index[]) where {A}
     require_sum_range(i)
     if isempty(non_equal) && !mentions_index(expr, i)
         return expr * index_range(i)
     end
-    out = QTermDict()
+    out = QTermDict{A}()
     scope = Index[i]
     for (term, c) in expr.arguments
         term_scope = push!(bound_indices(term, c, expr.indices), i)
@@ -371,7 +371,7 @@ function Σ(expr::QSym, i::Index, non_equal::Vector{Index} = Index[])
 end
 
 function Σ(expr::Number, i::Index, non_equal::Vector{Index} = Index[])
-    return Σ(single_qadd(to_cnum(expr), Op[]), i, non_equal)
+    return Σ(single_qadd(to_cnum(expr), no_ops(BuiltinAlgebras)), i, non_equal)
 end
 
 function Σ(expr::Union{QField, Number}, i::Index, j::Index, rest::Index...)

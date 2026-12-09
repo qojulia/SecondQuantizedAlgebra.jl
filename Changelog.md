@@ -11,10 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Symbolic expressions render as math when shown as `text/markdown`, e.g. in Literate examples.
+- Packages can add operator algebras, fermions included, through `OpAlgebra` and its rule hooks; the built-in operators use the same hooks. See "Adding an operator algebra" in the developer manual.
 
 ### Changed (breaking)
 
 - The QuantumToolbox extension now supports the 0.52 series; older releases are no longer supported.
+- `Op`, `QAdd`, `QExpr`, `SuperOperator` and the other expression types carry the union of their operator algebras as a type parameter, `Op{BuiltinAlgebras}` for built-in operators. Dispatch on `Lindbladian{QAdd}` or `Vector{Op}` becomes `Lindbladian{<:QAdd}` or `Vector{<:Op}`.
+- `OpKind` is a struct with an algebra byte and a role byte instead of an `@enum`; the `OP_*` constants keep their names.
 
 ## [v0.15.0]
 

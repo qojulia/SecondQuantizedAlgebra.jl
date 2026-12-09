@@ -33,6 +33,9 @@ struct Channel{O <: Union{QAdd, QExpr}}
     end
 end
 
+algebras(::Type{<:Union{QAdd{A}, QExpr{A}}}) where {A} = A
+algebras(::Channel{O}) where {O} = algebras(O)
+
 Base.isequal(a::Channel, b::Channel) = a.hash == b.hash &&
     isequal(a.jump, b.jump) && isequal(a.partner, b.partner) &&
     isequal(a.scope, b.scope) && isequal(a.ne, b.ne)
@@ -87,26 +90,26 @@ is_diagonal(c::Channel) = c.partner === c.jump || isequal(c.partner, c.jump)
 
 mentions_index(q::QExpr, idx::Index) = idx in get_indices(q)
 
-function split_constant(J::QAdd)
-    constant = QTermDict()
-    rest = QTermDict()
+function split_constant(J::QAdd{A}) where {A}
+    constant = QTermDict{A}()
+    rest = QTermDict{A}()
     for (t, c) in J.arguments
         isempty(t.ops) ? (constant[copy_key(t)] = c) : (rest[copy_key(t)] = c)
     end
-    isempty(constant) && return (J, zero_qadd())
+    isempty(constant) && return (J, zero_qadd(A))
     return (QAdd(rest, copy(J.indices)), QAdd(constant, Index[]))
 end
 
-function split_constant(J::QExpr)
-    qexpr_is_scalar(J) && return (qexpr_zero(), single_qadd(J.coeff, Op[]))
+function split_constant(J::QExpr{A}) where {A}
+    qexpr_is_scalar(J) && return (qexpr_zero(A), single_qadd(J.coeff, no_ops(A)))
     polynomial, poly = polynomial_body(J)
     if polynomial
         body, constant = split_constant(poly)
         return (qexpr_from_qadd(body), constant)
     end
-    J.kind == QEXPR_ADD || return (J, zero_qadd())
-    args = QExprArg[]
-    constant = zero_qadd()
+    J.kind == QEXPR_ADD || return (J, zero_qadd(A))
+    args = QExprArg{A}[]
+    constant = zero_qadd(A)
     for arg in J.args
         if arg isa QAdd
             body, c = split_constant(arg)
@@ -155,14 +158,14 @@ end
 scale_jump(J::QAdd, c::CNum) = J * c
 scale_jump(J::QExpr, c::CNum) = qexpr_scale(J, c)
 
-hamiltonian_accumulator(::Type{QAdd}) = QAddBuilder()
-hamiltonian_accumulator(::Type{QExpr}) = QExprArg[]
+hamiltonian_accumulator(::Type{QAdd{A}}) where {A} = QAddBuilder(A)
+hamiltonian_accumulator(::Type{QExpr{A}}) where {A} = QExprArg{A}[]
 
 add_hamiltonian!(b::QAddBuilder, H::QAdd) = accumulate!(b, H)
-add_hamiltonian!(b::Vector{QExprArg}, H::QExprArg) = (iszero(H) || push!(b, H); b)
+add_hamiltonian!(b::Vector{QExprArg{A}}, H::QExprArg{A}) where {A} = (iszero(H) || push!(b, H); b)
 
 built_hamiltonian(b::QAddBuilder) = drop_identity(build(b))
-built_hamiltonian(b::Vector{QExprArg}) = drop_identity(qexpr_sum(b))
+built_hamiltonian(b::Vector{<:QExprArg}) = drop_identity(qexpr_sum(b))
 
 """
     sum_under_scope(G::QAdd, scope, ne) -> QAdd
@@ -170,11 +173,11 @@ built_hamiltonian(b::Vector{QExprArg}) = drop_identity(qexpr_sum(b))
 `Σ_scope G` under the constraints `ne`, with every binder that `G` does not mention counted
 into the coefficient.
 """
-function sum_under_scope(G::QAdd, scope::Vector{Index}, ne::Vector{NonEqualPair})
+function sum_under_scope(G::QAdd{A}, scope::Vector{Index}, ne::Vector{NonEqualPair}) where {A}
     isempty(scope) && isempty(ne) && return G
-    out = QTermDict()
+    out = QTermDict{A}()
     for (t, c) in G.arguments
-        temp = QTermDict()
+        temp = QTermDict{A}()
         canonicalize!(temp, copy(t.ops), c, merge_ne(t.ne, ne))
         settle_scope!(out, temp, scope)
     end
@@ -197,7 +200,7 @@ end
 
 function channel_mentions(J, K, γ::CNum, idx::Index)
     return mentions_index(J, idx) || mentions_index(K, idx) ||
-        depends_on_index_term(γ, EMPTY_OPS, idx)
+        depends_on_index_term(γ, no_ops(algebras(J)), idx)
 end
 
 function check_jump(J::QAdd)

@@ -1,8 +1,8 @@
-struct QAddBuilder
-    args::QTermDict
+struct QAddBuilder{A}
+    args::QTermDict{A}
     indices::Vector{Index}
 end
-QAddBuilder() = QAddBuilder(QTermDict(), Index[])
+QAddBuilder(::Type{A} = BuiltinAlgebras) where {A} = QAddBuilder(QTermDict{A}(), Index[])
 
 function merge_indices!(dest::Vector{Index}, src::Vector{Index})
     for x in src
@@ -51,7 +51,19 @@ See also [`SuperBuilder`](@ref), [`LindbladianBuilder`](@ref).
 """
 function build end
 
-function accumulate!(b::QAddBuilder, x::QAdd, scale::CNum = CNUM_ONE)
+@noinline builder_algebras_error(::Type{A}, ::Type{B}) where {A, B} = throw(
+    ArgumentError("a builder for the algebras $A cannot hold an expression of the algebras $B"),
+)
+
+builder_operand(::Type{A}, x::Union{Op{A}, QAdd{A}}) where {A} = x
+function builder_operand(::Type{A}, x::Union{Op, QAdd}) where {A}
+    algebras(x) <: A || builder_algebras_error(A, algebras(x))
+    return with_algebras(A, x)
+end
+
+accumulate!(b::QAddBuilder{A}, x::QAdd, scale::CNum = CNUM_ONE) where {A} =
+    accumulate!(b, builder_operand(A, x), scale)
+function accumulate!(b::QAddBuilder{A}, x::QAdd{A}, scale::CNum = CNUM_ONE) where {A}
     iszero(scale) && return b
     for (term, c) in x.arguments
         addto_key!(b.args, copy_key(term), scale === CNUM_ONE ? c : c * scale)
@@ -59,15 +71,16 @@ function accumulate!(b::QAddBuilder, x::QAdd, scale::CNum = CNUM_ONE)
     isempty(x.indices) || merge_indices!(b.indices, x.indices)
     return b
 end
-accumulate!(b::QAddBuilder, x::QSym) = (addto!(b.args, Op[x], CNUM_ONE); b)
-function accumulate!(b::QAddBuilder, x::Coefficient)
+accumulate!(b::QAddBuilder{A}, x::Op) where {A} =
+    (addto!(b.args, Op{A}[builder_operand(A, x)], CNUM_ONE); b)
+function accumulate!(b::QAddBuilder{A}, x::Coefficient) where {A}
     x isa Number && iszero(x) && return b
-    addto!(b.args, EMPTY_OPS, to_cnum(x))
+    addto!(b.args, no_ops(A), to_cnum(x))
     return b
 end
 
-function build(b::QAddBuilder)
-    isempty(b.args) && return zero_qadd()
+function build(b::QAddBuilder{A}) where {A}
+    isempty(b.args) && return zero_qadd(A)
     return QAdd(b.args, drop_unused_indices(b.args, b.indices))
 end
 
@@ -76,14 +89,20 @@ function MA.operate(
     )
     isempty(a) && return init
     if init isa QAdd || init isa QSym || init isa Coefficient
-        return build_sum(identity, a, accumulate!(QAddBuilder(), init))
+        A = init isa Coefficient ? sum_algebras(identity, a) : Union{algebras(init), sum_algebras(identity, a)}
+        return build_sum(identity, a, accumulate!(QAddBuilder(A), init))
     end
     return mapreduce(identity, MA.add!!, a; init)
 end
+MA.promote_operation(::typeof(sum), ::Type{<:AbstractArray{QAdd{A}}}) where {A} = QAdd{A}
 MA.promote_operation(::typeof(sum), ::Type{<:AbstractArray{<:QAdd}}) = QAdd
 
+sum_algebras(::typeof(identity), ::AbstractArray{QAdd{A}}) where {A} = A
+sum_algebras(f, a::AbstractArray) = mapreduce(x -> operand_algebras(f(x)), (x, y) -> Union{x, y}, a)
+
 Base.sum(a::AbstractArray{<:QAdd}) = sum(identity, a)
-Base.sum(f, a::AbstractArray{<:QAdd}) = isempty(a) ? zero(QAdd) : build_sum(f, a, QAddBuilder())
+Base.sum(f, a::AbstractArray{<:QAdd}) =
+    isempty(a) ? zero(QAdd) : build_sum(f, a, QAddBuilder(sum_algebras(f, a)))
 
 function build_sum(f::F, a::AbstractArray{<:QAdd}, b::QAddBuilder) where {F}
     for x in a

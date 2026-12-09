@@ -307,7 +307,7 @@ import SecondQuantizedAlgebra:
     @testset "public entry points remain inferable" begin
         @inferred average(a)
         @inferred average(ad * a)
-        @inferred undo_average(average(a))
+        @inferred QAdd undo_average(average(a))
         i = Index(h, :i, 3, h)
         summed = average(Σ(IndexedOperator(a, i), i))
         @inferred get_sum_indices(summed)

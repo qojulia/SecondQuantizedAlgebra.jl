@@ -23,6 +23,7 @@ include("operators/hilbertspace.jl")
 include("expressions/intern.jl")
 include("expressions/index_types.jl")
 include("operators/op.jl")
+include("operators/algebra.jl")
 
 include("operators/fock.jl")
 include("operators/nlevel.jl")
@@ -163,6 +164,8 @@ export FockSpace, ProductSpace,
     Lindbladian, hamiltonian_action, dissipator, JumpBasis, kossakowski
 
 @public HilbertSpace, QField, QSym, OpKind, optype,
+    OpAlgebra, BuiltinAlgebras, algebras, space_algebras, with_kind, algebra_id, adjoint_rule, is_ordered, commute_rule, reduce_rule, reduces,
+    is_odd, named_sites, show_rule, latex_rule, ReduceKind, NoReduction, ScalarReduction, OpReduction,
     is_destroy, is_create, is_transition, is_collective_transition,
     is_pauli, is_spin, is_position, is_momentum,
     expect,

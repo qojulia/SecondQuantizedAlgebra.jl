@@ -19,8 +19,9 @@ const TARGETS = (
 report_text(report) = sprint(show, MIME("text/plain"), report)
 
 # Prints the offending reports on failure: a bare `@test isempty(...)` shows only the count.
-function test_no_reports(report)
-    reports = map(report_text, JET.get_reports(report))
+test_no_reports(report) = test_no_reports(JET.get_reports(report))
+function test_no_reports(reports::Vector)
+    reports = map(report_text, reports)
     isempty(reports) || @info "unexpected JET reports" reports
     @test isempty(reports)
     return
@@ -32,11 +33,16 @@ function test_entries(entries)
     for (name, thunk) in entries
         @testset "$name" begin
             test_no_reports(JET.@report_call target_modules = TARGETS thunk())
-            test_no_reports(JET.@report_opt target_modules = TARGETS thunk())
+            test_no_reports(filter(!through_erased_call, JET.get_reports(JET.@report_opt target_modules = TARGETS thunk())))
         end
     end
     return
 end
+
+# Symbolic expressions store operators untyped. An operator of an added algebra is dispatched
+# at run time in `erased_call`; built-in operators never reach it.
+through_erased_call(report) =
+    any(frame -> frame.linfo.def isa Method && frame.linfo.def.name === :erased_call, report.vst)
 
 # Generated callback types depend on runtime expressions. Permit their constructor
 # dispatch during conversion; solver update/application checks remain unfiltered.

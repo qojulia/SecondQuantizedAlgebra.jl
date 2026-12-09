@@ -25,13 +25,17 @@ julia> x isa QAdd, length(x)
 
 See also [`QExpr`](@ref), [`normal_order`](@ref), [`sorted_arguments`](@ref).
 """
-struct QAdd <: QField
-    arguments::QTermDict
+struct QAdd{A} <: QField
+    arguments::QTermDict{A}
     indices::Vector{Index}
-    function QAdd(arguments::QTermDict, indices::Vector{Index})
-        return new(prune_dead_ne(arguments, indices), indices)
+    function QAdd(arguments::QTermDict{A}, indices::Vector{Index}) where {A}
+        return new{A}(prune_dead_ne(arguments, indices), indices)
     end
 end
+
+algebras(::QAdd{A}) where {A} = A
+
+empty_qadd(::Type{A}) where {A} = QAdd(QTermDict{A}(), EMPTY_INDICES)
 
 function prune_dead_ne(args::Dict{K, CNum}, indices::Vector{Index}) where {K}
     has_dead_ne(args, indices) || return args
@@ -100,18 +104,18 @@ function constraint_pairs(q::QAdd)
 end
 
 function single_qadd(
-        c::CNum, ops::Vector{Op}, ne::Vector{NonEqualPair} = EMPTY_NE,
+        c::CNum, ops::Vector{Op{A}}, ne::Vector{NonEqualPair} = EMPTY_NE,
         indices::Vector{Index} = EMPTY_INDICES,
-    )
-    iszero(c) && return QAdd(QTermDict(), EMPTY_INDICES)
-    d = QTermDict()
+    ) where {A}
+    iszero(c) && return empty_qadd(A)
+    d = QTermDict{A}()
     addto!(d, ops, c, ne)
     return QAdd(d, indices)
 end
 
 to_qadd(x::QAdd) = x
-to_qadd(x::QSym) = single_qadd(CNUM_ONE, Op[x])
-to_qadd(x::SymbolicUtils.BasicSymbolic) = single_qadd(to_cnum(x), Op[])
+to_qadd(x::Op{A}) where {A} = single_qadd(CNUM_ONE, Op{A}[x])
+to_qadd(x::SymbolicUtils.BasicSymbolic) = single_qadd(to_cnum(x), no_ops(BuiltinAlgebras))
 
 Base.length(a::QAdd) = length(a.arguments)
 Base.iszero(a::QAdd) = isempty(a.arguments)
@@ -121,7 +125,8 @@ Base.iszero(a::QAdd) = isempty(a.arguments)
 
 Multiplicative identity as a unit `QAdd`.
 """
-Base.one(::Type{<:QField}) = single_qadd(CNUM_ONE, Op[])
+Base.one(::Type{<:QField}) = single_qadd(CNUM_ONE, no_ops(BuiltinAlgebras))
+Base.one(::Type{<:Union{Op{A}, QAdd{A}}}) where {A} = single_qadd(CNUM_ONE, no_ops(A))
 Base.one(q::QField) = one(typeof(q))
 
 """
@@ -158,10 +163,10 @@ function Base.hash(q::QAdd, h::UInt)
     return hash(:QAdd, hash(q.arguments, hash(ih, hash(length(q.indices), h))))
 end
 
-function Base.adjoint(q::QAdd)
-    out = QTermDict()
+function Base.adjoint(q::QAdd{A}) where {A}
+    out = QTermDict{A}()
     for (t, c) in q
-        rev = Op[adjoint(o) for o in Iterators.reverse(t.ops)]
+        rev = Op{A}[adjoint(o) for o in Iterators.reverse(t.ops)]
         canonicalize!(out, rev, conj(c), t.ne)
     end
     return QAdd(out, copy(q.indices))
@@ -169,7 +174,7 @@ end
 
 Base.iterate(q::QAdd) = iterate(q.arguments)
 Base.iterate(q::QAdd, state) = iterate(q.arguments, state)
-Base.eltype(::Type{QAdd}) = Pair{QTerm, CNum}
+Base.eltype(::Type{QAdd{A}}) where {A} = Pair{QTerm{A}, CNum}
 
 ne_sort_key(ne::Vector{NonEqualPair}) = copy(ne)
 
@@ -181,7 +186,7 @@ function ne_less(a::Vector{NonEqualPair}, b::Vector{NonEqualPair})
     return la < lb
 end
 
-function sorted_args_less(x::Pair{QTerm, CNum}, y::Pair{QTerm, CNum})
+function sorted_args_less(x::Pair{<:QTerm, CNum}, y::Pair{<:QTerm, CNum})
     xo, yo = x.first.ops, y.first.ops
     lx, ly = length(xo), length(yo)
     lx != ly && return lx < ly
@@ -217,15 +222,15 @@ g * a'
 
 See also [`get_prefactor`](@ref), [`get_operators`](@ref).
 """
-function sorted_arguments(q::QAdd)
-    isempty(q.arguments) && return QAdd[]
+function sorted_arguments(q::QAdd{A}) where {A}
+    isempty(q.arguments) && return QAdd{A}[]
     pairs = collect(q.arguments)
     insertion_sort!(pairs, sorted_args_less)
-    return QAdd[single_qadd(c, term.ops, term.ne, q.indices) for (term, c) in pairs]
+    return QAdd{A}[single_qadd(c, term.ops, term.ne, q.indices) for (term, c) in pairs]
 end
 
 full_op_key(op::QSym) = (
-    sort_key(op)..., Int(op.kind), name_rank(op.name_id),
+    sort_key(op)..., Int(op.kind.code), name_rank(op.name_id),
     Int(op.l1), Int(op.l2), Int(op.g), Int(op.nlev),
 )
 
@@ -345,15 +350,15 @@ julia> a = Destroy(FockSpace(:cavity), :a);
 julia> @variables g;
 
 julia> get_operators(g * a' * a + a)
-2-element Vector{Op}:
+2-element Vector{Op{SecondQuantizedAlgebra.BuiltinAlgebras}}:
  a
  a'
 ```
 
 See also [`get_variables`](@ref), [`unique_up_to_adjoint`](@ref).
 """
-function get_operators(s::QAdd)
-    ops = Op[]
+function get_operators(s::QAdd{A}) where {A}
+    ops = Op{A}[]
     for term in keys(s.arguments)
         append!(ops, term.ops)
     end
@@ -559,7 +564,7 @@ end
 
 coefficient_operand(x::QAdd, ::String) = x
 coefficient_operand(x::QSym, ::String) = to_qadd(x)
-coefficient_operand(x::Coefficient, ::String) = single_qadd(to_cnum(x), Op[])
+coefficient_operand(x::Coefficient, ::String) = single_qadd(to_cnum(x), no_ops(BuiltinAlgebras))
 coefficient_operand(::QField, what::String) = throw(
     ArgumentError(
         "`coefficient` needs a polynomial $what; lower a formal expression with `taylor` first"

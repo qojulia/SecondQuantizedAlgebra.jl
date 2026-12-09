@@ -50,7 +50,7 @@ end
 SQA.numeric_num_subsystems(::StreamingProbe, n::Int) = n
 SQA.numeric_zero(::StreamingProbe, ::Int) = StreamingCounter(0)
 SQA.numeric_materialize(::StreamingProbe, counter::StreamingCounter, ::SQA.EagerOperator) = counter
-function SQA.numeric_add_term!(counter::StreamingCounter, coefficient::ComplexF64, ops::Vector{SQA.Op}, ctx::SQA.NumericContext{StreamingProbe})
+function SQA.numeric_add_term!(counter::StreamingCounter, coefficient::ComplexF64, ops::Vector{<:SQA.Op}, ctx::SQA.NumericContext{StreamingProbe})
     @test coefficient == 1
     @test all(op -> SQA.index_slot(op.index) > 0, ops)
     counter.assignments += 1

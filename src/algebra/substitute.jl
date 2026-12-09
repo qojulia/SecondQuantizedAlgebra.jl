@@ -104,7 +104,7 @@ function SymbolicUtils.substitute(q::QAdd, rules::AbstractDict; replace_adjoint:
     return substitute_with(q, SubstitutionRules(rules, replace_adjoint))
 end
 
-const OpRules = Dict{Op, QAdd}
+const OpRules{A} = Dict{Op{A}, QAdd{A}}
 
 """
     SubstitutionRules
@@ -112,16 +112,27 @@ const OpRules = Dict{Op, QAdd}
 The rules of one substitution: operator rules, scalar rules, and the scalar rules whose
 replacement is not provably real, which must not reach the argument of a phase.
 """
-struct SubstitutionRules
-    ops::OpRules
+struct SubstitutionRules{A}
+    ops::OpRules{A}
     scalars::ScalarRules
     phases::PhaseRules
 end
-SubstitutionRules(ops::OpRules = OpRules(), scalars::ScalarRules = ScalarRules()) =
-    SubstitutionRules(ops, scalars, nonreal_phase_substitutions(scalars))
+SubstitutionRules(
+    ops::OpRules{A} = OpRules{BuiltinAlgebras}(), scalars::ScalarRules = ScalarRules(),
+) where {A} = SubstitutionRules(ops, scalars, nonreal_phase_substitutions(scalars))
+
+algebras(::SubstitutionRules{A}) where {A} = A
 
 function SubstitutionRules(rules::AbstractDict, replace_adjoint::Bool)
-    op_rules = OpRules()
+    A = mapreduce(
+        ((k, v),) -> Union{operand_algebras(k), operand_algebras(v)}, (x, y) -> Union{x, y}, rules;
+        init = BuiltinAlgebras,
+    )
+    return substitution_rules(A, rules, replace_adjoint)
+end
+
+function substitution_rules(::Type{A}, rules::AbstractDict, replace_adjoint::Bool) where {A}
+    op_rules = OpRules{A}()
     scalar_rules = ScalarRules()
     for (k, v) in rules
         add_substitution_rule!(op_rules, scalar_rules, k, v)
@@ -130,16 +141,28 @@ function SubstitutionRules(rules::AbstractDict, replace_adjoint::Bool)
     return SubstitutionRules(op_rules, scalar_rules)
 end
 
+with_algebras(::Type{A}, r::SubstitutionRules{A}) where {A} = r
+function with_algebras(::Type{A}, r::SubstitutionRules) where {A}
+    ops = OpRules{A}()
+    for (k, v) in r.ops
+        ops[retag(A, k)] = with_algebras(A, v)
+    end
+    return SubstitutionRules(ops, r.scalars, r.phases)
+end
+
 Base.isempty(r::SubstitutionRules) = isempty(r.ops) && isempty(r.scalars)
 
 substitute_cnum(c::CNum, r::SubstitutionRules) = substitute_cnum(c, r.scalars, r.phases)
 
-function substitute_with(q::QAdd, r::SubstitutionRules)
+substitute_with(q::QAdd, r::SubstitutionRules) =
+    substitute_with(with_algebras(joint_algebras(q, r), q), with_algebras(joint_algebras(q, r), r))
+
+function substitute_with(q::QAdd{A}, r::SubstitutionRules{A}) where {A}
     (iszero(q) || isempty(r)) && return q
-    out = QTermDict()
+    out = QTermDict{A}()
     indices = copy(q.indices)
     for (t, c) in q
-        temp = QTermDict()
+        temp = QTermDict{A}()
         replacement_indices = substitute_term!(temp, t.ops, c, t.ne, r)
         settle_scope!(out, temp, bound_indices(t, c, q.indices))
         indices = merge_unique(indices, replacement_indices)
@@ -147,8 +170,8 @@ function substitute_with(q::QAdd, r::SubstitutionRules)
     return QAdd(out, drop_unused_indices(out, indices))
 end
 
-function add_substitution_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k::Op, v)
-    op_rules[k] = replacement_qadd(k, v)
+function add_substitution_rule!(op_rules::OpRules{A}, scalar_rules::ScalarRules, k::Op, v) where {A}
+    op_rules[retag(A, k)] = with_algebras(A, replacement_qadd(k, v))
     return op_rules
 end
 function add_substitution_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k, v)
@@ -165,8 +188,9 @@ function add_adjoint_rules!(op_rules::OpRules)
 end
 
 function substitute_term!(
-        out::QTermDict, ops::Vector{Op}, c::CNum, ne::Vector{NonEqualPair}, r::SubstitutionRules,
-    )
+        out::QTermDict{A}, ops::Vector{Op{A}}, c::CNum, ne::Vector{NonEqualPair},
+        r::SubstitutionRules{A},
+    ) where {A}
     if !any(op -> haskey(r.ops, op), ops)
         new_c = substitute_cnum(c, r)
         iszero(new_c) || stream!(out, copy(ops), new_c, ne)
@@ -174,9 +198,9 @@ function substitute_term!(
     end
     indices = EMPTY_INDICES
     for op in ops
-        indices = merge_unique(indices, get(r.ops, op, ZERO_QADD).indices)
+        haskey(r.ops, op) && (indices = merge_unique(indices, r.ops[op].indices))
     end
-    substitute_ops(Op[], c, ne, ops, 1, r.ops) do new_ops, new_c, new_ne
+    substitute_ops(Op{A}[], c, ne, ops, 1, r.ops) do new_ops, new_c, new_ne
         new_c = substitute_cnum(new_c, r)
         iszero(new_c) || canonicalize!(out, new_ops, new_c, new_ne)
     end
@@ -184,9 +208,9 @@ function substitute_term!(
 end
 
 function substitute_ops(
-        sink::F, prefix::Vector{Op}, c::CNum, ne::Vector{NonEqualPair},
-        ops::Vector{Op}, k::Int, op_rules::OpRules,
-    ) where {F}
+        sink::F, prefix::Vector{Op{A}}, c::CNum, ne::Vector{NonEqualPair},
+        ops::Vector{Op{A}}, k::Int, op_rules::OpRules{A},
+    ) where {F, A}
     k > length(ops) && (sink(prefix, c, ne); return)
     if !haskey(op_rules, ops[k])
         push!(prefix, ops[k])
@@ -202,6 +226,7 @@ end
 
 replacement_qadd(::Op, v::QAdd) = v
 replacement_qadd(::Op, v::Op) = to_qadd(v)
-replacement_qadd(::Op, v::Union{Number, SymbolicUtils.BasicSymbolic, Coeff}) = single_qadd(to_cnum(v), Op[])
+replacement_qadd(::Op{A}, v::Union{Number, SymbolicUtils.BasicSymbolic, Coeff}) where {A} =
+    single_qadd(to_cnum(v), no_ops(A))
 replacement_qadd(op::Op, v) =
     throw(ArgumentError("operator replacement for `$op` has unsupported value `$v`"))

@@ -25,14 +25,22 @@ function numeric_leaf(op::Op, ctx::NumericContext)
     return embedded_leaf(op, resolve_slot(op, ctx.sites), ctx)
 end
 
+@noinline odd_numeric_error(op::Op) = throw(
+    ArgumentError(
+        "numeric conversion of the odd operator $op is not supported: embedding it in a " *
+            "tensor product would drop its anticommutation with other odd operators",
+    ),
+)
+
 function embedded_leaf(op::Op, slot::Int, ctx::NumericContext)
+    op_is_odd(op) && odd_numeric_error(op)
     leaf = numeric_operator(ctx.backend, op, numeric_subbasis(ctx.backend, ctx.basis, slot))
     return numeric_embed(ctx.backend, ctx.basis, slot, leaf)
 end
 
-leaf_cache(::C) where {C <: NumericContext} = Dict{Tuple{Op, Int}, Base.promote_op(numeric_leaf, Op, C)}()
+leaf_cache(::Type{A}, ::C) where {A, C <: NumericContext} = Dict{Tuple{Op{A}, Int}, Base.promote_op(numeric_leaf, Op{A}, C)}()
 
-function term_factors(ops::Vector{Op}, ctx::NumericContext, leaves::Dict{Tuple{Op, Int}, L}) where {L}
+function term_factors(ops::Vector{Op{A}}, ctx::NumericContext, leaves::Dict{Tuple{Op{A}, Int}, L}) where {A, L}
     factors = Vector{L}(undef, length(ops))
     for (k, op) in enumerate(ops)
         factors[k] = cached_leaf(op, ctx, leaves)
@@ -40,24 +48,24 @@ function term_factors(ops::Vector{Op}, ctx::NumericContext, leaves::Dict{Tuple{O
     return factors
 end
 
-function cached_leaf(op::Op, ctx::NumericContext, leaves::Dict{Tuple{Op, Int}, L}) where {L}
+function cached_leaf(op::Op{A}, ctx::NumericContext, leaves::Dict{Tuple{Op{A}, Int}, L}) where {A, L}
     haskey(ctx.op_subs, op) && return ctx.op_subs[op]
     slot = resolve_slot(op, ctx.sites)
     return get!(() -> embedded_leaf(op, slot, ctx), leaves, (op, slot))
 end
 
-const OpTerm = Tuple{ComplexF64, Vector{Op}}
+const OpTerm{A} = Tuple{ComplexF64, Vector{Op{A}}}
 
-op_terms(q::QAdd) = OpTerm[(to_complex(c), term.ops) for (term, c) in q.arguments]
+op_terms(q::QAdd{A}) where {A} = OpTerm{A}[(to_complex(c), term.ops) for (term, c) in q.arguments]
 
-function assemble_op_terms(terms::Vector{OpTerm}, ctx::NumericContext)
-    leaves = leaf_cache(ctx)
+function assemble_op_terms(terms::Vector{OpTerm{A}}, ctx::NumericContext) where {A}
+    leaves = leaf_cache(A, ctx)
     numeric_terms = [(c, term_factors(ops, ctx, leaves)) for (c, ops) in terms]
-    isempty(numeric_terms) && push!(numeric_terms, (0.0im, term_factors(Op[], ctx, leaves)))
+    isempty(numeric_terms) && push!(numeric_terms, (0.0im, term_factors(no_ops(A), ctx, leaves)))
     return numeric_assemble(ctx.backend, ctx.basis, numeric_terms)
 end
 
-static_operator(terms::Vector{OpTerm}, ctx::NumericContext, op_type) =
+static_operator(terms::Vector{OpTerm{A}}, ctx::NumericContext, op_type) where {A} =
     numeric_materialize(ctx.backend, assemble_op_terms(terms, ctx), op_type)
 function static_operator(q::QAdd, ctx::NumericContext, op_type)
     isempty(q.indices) && return static_operator(op_terms(q), ctx, op_type)
@@ -82,10 +90,10 @@ end
 to_numeric_td(q::QAdd, ctx::NumericContext, time_parameter) =
     to_numeric_td(coeff_terms(q), ctx, time_parameter)
 
-function to_numeric_td(terms::Vector{CoeffTerm}, ctx::NumericContext, time_parameter)
+function to_numeric_td(terms::Vector{CoeffTerm{A}}, ctx::NumericContext, time_parameter) where {A}
     basevars, valuefuncs, p_aware = time_basis(time_parameter)
-    leaves = leaf_cache(ctx)
-    no_factors = term_factors(Op[], ctx, leaves)
+    leaves = leaf_cache(A, ctx)
+    no_factors = term_factors(no_ops(A), ctx, leaves)
     td_terms = Tuple{TDCoeff, typeof(no_factors)}[]
     for (c_, ops) in terms
         coef = td_coeff(to_num(c_), basevars, valuefuncs, p_aware)
@@ -99,7 +107,7 @@ numeric_operator_dict(::NumericBackend, operators::Dict{QSym, Union{}}, ::Bool) 
 function numeric_operator_dict(be::NumericBackend, operators::AbstractDict, adjoint_ops::Bool)
     explicit = Dict(operator_key(k) => v for (k, v) in operators)
     adjoints = Dict(Base.adjoint(k) => operator_adjoint(be, v) for (k, v) in explicit if adjoint_ops)
-    out = Dict{Op, Union{valtype(explicit), valtype(adjoints)}}()
+    out = Dict{keytype(explicit), Union{valtype(explicit), valtype(adjoints)}}()
     return merge!(out, adjoints, explicit)
 end
 
@@ -167,7 +175,7 @@ function to_numeric_translated(
         return numeric_materialize(ctx.backend, to_complex(c) * numeric_identity(ctx.backend, ctx.basis), op_type)
     end
     check_td_op_type(op_type)
-    return to_numeric_td(single_qadd(to_cnum(c), Op[]), ctx, time_parameter)
+    return to_numeric_td(single_qadd(to_cnum(c), no_ops(BuiltinAlgebras)), ctx, time_parameter)
 end
 
 function check_td_op_type(op_type)

@@ -45,8 +45,8 @@ commutator_delimiters(::LatexStyle) = ("-i\\left[", ",\\cdot\\right]")
 dissipator_delimiters(::TextStyle) = ("𝒟[", ", ", "]")
 dissipator_delimiters(::LatexStyle) = ("\\mathcal{D}\\left[", ",", "\\right]")
 
-render_ops(::TextStyle, ops::Vector{Op}) = sprint(show_ops, ops)
-render_ops(style::LatexStyle, ops::Vector{Op}) = join((latex_inline(op) for op in ops), product_separator(style))
+render_ops(::TextStyle, ops::Vector{<:Op}) = sprint(show_ops, ops)
+render_ops(style::LatexStyle, ops::Vector{<:Op}) = join((latex_inline(op) for op in ops), product_separator(style))
 
 render_side(style::PrintStyle, q::QField) = isone(q) ? "" : sprint(show_qexpr, style, q, QEXPR_PREC_MUL)
 

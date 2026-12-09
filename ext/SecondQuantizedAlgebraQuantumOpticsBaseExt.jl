@@ -166,11 +166,11 @@ function SQA.numeric_function(::QuantumOpticsBackend, f::F, op::QOB.Operator) wh
 end
 
 function SQA.static_operator(
-        terms::Vector{SQA.OpTerm}, ctx::SQA.NumericContext{QuantumOpticsBackend, B},
+        terms::Vector{SQA.OpTerm{A}}, ctx::SQA.NumericContext{QuantumOpticsBackend, B},
         ::SQA.EagerOperator,
-    ) where {B <: QOB.CompositeBasis}
+    ) where {A, B <: QOB.CompositeBasis}
     b = ctx.basis
-    factors = Dict{Tuple{Op, Int}, SparseMatrixCSC{ComplexF64, Int}}()
+    factors = Dict{Tuple{Op{A}, Int}, SparseMatrixCSC{ComplexF64, Int}}()
     rows, cols, vals = Int[], Int[], ComplexF64[]
     for (c, ops) in terms
         append_scaled!(rows, cols, vals, c, eager_term(ops, ctx, factors))
@@ -178,7 +178,7 @@ function SQA.static_operator(
     return QOB.Operator(b, b, sparse(rows, cols, vals, length(b), length(b)))
 end
 
-function eager_term(ops::Vector{Op}, ctx::SQA.NumericContext, factors::Dict{Tuple{Op, Int}, SparseMatrixCSC{ComplexF64, Int}})
+function eager_term(ops::Vector{Op{A}}, ctx::SQA.NumericContext, factors::Dict{Tuple{Op{A}, Int}, SparseMatrixCSC{ComplexF64, Int}}) where {A}
     isempty(ops) && return sparse_identity(length(ctx.basis))
     m = eager_factor(ops[1], ctx, factors)
     for k in 2:length(ops)
@@ -187,7 +187,7 @@ function eager_term(ops::Vector{Op}, ctx::SQA.NumericContext, factors::Dict{Tupl
     return m
 end
 
-function eager_factor(op::Op, ctx::SQA.NumericContext, factors::Dict{Tuple{Op, Int}, SparseMatrixCSC{ComplexF64, Int}})
+function eager_factor(op::Op{A}, ctx::SQA.NumericContext, factors::Dict{Tuple{Op{A}, Int}, SparseMatrixCSC{ComplexF64, Int}}) where {A}
     haskey(ctx.op_subs, op) && return QOB.sparse(ctx.op_subs[op]).data
     slot = SQA.resolve_slot(op, ctx.sites)
     return get!(() -> embed_matrix(ctx.basis, slot, slot_matrix(op, ctx.basis.bases, slot, 1)), factors, (op, slot))
@@ -219,10 +219,10 @@ function SQA.numeric_average_impl(q::Union{Op, SQA.QAdd}, state::QOB.LazyKet, d:
     return acc
 end
 
-average_terms(op::Op) = SQA.OpTerm[(1.0 + 0.0im, Op[op])]
+average_terms(op::Op{A}) where {A} = SQA.OpTerm{A}[(1.0 + 0.0im, Op{A}[op])]
 average_terms(q::SQA.QAdd) = SQA.op_terms(q)
 
-function product_expect(ops::Vector{Op}, ctx::SQA.NumericContext, kets::Vector{Vector{ComplexF64}})
+function product_expect(ops::Vector{<:Op}, ctx::SQA.NumericContext, kets::Vector{Vector{ComplexF64}})
     result = 1.0 + 0.0im
     for (slot, ψ) in enumerate(kets)
         v = ψ
@@ -267,8 +267,8 @@ QOB.liouvillian(H::SQA.QField, J::AbstractVector{<:SQA.QField}; rates = nothing)
 
 SQA.numeric_zero(be::QuantumOpticsBackend, basis) = QOB.Operator(basis, basis, spzeros(ComplexF64, length(basis), length(basis)))
 
-function SQA.numeric_add_term!(result, coefficient::ComplexF64, ops::Vector{Op}, ctx::SQA.NumericContext{QuantumOpticsBackend})
-    term = SQA.static_operator(SQA.OpTerm[(1.0 + 0.0im, ops)], ctx, SQA.EagerOperator())
+function SQA.numeric_add_term!(result, coefficient::ComplexF64, ops::Vector{Op{A}}, ctx::SQA.NumericContext{QuantumOpticsBackend}) where {A}
+    term = SQA.static_operator(SQA.OpTerm{A}[(1.0 + 0.0im, ops)], ctx, SQA.EagerOperator())
     result.data .+= coefficient .* term.data
     return result
 end

@@ -51,7 +51,7 @@ is meant.
 """
     ReduceKind
 
-Outcome tag for `reduce_pair`:
+Outcome tag of a [`reduce_rule`](@ref):
 - `NoReduction`: pair does not reduce; `op` and `factor` slots are ignored.
 - `ScalarReduction`: pair contracts to the scalar `factor`; both ops disappear.
 - `OpReduction`: pair reduces to `op * factor`; `op` replaces the first input.
