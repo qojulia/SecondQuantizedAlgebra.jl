@@ -14,13 +14,14 @@ authors:
     orcid: 0009-0003-3854-0264
     affiliation: 2
   - name: David Plankensteiner
+    orcid: 0009-0007-2415-4230
     affiliation: 3
 affiliations:
   - name: Department of Physics, University of Konstanz, Germany
     index: 1
   - name: Department of Physics, Massachusetts Institute of Technology, Cambridge, Massachusetts, USA
     index: 2
-  - name: QuEra Computing Inc., USA
+  - name: Institut für Theoretische Physik, Universität Innsbruck, Technikerstr. 21a, A-6020 Innsbruck, Austria
     index: 3
 date: 7 December 2026
 bibliography: paper.bib
