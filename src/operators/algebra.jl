@@ -24,8 +24,9 @@ abstract type OpAlgebra end
     algebra_id(alg::OpAlgebra) -> UInt8
 
 Identifier of the algebra `alg`, the high byte of each of its [`OpKind`](@ref)s. Every
-algebra must define it. The built-in algebras use ids below `0x10`, and the algebras that
-meet in one expression must have distinct ids.
+algebra must define it. The ids `0x00` to `0x0f` are reserved for the built-in algebras, and
+the algebras that meet in one expression must have distinct ids. Ids are not checked: two
+algebras with the same id silently follow each other's rules.
 
 See also [`OpAlgebra`](@ref), [`OpKind`](@ref).
 """
@@ -179,7 +180,8 @@ Op(kind::OpKind, args...) = Op{BuiltinAlgebras}(kind, args...)
     Op{A}(kind::OpKind, name::Symbol, subsystem::Int)
 
 Operator of the kind `kind` named `name` on factor `subsystem`, for an algebra added by a
-package. `A` must contain the algebra of `kind`.
+package. `A` must contain the algebra of `kind`; this is not checked, and an operator whose
+kind is outside `A` silently follows the rules of another algebra in `A`.
 
 See also [`space_algebras`](@ref), [`with_kind`](@ref).
 """
