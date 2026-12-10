@@ -33,6 +33,8 @@ SQA.show_rule(::FermionAlgebra, io::IO, o::Op) = (o.kind === F_CREATE && write(i
 SQA.latex_rule(::FermionAlgebra, o::Op, name::String, suffix::String) =
     o.kind === F_CREATE ? "$(name)^{+}$(suffix)" : "$(name)$(suffix)"
 
+odd_allocations(o) = (SQA.op_is_odd(o); @allocations SQA.op_is_odd(o))
+
 struct HermitianAlgebra <: OpAlgebra end
 SQA.algebra_id(::HermitianAlgebra) = 0x11
 const HermitianAlgebras = Union{BuiltinAlgebras, HermitianAlgebra}
@@ -156,7 +158,7 @@ const HermitianAlgebras = Union{BuiltinAlgebras, HermitianAlgebra}
     @testset "rules dispatch statically" begin
         @inferred c * c'
         @inferred c' * c * c'
-        @test @allocations(SQA.op_is_odd(c)) == 0
+        @test odd_allocations(c) == 0
         @test SQA.op_is_odd(c) && !SQA.op_is_odd(Destroy(FockSpace(:a), :a))
         @test_throws ArgumentError Op{BuiltinAlgebras}(F_DESTROY, :w, 1)
     end
