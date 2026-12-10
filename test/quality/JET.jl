@@ -297,7 +297,6 @@ end
                     ("coefficient_terms", () -> coefficient_terms(g^2 + 2g + 3)),
                     ("simplify trigonometric identity", () -> simplify((cos(θ)^2 + sin(θ)^2) * a)),
                     ("map_coefficients", () -> map_coefficients(x -> 2x, Hp)),
-                    ("harmonics / secular / harmonic", () -> (harmonics(g * a * expim(ω * t) + Δ * ad * a, ω, t), secular(g * a * expim(ω * t), ω, t), harmonic(g * a * expim(ω * t), ω, t, 1))),
                 ],
             )
         end
@@ -333,16 +332,9 @@ end
                     ("RotatingFrame(H0, t)", () -> RotatingFrame(H0, t)),
                     ("gauge_term(RotatingFrame)", () -> gauge_term(RotatingFrame(H0, t))),
                     ("DisplacementFrame(a, ω a' a)", () -> DisplacementFrame(a, ω * ad * a)),
-                    ("DisplacementFrame(a, driven H, t)", () -> DisplacementFrame(a, fock_reference, t)),
                     ("DisplacementFrame(x, p, H)", () -> DisplacementFrame(xx, pp, (ω / 2) * (xx^2 + pp^2) + η * xx)),
-                    ("DisplacementFrame(x, p, driven H, t)", () -> DisplacementFrame(xx, pp, quadrature_reference, t)),
-                    ("timed Displace / Squeeze", () -> (Displace(a, η * t, t), Squeeze(a, r * t, 0, t))),
                     ("two-mode Rotation / Squeeze", () -> (Rotation(a1, b1, θ), Squeeze(a1, b1, r))),
-                    ("timed two-mode Rotation / Squeeze", () -> (Rotation(a1, b1, ω * t, t), Squeeze(a1, b1, r * t, t))),
                     ("quadrature Rotation / Squeeze / Displace", () -> (Rotation(xx, pp, θ), Squeeze(xx, pp, r), Displace(xx, pp, dx, dp))),
-                    ("timed quadrature Displace", () -> Displace(xx, pp, η * t, ω * t^2, t)),
-                    ("spin Rotation", () -> (Rotation(sx, 3, θ), Rotation(sx, 3, t, t))),
-                    ("N-level Rotation", () -> (Rotation(σge, [0 1; 1 0]), Rotation(σge, [0 1; 1 0], t))),
                     ("multimode Bogoliubov", () -> (Bogoliubov((a1, b1), [1 0; 0 1], [0 0; 0 0]), Bogoliubov(a, [1;;], [0;;]))),
                     ("leaf generators", () -> (UnitaryTransform(pz, θ), RotatingFrame(pz, t))),
                     ("adjoint(U)", () -> U'),
@@ -597,6 +589,39 @@ end
         @testset "Known runtime dispatch" begin
             test_known_dispatch(
                 [
+                    # Since Symbolics 7.51; https://github.com/JuliaSymbolics/Symbolics.jl/pull/2186
+                    (
+                        "harmonics / secular / harmonic", "Symbolics.derivative infers as Any",
+                        () -> (harmonics(g * a * expim(ω * t) + Δ * ad * a, ω, t), secular(g * a * expim(ω * t), ω, t), harmonic(g * a * expim(ω * t), ω, t, 1)),
+                    ),
+                    (
+                        "DisplacementFrame(a, driven H, t)", "Symbolics.derivative infers as Any",
+                        () -> DisplacementFrame(a, fock_reference, t),
+                    ),
+                    (
+                        "DisplacementFrame(x, p, driven H, t)", "Symbolics.derivative infers as Any",
+                        () -> DisplacementFrame(xx, pp, quadrature_reference, t),
+                    ),
+                    (
+                        "timed Displace / Squeeze", "Symbolics.derivative infers as Any",
+                        () -> (Displace(a, η * t, t), Squeeze(a, r * t, 0, t)),
+                    ),
+                    (
+                        "timed two-mode Rotation / Squeeze", "Symbolics.derivative infers as Any",
+                        () -> (Rotation(a1, b1, ω * t, t), Squeeze(a1, b1, r * t, t)),
+                    ),
+                    (
+                        "timed quadrature Displace", "Symbolics.derivative infers as Any",
+                        () -> Displace(xx, pp, η * t, ω * t^2, t),
+                    ),
+                    (
+                        "spin Rotation", "Symbolics.derivative infers as Any",
+                        () -> (Rotation(sx, 3, θ), Rotation(sx, 3, t, t)),
+                    ),
+                    (
+                        "N-level Rotation", "Symbolics.derivative infers as Any",
+                        () -> (Rotation(σge, [0 1; 1 0]), Rotation(σge, [0 1; 1 0], t)),
+                    ),
                     (
                         "SpinSpace with runtime spin", "SpinBasis{S} carries the spin as a type parameter",
                         () -> to_numeric(sx, hs, 1 // 2; backend = QuantumOpticsBackend()),
