@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Symbolic expressions render as math when shown as `text/markdown`, e.g. in Literate examples.
+
 ### Changed (breaking)
 
 - The QuantumToolbox extension now supports the 0.52 series; older releases are no longer supported.
