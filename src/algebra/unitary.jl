@@ -14,15 +14,15 @@ end
     AFFINE_NONE
 end
 
-struct AffineBlock
+struct AffineBlock{A}
     structure::AffineStructure
-    basis::Vector{Op}
+    basis::Vector{Op{A}}
     linear::Matrix{CNum}
     shift::Vector{CNum}
 end
 
-struct AffineAction
-    blocks::Vector{AffineBlock}
+struct AffineAction{A}
+    blocks::Vector{AffineBlock{A}}
     relations::Vector{ParamRelation}
 end
 
@@ -59,16 +59,18 @@ julia> conjugate(a, Displace(a, 1//2) * Rotation(a, θ))
 
 See also [`conjugate`](@ref), [`transform`](@ref), [`generators`](@ref).
 """
-struct UnitaryTransform{T}
-    action::AffineAction
-    rules::Dict{Op, QAdd}
-    gauge::QAdd
+struct UnitaryTransform{T, A}
+    action::AffineAction{A}
+    rules::Dict{Op{A}, QAdd{A}}
+    gauge::QAdd{A}
     time::T
 
-    function UnitaryTransform{T}(action::AffineAction, rules::Dict{Op, QAdd}, gauge::QAdd, time::T) where {T}
+    function UnitaryTransform{T}(
+            action::AffineAction{A}, rules::Dict{Op{A}, QAdd{A}}, gauge::QAdd{A}, time::T,
+        ) where {T, A}
         (T === StaticTime || T === DynamicTime) ||
             throw(ArgumentError("invalid unitary-transform time marker `$T`"))
-        return new{T}(action, rules, gauge, time)
+        return new{T, A}(action, rules, gauge, time)
     end
 end
 
@@ -83,12 +85,12 @@ function fock_or_throw(o::Op, what::AbstractString)
     return lowering(o)
 end
 
-const FockModes = Union{Op, Tuple{Vararg{Op}}, AbstractVector{Op}}
+const FockModes = Union{Op, Tuple{Vararg{Op}}, AbstractVector{<:Op}}
 
-fock_modes(mode::Op, what::AbstractString) = fock_modes(Op[mode], what)
-function fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{Op}}, what::AbstractString)
+fock_modes(mode::Op{A}, what::AbstractString) where {A} = fock_modes(Op{A}[mode], what)
+function fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{<:Op}}, what::AbstractString)
     isempty(modes) && unitary_error("$what needs at least one Fock mode")
-    lowering_modes = Op[]
+    lowering_modes = Op{algebras(first(modes))}[]
     sizehint!(lowering_modes, length(modes))
     seen = Set{SiteKey}()
     for mode in modes
@@ -101,26 +103,26 @@ function fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{Op}}, what::A
     return lowering_modes
 end
 
-function site_generators(o::Op)
+function site_generators(o::Op{A}) where {A}
     if is_fock(o)
         d = lowering(o)
-        return Op[d, adjoint(d)]
+        return Op{A}[d, adjoint(d)]
     elseif is_pauli(o) || is_spin(o)
-        return Op[
+        return Op{A}[
             with_levels(o, axis, 0)
                 for axis in 1:3
         ]
     elseif is_transition(o)
         n = Int(o.nlev)
-        return Op[
+        return Op{A}[
             with_levels(o, i, j)
                 for i in 1:n for j in 1:n
         ]
     end
-    return Op[]
+    return Op{A}[]
 end
 
-function validate_complete(generators::Vector{Op})
+function validate_complete(generators::Vector{<:Op})
     available = Set(generators)
     checked = Set{SiteKey}()
     for first_generator in generators
@@ -143,10 +145,10 @@ coefficient_is_real(c::CNum) = isequal(c, conj(c))
 qadd_depends_on(q::QAdd, variable) = any(((_, c),) -> coefficient_depends_on(c, variable), q)
 
 function validated_transform(
-        action::AffineAction, gauge::QAdd, time::T,
-    ) where {T <: Union{StaticTime, DynamicTime}}
+        action::AffineAction{A}, gauge::QAdd, time::T,
+    ) where {A, T <: Union{StaticTime, DynamicTime}}
     rules = affine_rules(action)
-    generators = sort!(collect(keys(rules)); lt = canonical_isless)
+    generators = sort!(Op{A}[k for k in keys(rules)]; lt = canonical_isless)
     for generator in generators
         is_free_family(generator) && unitary_error(
             "unitary transforms of free indexed-operator families are not part of " *
@@ -154,7 +156,7 @@ function validated_transform(
         )
     end
     validate_complete(generators)
-    return UnitaryTransform{T}(action, rules, gauge, time)
+    return UnitaryTransform{T}(action, rules, with_algebras(A, gauge), time)
 end
 
 function time_or_throw(t::Num)
@@ -165,8 +167,8 @@ function time_or_throw(t::Num)
     return t
 end
 
-function timed_transform(U::UnitaryTransform{StaticTime}, gauge::QAdd, t::Num)
-    reduced = reduce_params(gauge, U.action.relations)
+function timed_transform(U::UnitaryTransform{StaticTime, A}, gauge::QAdd, t::Num) where {A}
+    reduced = with_algebras(A, reduce_params(gauge, U.action.relations))
     return UnitaryTransform{DynamicTime}(U.action, U.rules, reduced, DynamicTime(t))
 end
 
@@ -184,7 +186,7 @@ function validate_coverage(q::QAdd, U::UnitaryTransform)
     return q
 end
 
-apply_rules(q::QAdd, rules::Dict{Op, QAdd}) = substitute_with(q, SubstitutionRules(rules))
+apply_rules(q::QAdd{A}, rules::Dict{Op{A}, QAdd{A}}) where {A} = substitute_with(q, SubstitutionRules(rules))
 
 function reduce_params(q::QAdd, relations::Vector{ParamRelation})
     isempty(relations) && return q
@@ -217,9 +219,11 @@ conj(α)*α + conj(α) * a + α * a' + a' * a
 
 See also [`transform`](@ref), [`UnitaryTransform`](@ref).
 """
-function conjugate(q::QAdd, U::UnitaryTransform)
-    validate_coverage(q, U)
-    return reduce_params(apply_rules(q, U.rules), U.action.relations)
+function conjugate(q::QAdd{B}, U::UnitaryTransform{T, A}) where {B, T, A}
+    B <: A || return conjugate(q, with_algebras(Union{A, B}, U))
+    promoted = with_algebras(A, q)
+    validate_coverage(promoted, U)
+    return reduce_params(apply_rules(promoted, U.rules), U.action.relations)
 end
 
 conjugate(o::QSym, U::UnitaryTransform) =
@@ -256,9 +260,13 @@ transform(q::QAdd, U::UnitaryTransform{DynamicTime}) = conjugate(q, U) + U.gauge
 transform(o::QSym, U::UnitaryTransform) =
     transform(to_qadd(o), U)
 
-conjugate(q::QExpr, U::UnitaryTransform) = map_args(
-    arg -> conjugate(arg, U), q, reduce_affine(q.coeff, U.action.relations, ParamRelation[]),
-)
+function conjugate(q::QExpr{B}, U::UnitaryTransform{T, A}) where {B, T, A}
+    frame = with_algebras(Union{A, B}, U)
+    return map_args(
+        conjugate, with_algebras(Union{A, B}, q),
+        reduce_affine(q.coeff, U.action.relations, ParamRelation[]), frame,
+    )
+end
 
 transform(q::QExpr, U::UnitaryTransform{StaticTime}) = conjugate(q, U)
 transform(q::QExpr, U::UnitaryTransform{DynamicTime}) = conjugate(q, U) + U.gauge
@@ -299,7 +307,7 @@ julia> @qnumbers a::Destroy(h, 1) b::Destroy(h, 2);
 julia> @variables θ;
 
 julia> generators(Rotation(a, b, θ))
-4-element Vector{Op}:
+4-element Vector{Op{SecondQuantizedAlgebra.BuiltinAlgebras}}:
  a
  a'
  b
@@ -368,9 +376,30 @@ function check_adopted_time(U::UnitaryTransform{StaticTime}, t::Num)
     return U
 end
 
+algebras(::UnitaryTransform{T, A}) where {T, A} = A
+
+with_algebras(::Type{A}, U::UnitaryTransform{T, A}) where {T, A} = U
+function with_algebras(::Type{C}, U::UnitaryTransform{T}) where {C, T}
+    blocks = AffineBlock{C}[
+        AffineBlock(block.structure, retag(C, block.basis), block.linear, block.shift)
+            for block in U.action.blocks
+    ]
+    rules = Dict{Op{C}, QAdd{C}}(retag(C, k) => with_algebras(C, v) for (k, v) in U.rules)
+    return UnitaryTransform{T}(
+        AffineAction(blocks, U.action.relations), rules, with_algebras(C, U.gauge), U.time,
+    )
+end
+
 function compose(
         first::UnitaryTransform, second::UnitaryTransform, time::T,
     ) where {T <: Union{StaticTime, DynamicTime}}
+    C = joint_algebras(first, second)
+    return compose(with_algebras(C, first), with_algebras(C, second), time)
+end
+
+function compose(
+        first::UnitaryTransform{<:Any, A}, second::UnitaryTransform{<:Any, A}, time::T,
+    ) where {A, T <: Union{StaticTime, DynamicTime}}
     relations = merge_relations(first.action.relations, second.action.relations)
     action, kept = compose_action(first.action, second.action, relations)
     rules = copy(first.rules)
@@ -406,16 +435,16 @@ end
 Base.:*(first::UnitaryTransform, second::UnitaryTransform) =
     compose(first, second, composed_time(first, second))
 
-function rule_qadd(pairs::Vector{Tuple{CNum, Vector{Op}}})
-    out = QTermDict()
+function rule_qadd(pairs::Vector{Tuple{CNum, Vector{Op{A}}}}) where {A}
+    out = QTermDict{A}()
     for (coefficient, operators) in pairs
         iszero(coefficient) || addto!(out, operators, coefficient)
     end
     return QAdd(out, EMPTY_INDICES)
 end
 
-rule_qadd(pairs::Vararg{Tuple{CNum, Vector{Op}}}) =
-    rule_qadd(Tuple{CNum, Vector{Op}}[pairs...])
+rule_qadd(pair::Tuple{CNum, Vector{Op{A}}}, pairs::Tuple{CNum, Vector{Op{A}}}...) where {A} =
+    rule_qadd(Tuple{CNum, Vector{Op{A}}}[pair, pairs...])
 
 phase(ϕ::Real) = phase_coeff(as_num(ϕ))
 conj_phase(ϕ::Real) = conj(phase(ϕ))

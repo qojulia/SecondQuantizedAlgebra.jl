@@ -1,5 +1,5 @@
-struct LinearDrift
-    basis::Vector{Op}
+struct LinearDrift{A}
+    basis::Vector{Op{A}}
     primary::Int
     rate::Matrix{CNum}
     drive::Vector{CNum}
@@ -11,7 +11,11 @@ function fock_frame_basis(modes::FockModes)
     return vcat(lowering_modes, adjoint.(lowering_modes)), length(lowering_modes)
 end
 
-function hamiltonian_drift(basis::Vector{Op}, primary::Int, H::QAdd, scale::CNum)
+function hamiltonian_drift(basis::Vector{Op{A}}, primary::Int, H::QAdd{B}, scale::CNum) where {A, B}
+    if A !== B
+        C = Union{A, B}
+        return hamiltonian_drift(retag(C, basis), primary, with_algebras(C, H), scale)
+    end
     isempty(H.indices) || unitary_error(
         "`DisplacementFrame` does not support summed reference Hamiltonians",
     )
@@ -185,9 +189,9 @@ DisplacementFrame(modes::FockModes, H::QAdd) =
 DisplacementFrame(modes::FockModes, H::QAdd, t::Num) =
     displacement_frame(hamiltonian_drift(fock_frame_basis(modes)..., H, CNUM_ONE), t)
 
-quadrature_frame_basis(x::Op, p::Op) = (phase_pair(x, p, "`DisplacementFrame`"); Op[x, p])
+quadrature_frame_basis(x::Op{A}, p::Op{A}) where {A} = (phase_pair(x, p, "`DisplacementFrame`"); Op{A}[x, p])
 
-DisplacementFrame(x::Op, p::Op, H::QAdd) =
+DisplacementFrame(x::Op{A}, p::Op{A}, H::QAdd) where {A} =
     displacement_frame(hamiltonian_drift(quadrature_frame_basis(x, p), 2, H, CNUM_IM))
-DisplacementFrame(x::Op, p::Op, H::QAdd, t::Num) =
+DisplacementFrame(x::Op{A}, p::Op{A}, H::QAdd, t::Num) where {A} =
     displacement_frame(hamiltonian_drift(quadrature_frame_basis(x, p), 2, H, CNUM_IM), t)

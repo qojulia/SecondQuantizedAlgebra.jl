@@ -50,26 +50,25 @@ end
 @latexrecipe function f(x::Op)
     suffix = latex_index_suffix(x.index)
     name = latex_name(operator_name(x))
-    k = x.kind
-    body = if k === OP_DESTROY
-        "$(name)$(suffix)"
-    elseif k === OP_CREATE
-        "$(name)$(suffix)^{\\dagger}"
-    elseif k === OP_TRANSITION || k === OP_COLLECTIVE_TRANSITION
-        "{$(name)}$(suffix)$(transition_idx_script[]){{$(Int(x.l1))$(Int(x.l2))}}"
-    elseif k === OP_PAULI || k === OP_SPIN
-        "{$(name)}$(suffix)_{{$(xyz_sym[x.l1])}}"
-    else
-        "\\hat{$(name)}$(suffix)"
-    end
+    body = with_algebra(alg -> latex_rule(alg, x, name, suffix), algebras(x), x.kind)
     return Expr(:latexifymerge, body)
 end
+
+latex_rule(::FockAlgebra, x::Op, name::String, suffix::String) =
+    x.kind === OP_CREATE ? "$(name)$(suffix)^{\\dagger}" : "$(name)$(suffix)"
+latex_levels(x::Op, name::String, suffix::String) =
+    "{$(name)}$(suffix)$(transition_idx_script[]){{$(Int(x.l1))$(Int(x.l2))}}"
+latex_rule(::TransitionAlgebra, x::Op, name::String, suffix::String) = latex_levels(x, name, suffix)
+latex_rule(::CollectiveAlgebra, x::Op, name::String, suffix::String) = latex_levels(x, name, suffix)
+latex_axis(x::Op, name::String, suffix::String) = "{$(name)}$(suffix)_{{$(xyz_sym[x.l1])}}"
+latex_rule(::PauliAlgebra, x::Op, name::String, suffix::String) = latex_axis(x, name, suffix)
+latex_rule(::SpinAlgebra, x::Op, name::String, suffix::String) = latex_axis(x, name, suffix)
 
 latex_real(x::Int) = x
 latex_real(x::Float64) = x
 latex_real(x::Rational{Int}) = isone(denominator(x)) ? numerator(x) : x
 
-function latex_native_term(z::Union{ComplexF64, GaussianRational{Int}}, ops::Vector{Op})
+function latex_native_term(z::Union{ComplexF64, GaussianRational{Int}}, ops::Vector{<:Op})
     r = latex_real(real(z))
     i = latex_real(imag(z))
     iszero(imag(z)) && return latex_pf_term(r, ops)
@@ -78,7 +77,7 @@ function latex_native_term(z::Union{ComplexF64, GaussianRational{Int}}, ops::Vec
 end
 
 @latexrecipe function f(c::Coeff)
-    return latex_term(c, Op[])
+    return latex_term(c, no_ops(BuiltinAlgebras))
 end
 
 const LATEX_FRAGMENT = Union{String, Symbol, QSym, Number, SymbolicUtils.BasicSymbolic}
@@ -90,7 +89,7 @@ is_zero_part(x::Num) = iszero_num(x)
 is_zero_part(x::Real) = iszero(x)
 needs_pf_brackets(pf::SymbolicUtils.BasicSymbolic) = is_call_to(pf, (/, +))
 
-function latex_term(c::CNum, ops::Vector{Op})
+function latex_term(c::CNum, ops::Vector{<:Op})
     is_native(c) && return latex_native_term(native_scalar(c), ops)
     tail = c.tail
     tail isa Poly && has_complex_atom(tail) && return latex_pf_term(poly_to_raw(tail), ops)
@@ -104,7 +103,7 @@ function latex_term(t::QAdd)
     return latex_term(c, ops)
 end
 
-function latex_pf_term(pf, ops::Vector{Op})
+function latex_pf_term(pf, ops::Vector{<:Op})
     isempty(ops) && return Expr(:latexifymerge, pf)
     parts = LATEX_FRAGMENT[]
     if pf isa Number && pf == -1
@@ -142,7 +141,7 @@ end
 show_sum_prefix(io::IO, ::LatexStyle, indices::Vector{Index}, ne_pairs::Vector{NonEqualPair}) =
     write(io, latex_sum_prefix(indices, ne_pairs), " ")
 
-function latex_sum_group(indices::Vector{Index}, ne_pairs::Vector{NonEqualPair}, terms::Vector{QAdd})
+function latex_sum_group(indices::Vector{Index}, ne_pairs::Vector{NonEqualPair}, terms::Vector{<:QAdd})
     prefix = latex_sum_prefix(indices, ne_pairs)
     length(terms) == 1 && return Expr(:latexifymerge, prefix, latex_term(only(terms)))
     return Expr(:latexifymerge, prefix, Expr(:call, :+, map(latex_term, terms)...))

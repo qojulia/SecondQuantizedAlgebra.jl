@@ -40,7 +40,7 @@ import SecondQuantizedAlgebra: SuperOperator, SuperTerm, sprepost, spre, spost, 
         @test acc == 3A
         @test isone(one(SuperOperator))
         @test one(SuperOperator)(ρ) == ρ
-        t = superterm(Op[a], Op[a'])
+        t = superterm([a], [a'])
         @test t isa SuperTerm
         @test SuperOperator([t => 1], Index[]) == A
         @test left_operator(t) == a + 0

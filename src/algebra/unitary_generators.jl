@@ -5,7 +5,7 @@ function hermitian_generator_or_throw(G::QAdd)
     return G
 end
 
-function phase_space_site_basis(operators::Vector{Op})
+function phase_space_site_basis(operators::Vector{Op{A}}) where {A}
     position_index = position_of(is_position, operators)
     momentum_index = position_of(is_momentum, operators)
     iszero(position_index) && unitary_error(
@@ -16,28 +16,28 @@ function phase_space_site_basis(operators::Vector{Op})
         "`UnitaryTransform(G, θ)` cannot infer a missing momentum rule for a phase-space " *
             "site; include both canonical quadratures in the generator",
     )
-    return Op[operators[position_index], operators[momentum_index]]
+    return Op{A}[operators[position_index], operators[momentum_index]]
 end
 
-function closed_adjoint_basis(G::QAdd)
+function closed_adjoint_basis(G::QAdd{A}) where {A}
     isempty(G.indices) || unitary_error(
         "`UnitaryTransform(G, θ)` does not yet support summed generators",
     )
 
-    by_site = Dict{SiteKey, Vector{Op}}()
+    by_site = Dict{SiteKey, Vector{Op{A}}}()
     for (term, _) in G
         isempty(term.ne) || unitary_error(
             "`UnitaryTransform(G, θ)` does not support constrained generator terms",
         )
         for operator in term.ops
-            push!(get!(by_site, site_key(operator), Op[]), operator)
+            push!(get!(by_site, site_key(operator), Op{A}[]), operator)
         end
     end
     isempty(by_site) && unitary_error(
         "a scalar generator has a trivial adjoint action and no transformed operator basis",
     )
 
-    raw = Op[]
+    raw = Op{A}[]
     for operators in values(by_site)
         first_operator = first(operators)
         local_basis = if is_phase_space(first_operator)
@@ -57,9 +57,9 @@ function closed_adjoint_basis(G::QAdd)
 end
 
 function add_adjoint_entry!(
-        linear::Matrix{CNum}, shift::Vector{CNum}, row::Int, locations::Dict{Op, Int},
-        ops::Vector{Op}, weight::CNum,
-    )
+        linear::Matrix{CNum}, shift::Vector{CNum}, row::Int, locations::Dict{Op{A}, Int},
+        ops::Vector{Op{A}}, weight::CNum,
+    ) where {A}
     if isempty(ops)
         shift[row] = shift[row] + weight
         return true
@@ -71,9 +71,9 @@ function add_adjoint_entry!(
     return true
 end
 
-function affine_commutator_data(G::QAdd, basis::Vector{Op})
+function affine_commutator_data(G::QAdd{A}, basis::Vector{Op{A}}) where {A}
     n = length(basis)
-    locations = Dict{Op, Int}(operator => i for (i, operator) in enumerate(basis))
+    locations = Dict{Op{A}, Int}(operator => i for (i, operator) in enumerate(basis))
     site_rows = Dict{SiteKey, Vector{Int}}()
     for (row, generator) in enumerate(basis)
         push!(get!(Vector{Int}, site_rows, site_key(generator)), row)
@@ -83,14 +83,14 @@ function affine_commutator_data(G::QAdd, basis::Vector{Op})
     no_rows = Int[]
     linear = fill(CNUM_ZERO, n, n)
     shift = fill(CNUM_ZERO, n)
-    residuals = Dict{Int, QAdd}()
+    residuals = Dict{Int, QAdd{A}}()
     for (term, coefficient) in G, (position, factor) in enumerate(term.ops)
         rows = (indexed || has_index(factor.index)) ? all_rows : get(site_rows, site_key(factor), no_rows)
         for row in rows, (inner, scale) in commutator(factor, basis[row])
             ops = vcat(view(term.ops, 1:(position - 1)), inner.ops, view(term.ops, (position + 1):length(term.ops)))
             weight = coefficient * scale
             add_adjoint_entry!(linear, shift, row, locations, ops, weight) ||
-                (residuals[row] = get(residuals, row, zero_qadd()) + weight * prod(ops))
+                (residuals[row] = get(residuals, row, zero_qadd(A)) + weight * prod(ops))
         end
     end
     for row in sort!(collect(keys(residuals)))
@@ -253,8 +253,8 @@ function exact_two_by_two_flow(upper::CNum, lower::CNum, θ::Real, relations::Ve
 end
 
 function exact_closed_adjoint_action(
-        basis::Vector{Op}, linear::Matrix{CNum}, shift::Vector{CNum}, θ::Real,
-    )
+        basis::Vector{Op{A}}, linear::Matrix{CNum}, shift::Vector{CNum}, θ::Real,
+    ) where {A}
     n = length(basis)
     flow = Matrix{CNum}(undef, n, n)
     affine_flow = Vector{CNum}(undef, n)
@@ -314,22 +314,22 @@ function exact_closed_adjoint_action(
     )
 end
 
-function generator_structure_parts(G::QAdd)
-    isempty(G.indices) || return QAdd[G]
-    groups = Dict{AffineStructure, QTermDict}()
+function generator_structure_parts(G::QAdd{A}) where {A}
+    isempty(G.indices) || return QAdd{A}[G]
+    groups = Dict{AffineStructure, QTermDict{A}}()
     for (term, coefficient) in G
         isempty(term.ops) && continue
         structure = operator_affine_structure(first(term.ops))
-        structure === AFFINE_NONE && return QAdd[G]
+        structure === AFFINE_NONE && return QAdd{A}[G]
         for operator in term.ops
-            operator_affine_structure(operator) === structure || return QAdd[G]
+            operator_affine_structure(operator) === structure || return QAdd{A}[G]
         end
-        terms = get!(groups, structure, QTermDict())
+        terms = get!(groups, structure, QTermDict{A}())
         addto_key!(terms, copy_key(term), coefficient)
     end
-    length(groups) <= 1 && return QAdd[G]
+    length(groups) <= 1 && return QAdd{A}[G]
 
-    parts = QAdd[]
+    parts = QAdd{A}[]
     for structure in instances(AffineStructure)
         haskey(groups, structure) && push!(parts, QAdd(groups[structure], EMPTY_INDICES))
     end

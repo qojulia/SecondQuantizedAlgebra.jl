@@ -173,13 +173,13 @@ JumpBasis with 2 operators:
 
 See also [`independent_basis`](@ref), [`support_basis`](@ref).
 """
-struct JumpBasis
-    operators::Vector{QAdd}
-    pivot_terms::Vector{QTerm}
+struct JumpBasis{A}
+    operators::Vector{QAdd{A}}
+    pivot_terms::Vector{QTerm{A}}
     pivot_inverse::CoeffMatrix
 end
 
-function reduce_against!(vector::QTermDict, echelon::Vector{Pair{QTerm, QTermDict}})
+function reduce_against!(vector::QTermDict{A}, echelon::Vector{Pair{QTerm{A}, QTermDict{A}}}) where {A}
     for (pivot, row) in echelon
         entry = get(vector, pivot, CNUM_ZERO)
         iszero(entry) && continue
@@ -198,8 +198,8 @@ end
 Sparse row reduction of `operators` in order: the leading monomial of every operator that is
 linearly independent of those before it, and which operators are.
 """
-function leading_terms(operators::Vector{QAdd})
-    echelon = Pair{QTerm, QTermDict}[]
+function leading_terms(operators::Vector{QAdd{A}}) where {A}
+    echelon = Pair{QTerm{A}, QTermDict{A}}[]
     independent = falses(length(operators))
     for (k, operator) in enumerate(operators)
         vector = reduce_against!(copy(operator.arguments), echelon)
@@ -207,10 +207,10 @@ function leading_terms(operators::Vector{QAdd})
         push!(echelon, argmin(term_order_key, collect(keys(vector))) => vector)
         independent[k] = true
     end
-    return QTerm[first(row) for row in echelon], independent
+    return QTerm{A}[first(row) for row in echelon], independent
 end
 
-function basis_from_operators(projected::Vector{QAdd})
+function basis_from_operators(projected::Vector{QAdd{A}}) where {A}
     pivots, independent = leading_terms(projected)
     all(independent) || throw(
         ArgumentError("jump-basis operators are linearly dependent modulo the identity")
@@ -218,21 +218,23 @@ function basis_from_operators(projected::Vector{QAdd})
     return basis_from_pivots(projected, pivots)
 end
 
-function basis_from_pivots(operators::Vector{QAdd}, pivots::Vector{QTerm})
+function basis_from_pivots(operators::Vector{QAdd{A}}, pivots::Vector{QTerm{A}}) where {A}
     sort!(pivots; by = term_order_key)
     block = CNum[get(F.arguments, term, CNUM_ZERO) for term in pivots, F in operators]
     return JumpBasis(operators, pivots, coeff_inverse(block))
 end
 
-JumpBasis(operators::AbstractVector) =
-    basis_from_operators(QAdd[jump_direction(o) for o in operators])
+function JumpBasis(operators::AbstractVector)
+    A, J = joint_jumps(operators)
+    return basis_from_operators(QAdd{A}[jump_direction(o) for o in J])
+end
 JumpBasis(operators::Union{QSym, QAdd}...) = JumpBasis(collect(operators))
-JumpBasis() = basis_from_operators(QAdd[])
+JumpBasis() = basis_from_operators(QAdd{BuiltinAlgebras}[])
 
 Base.length(basis::JumpBasis) = length(basis.operators)
 Base.isempty(basis::JumpBasis) = isempty(basis.operators)
 Base.iterate(basis::JumpBasis, state...) = iterate(basis.operators, state...)
-Base.eltype(::Type{JumpBasis}) = QAdd
+Base.eltype(::Type{JumpBasis{A}}) where {A} = QAdd{A}
 Base.getindex(basis::JumpBasis, k::Int) = basis.operators[k]
 Base.firstindex(basis::JumpBasis) = firstindex(basis.operators)
 Base.lastindex(basis::JumpBasis) = lastindex(basis.operators)
@@ -264,11 +266,27 @@ JumpBasis with 2 operators:
 See also [`JumpBasis`](@ref), [`support_basis`](@ref).
 """
 function independent_basis(candidates::AbstractVector)
-    projected = QAdd[]
     for candidate in candidates
         candidate isa Union{Op, QAdd} || throw(
             ArgumentError("a jump-basis candidate must be an operator or a polynomial, got $(typeof(candidate))")
         )
+    end
+    all(c -> c isa Union{Op{BuiltinAlgebras}, QAdd{BuiltinAlgebras}}, candidates) ||
+        return erased_call(erased_independent_basis, candidates)::JumpBasis
+    return typed_independent_basis(QAdd{BuiltinAlgebras}[with_operand(to_qadd, c)::QAdd{BuiltinAlgebras} for c in candidates])
+end
+
+function erased_independent_basis(candidates::AbstractVector)
+    A = algebra_union(algebras, candidates)
+    return typed_independent_basis(QAdd{A}[with_algebras(A, to_qadd(x)) for x in candidates])
+end
+
+independent_basis(candidates::AbstractVector{<:Union{Op{A}, QAdd{A}}}) where {A} =
+    typed_independent_basis(candidates)
+
+function typed_independent_basis(candidates::AbstractVector{<:Union{Op{A}, QAdd{A}}}) where {A}
+    projected = QAdd{A}[]
+    for candidate in candidates
         operator = identity_free(canonical_operator(candidate))
         iszero(operator) || push!(projected, operator)
     end
@@ -276,11 +294,11 @@ function independent_basis(candidates::AbstractVector)
     return basis_from_pivots(projected[independent], pivots)
 end
 
-function canonical_map(S::SuperOperator)
+function canonical_map(S::SuperOperator{A}) where {A}
     isempty(S.indices) || throw(
         ArgumentError("GKSL coordinates do not support maps with bound symbolic sums")
     )
-    builder = SuperBuilder()
+    builder = SuperBuilder(A)
     for (term, coefficient) in S.arguments
         left = canonical_operator(left_operator(term))
         right = canonical_operator(right_operator(term))
@@ -302,10 +320,10 @@ function has_two_sided_terms(canonical::SuperOperator)
     return false
 end
 
-function sandwich_pivot_matrix(canonical::SuperOperator, basis::JumpBasis)
+function sandwich_pivot_matrix(canonical::SuperOperator{A}, basis::JumpBasis{A}) where {A}
     q = length(basis)
     result = coeff_zeros(q, q)
-    index = Dict{QTerm, Int}(term => k for (k, term) in enumerate(basis.pivot_terms))
+    index = Dict{QTerm{A}, Int}(term => k for (k, term) in enumerate(basis.pivot_terms))
     for (term, coefficient) in canonical.arguments
         left = left_operator(term)
         right = right_operator(term)
@@ -322,12 +340,13 @@ function sandwich_pivot_matrix(canonical::SuperOperator, basis::JumpBasis)
     return result
 end
 
-function dissipative_map(operators::Vector{QAdd}, matrix::CoeffMatrix)
-    builder = SuperBuilder()
+function dissipative_map(operators::Vector{QAdd{A}}, matrix::CoeffMatrix) where {A}
+    builder = SuperBuilder(A)
     for row in axes(matrix, 1), column in axes(matrix, 2)
         c = matrix[row, column]
         iszero(c) && continue
-        accumulate!(builder, c * SuperOperator(dissipator(operators[row], operators[column])))
+        D = dissipator(operators[row], operators[column])::Lindbladian{QAdd{A}}
+        accumulate!(builder, c * SuperOperator(D))
     end
     return canonical_map(finish!(builder))
 end
@@ -399,8 +418,8 @@ end
 
 magnitude(matrix::CoeffMatrix) = map(magnitude, matrix)
 
-function magnitude(operator::QAdd)
-    result = QAddBuilder()
+function magnitude(operator::QAdd{A}) where {A}
+    result = QAddBuilder(A)
     for (term, c) in operator.arguments
         accumulate!(result, magnitude(c) * unit_monomial(term))
     end
@@ -423,9 +442,9 @@ function negligible(residual::CNum, references::NTuple{2, CNum}, rtol::Float64)
     return true
 end
 
-struct RoundoffScale
-    canonical::SuperOperator
-    bound::SuperOperator
+struct RoundoffScale{A}
+    canonical::SuperOperator{A}
+    bound::SuperOperator{A}
     rtol::Float64
     hint::String
 end
@@ -435,20 +454,20 @@ const FLOAT_HINT =
     "from building the map, use exact rationals such as 1//10 or pass an explicit rtol"
 
 function roundoff_scale(
-        canonical::SuperOperator, basis::JumpBasis, sandwich::CoeffMatrix, rtol::Float64,
-    )
+        canonical::SuperOperator{A}, basis::JumpBasis{A}, sandwich::CoeffMatrix, rtol::Float64,
+    ) where {A}
     floats = has_float(canonical) || any(F -> any(has_float, values(F.arguments)), basis.operators)
     hint = floats && iszero(rtol) ? FLOAT_HINT : ""
-    (floats && rtol > 0) || return RoundoffScale(canonical, zero(SuperOperator), 0.0, hint)
+    (floats && rtol > 0) || return RoundoffScale(canonical, zero(canonical), 0.0, hint)
     inverse = magnitude(basis.pivot_inverse)
     bound = coeff_product(coeff_product(inverse, magnitude(sandwich)), permutedims(inverse))
-    operators = QAdd[magnitude(F) for F in basis.operators]
+    operators = QAdd{A}[magnitude(F) for F in basis.operators]
     return RoundoffScale(canonical, dissipative_map(operators, bound), rtol, hint)
 end
 
-function drop_roundoff(residual::SuperOperator, scale::RoundoffScale)
+function drop_roundoff(residual::SuperOperator{A}, scale::RoundoffScale{A}) where {A}
     iszero(scale.rtol) && return residual
-    builder = SuperBuilder()
+    builder = SuperBuilder(A)
     for (term, c) in residual.arguments
         references = (get(scale.canonical, term, CNUM_ZERO), get(scale.bound, term, CNUM_ZERO))
         negligible(c, references, scale.rtol) && continue
@@ -467,8 +486,8 @@ function hermitian_modulo_identity(H::QAdd, rtol::Float64)
     return true
 end
 
-function residual_hamiltonian(residual::SuperOperator, scale::RoundoffScale)
-    builder = QAddBuilder()
+function residual_hamiltonian(residual::SuperOperator{A}, scale::RoundoffScale{A}) where {A}
+    builder = QAddBuilder(A)
     for (term, coefficient) in residual.arguments
         left = left_operator(term)
         (isone(right_operator(term)) && !isone(left)) || continue
@@ -486,16 +505,16 @@ function residual_hamiltonian(residual::SuperOperator, scale::RoundoffScale)
 end
 
 function dissipative_residual(
-        canonical::SuperOperator, basis::JumpBasis, matrix::CoeffMatrix, scale::RoundoffScale,
-    )
+        canonical::SuperOperator{A}, basis::JumpBasis{A}, matrix::CoeffMatrix, scale::RoundoffScale{A},
+    ) where {A}
     return drop_roundoff(
         canonical_map(canonical - dissipative_map(basis.operators, matrix)), scale,
     )
 end
 
-function trace_preserving(canonical::SuperOperator, rtol::Float64)
-    defects = QAddBuilder()
-    bounds = QAddBuilder()
+function trace_preserving(canonical::SuperOperator{A}, rtol::Float64) where {A}
+    defects = QAddBuilder(A)
+    bounds = QAddBuilder(A)
     for (term, c) in canonical.arguments
         product = canonical_operator(right_operator(term) * left_operator(term))
         accumulate!(defects, c * product)
@@ -509,7 +528,7 @@ function trace_preserving(canonical::SuperOperator, rtol::Float64)
     return true
 end
 
-function extract_gksl(canonical::SuperOperator, basis::JumpBasis, rtol::Float64)
+function extract_gksl(canonical::SuperOperator{A}, basis::JumpBasis{A}, rtol::Float64) where {A}
     rtol >= 0 || throw(ArgumentError("rtol must be nonnegative, got $rtol"))
     sandwich = sandwich_pivot_matrix(canonical, basis)
     raw = coeff_product(
@@ -531,8 +550,8 @@ function extract_gksl(canonical::SuperOperator, basis::JumpBasis, rtol::Float64)
     return residual_hamiltonian(residual, scale), matrix
 end
 
-function support_basis_canonical(canonical::SuperOperator)
-    found = Set{QTerm}()
+function support_basis_canonical(canonical::SuperOperator{A}) where {A}
+    found = Set{QTerm{A}}()
     for term in keys(canonical.arguments)
         left = left_operator(term)
         right = right_operator(term)
@@ -543,7 +562,7 @@ function support_basis_canonical(canonical::SuperOperator)
         end
     end
     terms = sort!(collect(found); by = term_order_key)
-    return basis_from_operators(QAdd[unit_monomial(t) for t in terms])
+    return basis_from_operators(QAdd{A}[unit_monomial(t) for t in terms])
 end
 
 """
@@ -570,7 +589,7 @@ JumpBasis with 2 operators:
 See also [`JumpBasis`](@ref), [`independent_basis`](@ref).
 """
 support_basis(S::SuperOperator) = support_basis_canonical(canonical_map(S))
-support_basis(L::Lindbladian{QAdd}) = support_basis(SuperOperator(L))
+support_basis(L::Lindbladian{<:QAdd}) = support_basis(SuperOperator(L))
 
 """
     kossakowski(S::SuperOperator, basis::JumpBasis; rtol = 0) -> Matrix{Coeff}
@@ -611,17 +630,17 @@ julia> kossakowski(κ * dissipator(a) + γ * dissipator(a' * a), JumpBasis(a, a 
 
 See also [`Lindbladian`](@ref), [`support_basis`](@ref).
 """
-function kossakowski(S::SuperOperator, basis::JumpBasis; rtol::Real = 0)
+function kossakowski(S::SuperOperator{A}, basis::JumpBasis{A}; rtol::Real = 0) where {A}
     _, matrix = extract_gksl(canonical_map(S), basis, Float64(rtol))
     return matrix
 end
 
-kossakowski(L::Lindbladian{QAdd}, basis::JumpBasis; rtol::Real = 0) =
+kossakowski(L::Lindbladian{<:QAdd}, basis::JumpBasis; rtol::Real = 0) =
     kossakowski(SuperOperator(L), basis; rtol)
 
-function gksl_lindbladian(canonical::SuperOperator, basis::JumpBasis, rtol::Real)
+function gksl_lindbladian(canonical::SuperOperator{A}, basis::JumpBasis{A}, rtol::Real) where {A}
     H, matrix = extract_gksl(canonical, basis, Float64(rtol))
-    builder = LindbladianBuilder{QAdd}()
+    builder = LindbladianBuilder{QAdd{A}}()
     accumulate!(builder, hamiltonian_action(H))
     for row in axes(matrix, 1), column in axes(matrix, 2)
         iszero(matrix[row, column]) && continue

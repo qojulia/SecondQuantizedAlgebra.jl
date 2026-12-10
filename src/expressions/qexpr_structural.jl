@@ -1,20 +1,19 @@
-function map_args(f::F, q::QExpr, coeff::CNum = q.coeff) where {F}
+function map_args(f::F, q::QExpr{A}, coeff::CNum = q.coeff, args...; kwargs...)::QExpr{A} where {F, A}
     q.kind == QEXPR_ADD || q.kind == QEXPR_MUL ||
-        return qexpr_scale(qexpr_call(q.kind, f(only(q.args))), coeff)
-    return qexpr_rebuild(q.kind, coeff, QExprArg[f(arg) for arg in q.args])
+        return qexpr_scale(qexpr_call(q.kind, f(only(q.args), args...; kwargs...)), coeff)
+    return qexpr_rebuild(q.kind, coeff, QExprArg{A}[f(arg, args...; kwargs...) for arg in q.args])
 end
 
-function substitute_with(q::QExpr, r::SubstitutionRules)
+function substitute_with(q::QExpr{A}, r::SubstitutionRules) where {A}
     (iszero(q) || isempty(r)) && return q
     new_coeff = substitute_cnum(q.coeff, r)
-    iszero(new_coeff) && return qexpr_zero()
-    return map_args(q, new_coeff) do arg
-        new_arg = substitute_with(arg, r)
-        q.kind == QEXPR_EXPIM && !qexpr_provably_hermitian(new_arg) && throw(
-            ArgumentError("substitution made the argument of `expim(::QField)` non-Hermitian"),
-        )
-        new_arg
-    end
+    iszero(new_coeff) && return qexpr_zero(A)
+    q.kind == QEXPR_EXPIM || return map_args(substitute_with, q, new_coeff, r)
+    new_arg = substitute_with(only(q.args), r)
+    qexpr_provably_hermitian(new_arg) || throw(
+        ArgumentError("substitution made the argument of `expim(::QField)` non-Hermitian"),
+    )
+    return qexpr_scale(qexpr_call(q.kind, new_arg), new_coeff)
 end
 
 SymbolicUtils.substitute(q::QExpr, rules::AbstractDict; replace_adjoint::Bool = true) =
@@ -22,13 +21,13 @@ SymbolicUtils.substitute(q::QExpr, rules::AbstractDict; replace_adjoint::Bool = 
 
 function change_index(q::QExpr, m::IndexMap)
     renames_nothing(m) && return q
-    return map_args(arg -> change_index(arg, m), q, change_index(q.coeff, m))
+    return map_args(change_index, q, change_index(q.coeff, m), m)
 end
 
 get_indices(q::QExpr) = sort!(unique!(mapreduce(get_indices, vcat, q.args; init = Index[])))
 
-get_operators(q::QExpr) =
-    sort!(unique!(mapreduce(get_operators, vcat, q.args; init = Op[])); by = order_key)
+get_operators(q::QExpr{A}) where {A} =
+    sort!(unique!(mapreduce(get_operators, vcat, q.args; init = Op{A}[])); by = order_key)
 
 function acts_on(q::QExpr)
     spaces = Int[]
@@ -57,17 +56,17 @@ end
 normal_order(q::QExpr) = map_args(normal_order, q)
 
 SymbolicUtils.simplify(q::QExpr; kwargs...) =
-    map_args(arg -> SymbolicUtils.simplify(arg; kwargs...), q, simplify_prefactor(q.coeff; kwargs...))
+    map_args(SymbolicUtils.simplify, q, simplify_prefactor(q.coeff; kwargs...); kwargs...)
 
 Symbolics.expand(q::QExpr; kwargs...) =
-    map_args(arg -> Symbolics.expand(arg; kwargs...), q, expand_prefactor(q.coeff; kwargs...))
+    map_args(Symbolics.expand, q, expand_prefactor(q.coeff; kwargs...); kwargs...)
 
 expand_completeness(q::QExpr) = map_args(expand_completeness, q)
 
 assume_distinct_index(q::QExpr, pairs::Vector{Tuple{Index, Index}}) =
-    map_args(arg -> assume_distinct_index(arg, pairs), q)
+    map_args(assume_distinct_index, q, q.coeff, pairs)
 
 commutator(a::QExpr, b::Union{QSym, QAdd, QExpr}) = a * b - b * a
 commutator(a::Union{QSym, QAdd}, b::QExpr) = a * b - b * a
-commutator(::QExpr, ::Number) = qexpr_zero()
-commutator(::Number, ::QExpr) = qexpr_zero()
+commutator(::QExpr{A}, ::Number) where {A} = qexpr_zero(A)
+commutator(::Number, ::QExpr{A}) where {A} = qexpr_zero(A)

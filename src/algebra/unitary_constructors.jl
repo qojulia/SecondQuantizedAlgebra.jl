@@ -1,26 +1,26 @@
-linear_transform(basis::Vector{Op}, linear::Matrix{CNum}) =
+linear_transform(basis::Vector{Op{A}}, linear::Matrix{CNum}) where {A} =
     canonical_transform(AffineAction(basis, linear, fill(CNUM_ZERO, length(basis))))
 
 generated_frame(G::QAdd, θ::Real, t::Num) = timed_transform(exact_generator_transform(G, θ), gauge(G, θ, t), t)
 
-function shift_transform(basis::Vector{Op}, shift::Vector{CNum})
+function shift_transform(basis::Vector{Op{A}}, shift::Vector{CNum}) where {A}
     slots = Dict{SiteKey, Int}()
-    bases = Vector{Op}[]
+    bases = Vector{Op{A}}[]
     shifts = Vector{CNum}[]
     for (operator, c) in zip(basis, shift)
         k = get!(slots, site_key(operator), length(bases) + 1)
-        k > length(bases) && (push!(bases, Op[]); push!(shifts, CNum[]))
+        k > length(bases) && (push!(bases, Op{A}[]); push!(shifts, CNum[]))
         push!(bases[k], operator)
         push!(shifts[k], c)
     end
-    blocks = AffineBlock[
+    blocks = AffineBlock{A}[
         AffineBlock(infer_affine_structure(b), b, identity_linear(length(b)), c)
             for (b, c) in zip(bases, shifts)
     ]
     return canonical_transform(validated_action(blocks, ParamRelation[]))
 end
 
-function canonical_partners(basis::Vector{Op})
+function canonical_partners(basis::Vector{<:Op})
     partners = zeros(Int, length(basis))
     inverse_weights = fill(CNUM_ZERO, length(basis))
     for (i, operator) in enumerate(basis), (j, other) in enumerate(basis)
@@ -33,23 +33,23 @@ function canonical_partners(basis::Vector{Op})
 end
 
 function displacement_gauge(
-        basis::Vector{Op}, shift::Vector{CNum}, velocity::Vector{CNum}, scalar_velocity::Vector{CNum},
-    )
+        basis::Vector{Op{A}}, shift::Vector{CNum}, velocity::Vector{CNum}, scalar_velocity::Vector{CNum},
+    ) where {A}
     partners, inverse_weights = canonical_partners(basis)
-    terms = Tuple{CNum, Vector{Op}}[]
+    terms = Tuple{CNum, Vector{Op{A}}}[]
     scalar = CNUM_ZERO
     for (i, partner) in enumerate(partners)
-        push!(terms, ((CNUM_IM * inverse_weights[i]) * velocity[i], Op[basis[partner]]))
+        push!(terms, ((CNUM_IM * inverse_weights[i]) * velocity[i], Op{A}[basis[partner]]))
         scalar = scalar + (CNUM_NEG_IM * CNUM_HALF * inverse_weights[i]) * (shift[i] * scalar_velocity[partner])
     end
-    push!(terms, (scalar, Op[]))
+    push!(terms, (scalar, Op{A}[]))
     return rule_qadd(terms)
 end
 
-displacement_gauge(basis::Vector{Op}, shift::Vector{CNum}, velocity::Vector{CNum}) =
+displacement_gauge(basis::Vector{Op{A}}, shift::Vector{CNum}, velocity::Vector{CNum}) where {A} =
     displacement_gauge(basis, shift, velocity, velocity)
 
-mode_basis(a::Op, what::AbstractString) = (d = fock_or_throw(a, what); Op[d, adjoint(d)])
+mode_basis(a::Op{A}, what::AbstractString) where {A} = (d = fock_or_throw(a, what); Op{A}[d, adjoint(d)])
 mode_shift(c::CNum) = CNum[c, conj(c)]
 
 """
@@ -200,14 +200,14 @@ function phase_is_time(r::Num, ϕ::Num)
     return any(v -> isequal(v, raw), get_variables(r))
 end
 
-function single_mode_squeeze(a::Op, r::Real, ϕ::Real)
+function single_mode_squeeze(a::Op{A}, r::Real, ϕ::Real) where {A}
     d = fock_or_throw(a, "`Squeeze`")
     rate = CNUM_HALF * CNUM_IM * phase(ϕ)
-    G = rule_qadd((rate, Op[adjoint(d), adjoint(d)]), (conj(rate), Op[d, d]))
+    G = rule_qadd((rate, Op{A}[adjoint(d), adjoint(d)]), (conj(rate), Op{A}[d, d]))
     return exact_generator_transform(G, r)
 end
 
-function squeeze_gauge(d::Op, r::Real, ϕ::Real, t::Num)
+function squeeze_gauge(d::Op{A}, r::Real, ϕ::Real, t::Num) where {A}
     sh = to_cnum(sinh(r))
     ch = to_cnum(cosh(r))
     imaginary_dr = CNUM_IM * dt(r, t)
@@ -216,15 +216,15 @@ function squeeze_gauge(d::Op, r::Real, ϕ::Real, t::Num)
     mixing = dϕ * (sh * ch)
     rotation = phase(ϕ)
     return rule_qadd(
-        (diagonal, Op[adjoint(d), d]),
-        (CNUM_HALF * diagonal, Op[]),
+        (diagonal, Op{A}[adjoint(d), d]),
+        (CNUM_HALF * diagonal, Op{A}[]),
         (
             CNUM_HALF * (rotation * (mixing - imaginary_dr)),
-            Op[adjoint(d), adjoint(d)],
+            Op{A}[adjoint(d), adjoint(d)],
         ),
         (
             CNUM_HALF * (conj(rotation) * (mixing + imaginary_dr)),
-            Op[d, d],
+            Op{A}[d, d],
         ),
     )
 end
@@ -275,25 +275,25 @@ Rotation(a::Op, b::Op, θ::Real, t::Num) = generated_frame(rotation_generator(a,
 Squeeze(a::Op, b::Op, r::Real) = exact_generator_transform(squeeze_generator(a, b), r)
 Squeeze(a::Op, b::Op, r::Real, t::Num) = generated_frame(squeeze_generator(a, b), r, time_or_throw(t))
 
-function Displace(x::Op, p::Op, dx::Real, dp::Real)
+function Displace(x::Op{A}, p::Op{A}, dx::Real, dp::Real) where {A}
     phase_pair(x, p, "`Displace`")
-    return shift_transform(Op[x, p], CNum[to_cnum(dx), to_cnum(dp)])
+    return shift_transform(Op{A}[x, p], CNum[to_cnum(dx), to_cnum(dp)])
 end
 
-function Displace(x::Op, p::Op, dx::Real, dp::Real, t::Num)
+function Displace(x::Op{A}, p::Op{A}, dx::Real, dp::Real, t::Num) where {A}
     phase_pair(x, p, "`Displace`")
     tt = time_or_throw(t)
     shift = CNum[to_cnum(dx), to_cnum(dp)]
-    gauge = displacement_gauge(Op[x, p], shift, CNum[dt(c, tt) for c in shift])
-    return timed_transform(shift_transform(Op[x, p], shift), gauge, tt)
+    gauge = displacement_gauge(Op{A}[x, p], shift, CNum[dt(c, tt) for c in shift])
+    return timed_transform(shift_transform(Op{A}[x, p], shift), gauge, tt)
 end
 
-function spin_generator(S::Op, axis::Integer)
+function spin_generator(S::Op{A}, axis::Integer) where {A}
     (is_pauli(S) || is_spin(S)) || unitary_error(
         "`Rotation` expects a Pauli or Spin operator, got $(S.kind)",
     )
     1 <= axis <= 3 || unitary_error("axis must be 1, 2, or 3, got $axis")
-    return single_qadd(is_pauli(S) ? CNUM_HALF : CNUM_ONE, Op[with_levels(S, Int(axis), 0)])
+    return single_qadd(is_pauli(S) ? CNUM_HALF : CNUM_ONE, Op{A}[with_levels(S, Int(axis), 0)])
 end
 
 Rotation(S::Op, axis::Integer, θ::Real) = exact_generator_transform(spin_generator(S, axis), θ)
@@ -323,13 +323,13 @@ end
 
 Rotation(σ::Op, W::AbstractMatrix) = first(nlevel_rotation(σ, W))
 
-function nlevel_gauge(σ::Op, W::Matrix{Coeff}, t::Num)
+function nlevel_gauge(σ::Op{A}, W::Matrix{Coeff}, t::Num) where {A}
     n = size(W, 1)
     conjugated_derivatives = Matrix{Coeff}(undef, n, n)
     for j in 1:n, k in 1:n
         conjugated_derivatives[k, j] = conj(dt(W[k, j], t))
     end
-    gauge = QTermDict()
+    gauge = QTermDict{A}()
     for j in 1:n, l in 1:n
         coefficient = CNUM_ZERO
         for k in 1:n
@@ -337,7 +337,7 @@ function nlevel_gauge(σ::Op, W::Matrix{Coeff}, t::Num)
         end
         coefficient = CNUM_IM * coefficient
         iszero(coefficient) ||
-            addto!(gauge, Op[with_levels(σ, j, l)], coefficient)
+            addto!(gauge, Op{A}[with_levels(σ, j, l)], coefficient)
     end
     return QAdd(gauge, EMPTY_INDICES)
 end

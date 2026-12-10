@@ -118,10 +118,10 @@ function foreach_unrolled(f::F, X::Union{QAdd, SuperOperator}, sites::Dict{Int, 
     return nothing
 end
 
-relabel(ops::Vector{Op}, sub::Dict{Index, Index}) = Op[change_index(o, sub) for o in ops]
+relabel(ops::Vector{Op{A}}, sub::Dict{Index, Index}) where {A} = Op{A}[change_index(o, sub) for o in ops]
 
-function unrolled_terms(q::QAdd, sites::Dict{Int, Vector{Int}}, s::SplitScalarRules)
-    terms = CoeffTerm[]
+function unrolled_terms(q::QAdd{A}, sites::Dict{Int, Vector{Int}}, s::SplitScalarRules) where {A}
+    terms = CoeffTerm{A}[]
     foreach_unrolled(q, sites, s) do t, c, sub_op
         push!(terms, (c, relabel(t.ops, sub_op)))
     end
@@ -176,13 +176,13 @@ function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_
 end
 
 function streamed_sum(
-        q::QAdd, ctx::NumericContext, op_type,
+        q::QAdd{A}, ctx::NumericContext, op_type,
         rules::SplitScalarRules = split_scalar_subs(NO_SCALAR_SUBS),
-    )
+    ) where {A}
     ctx = sum_context(q, ctx)
     validate_sites(ctx.backend, ctx.basis, ctx.sites)
     if op_type === identity
-        terms = OpTerm[(to_complex(c), ops) for (c, ops) in unrolled_terms(q, ctx.sites, rules)]
+        terms = OpTerm{A}[(to_complex(c), ops) for (c, ops) in unrolled_terms(q, ctx.sites, rules)]
         return static_operator(terms, ctx, op_type)
     end
     result = numeric_zero(ctx.backend, ctx.basis)

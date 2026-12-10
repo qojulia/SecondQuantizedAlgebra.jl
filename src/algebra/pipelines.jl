@@ -1,5 +1,5 @@
 """
-    stream!(out::QTermDict, ops::Vector{Op}, c::CNum, ne::Vector{NonEqualPair})
+    stream!(out::QTermDict, ops::Vector{<:Op}, c::CNum, ne::Vector{NonEqualPair})
 
 The default canonicalization pipeline: reduce, commute, reduce, then store in `out`.
 
@@ -10,7 +10,7 @@ composition that a residual creates next to a same-site neighbour, such as the c
 operator of a Spin commutator.
 """
 @inline function stream!(
-        out::QTermDict, ops::Vector{Op}, c::CNum, ne::Vector{NonEqualPair},
+        out::QTermDict, ops::Vector{<:Op}, c::CNum, ne::Vector{NonEqualPair},
     )
     reduce_ops(ops, c) do ops1, c1
         commute_ops(ops1, c1) do ops2, c2
@@ -23,14 +23,14 @@ operator of a Spin commutator.
 end
 
 """
-    canonicalize!(out::QTermDict, ops::Vector{Op}, c::CNum, ne::Vector{NonEqualPair})
+    canonicalize!(out::QTermDict, ops::Vector{<:Op}, c::CNum, ne::Vector{NonEqualPair})
 
 Re-establish canonical form: sort, then run the pipeline.
 """
 @inline function canonicalize!(
-        out::QTermDict, ops::Vector{Op}, c::CNum, ne::Vector{NonEqualPair},
+        out::QTermDict, ops::Vector{<:Op}, c::CNum, ne::Vector{NonEqualPair},
     )
-    partial_sort!(ops, ne)
+    partial_sort!(ops, ne) && (c = -c)
     stream!(out, ops, c, ne)
     return out
 end
@@ -43,13 +43,13 @@ route through `canonicalize!` (or `accumulate_with_diag!` when summation
 indices may collapse).
 """
 @inline function emit_product!(
-        out::QTermDict,
-        ta_ops::Vector{Op}, ca::CNum, ta_ne::Vector{NonEqualPair},
-        tb_ops::Vector{Op}, cb::CNum, tb_ne::Vector{NonEqualPair},
+        out::QTermDict{A},
+        ta_ops::Vector{Op{A}}, ca::CNum, ta_ne::Vector{NonEqualPair},
+        tb_ops::Vector{Op{A}}, cb::CNum, tb_ne::Vector{NonEqualPair},
         sum_indices::Vector{Index}, needs_diag_split::Bool,
-    )
+    ) where {A}
     n = length(ta_ops) + length(tb_ops)
-    ops = Vector{Op}(undef, n)
+    ops = Vector{Op{A}}(undef, n)
     copyto!(ops, 1, ta_ops, 1, length(ta_ops))
     copyto!(ops, length(ta_ops) + 1, tb_ops, 1, length(tb_ops))
     ne = merge_ne(ta_ne, tb_ne)
@@ -62,16 +62,16 @@ indices may collapse).
     return out
 end
 
-function push_op_indices!(inds::Vector{Index}, ops::Vector{Op})
+function push_op_indices!(inds::Vector{Index}, ops::Vector{<:Op})
     for op in ops
         has_index(op.index) && op.index ∉ inds && push!(inds, op.index)
     end
     return inds
 end
 
-distinct_op_indices(ops::Vector{Op}) = push_op_indices!(Index[], ops)
+distinct_op_indices(ops::Vector{<:Op}) = push_op_indices!(Index[], ops)
 
-function has_two_indices(ops::Vector{Op})
+function has_two_indices(ops::Vector{<:Op})
     first_idx = NO_INDEX
     for op in ops
         has_index(op.index) || continue
@@ -84,7 +84,7 @@ end
 const NO_DIAGONALS = Tuple{Index, Index}[]
 
 function binder_diagonals(
-        ops::Vector{Op}, c::CNum, s::Index, bound::Vector{Index}, ne::Vector{NonEqualPair},
+        ops::Vector{<:Op}, c::CNum, s::Index, bound::Vector{Index}, ne::Vector{NonEqualPair},
     )
     pairs = NO_DIAGONALS
     depends_on_index_term(c, ops, s) || return pairs
@@ -114,19 +114,19 @@ sandwich). Each part reaches `leaf(sides, c, ne, scope, absorbed)`, with `scope`
 left after substitution and `absorbed` the bound indices a binder was substituted onto.
 """
 function partition_binders!(
-        leaf::F, sides::NTuple{M, Vector{Op}}, c::CNum, ne::Vector{NonEqualPair},
+        leaf::F, sides::Tuple{Vector{Op{A}}, Vararg{Vector{Op{A}}}}, c::CNum, ne::Vector{NonEqualPair},
         scope::Vector{Index}, bound::Vector{Index},
         k::Int = 1, absorbed::Vector{Index} = EMPTY_INDICES,
-    ) where {F, M}
+    ) where {F, A}
     k > length(scope) && return leaf(sides, c, ne, scope, absorbed)
     s = scope[k]
-    ops = M == 1 ? sides[1] : reduce(vcat, sides)
+    ops = length(sides) == 1 ? sides[1] : reduce(vcat, sides)
     pairs = binder_diagonals(ops, c, s, bound, ne)
     partition_binders!(leaf, sides, c, merge_ne_pairs(ne, pairs), scope, bound, k + 1, absorbed)
     isempty(pairs) && return nothing
     rest = Index[x for x in scope if x != s]
     for (_, e) in pairs
-        sub = map(side -> Op[change_index(o, s, e) for o in side], sides)
+        sub = map(side -> Op{A}[change_index(o, s, e) for o in side], sides)
         sub_absorbed = e in bound ? vcat(absorbed, Index[e]) : absorbed
         partition_binders!(
             leaf, sub, change_index(c, s, e), diagonal_ne(ne, pairs, s, e), rest, bound, k,
@@ -142,7 +142,7 @@ function may_coincide(sum_idx::Index, ext_idx::Index, ne::Vector{NonEqualPair})
     return !ne_contains(ne, sum_idx, ext_idx)
 end
 
-coinciding_pairs(i::Index, ops::Vector{Op}, ne::Vector{NonEqualPair}) =
+coinciding_pairs(i::Index, ops::Vector{<:Op}, ne::Vector{NonEqualPair}) =
     Tuple{Index, Index}[(i, ext) for ext in distinct_op_indices(ops) if may_coincide(i, ext, ne)]
 
 function sibling_exclusions(diag_pairs::Vector{Tuple{Index, Index}}, sum_idx::Index, ext_idx::Index)
@@ -175,7 +175,7 @@ and each diagonal contribution (substituting `sum_idx -> ext_idx`, with each con
 [`partition_binders!`](@ref).
 """
 function accumulate_with_diag!(
-        out::QTermDict, ops::Vector{Op}, c::CNum,
+        out::QTermDict, ops::Vector{<:Op}, c::CNum,
         sum_indices::Vector{Index}, ne::Vector{NonEqualPair},
     )
     if !has_two_indices(ops)
@@ -200,10 +200,10 @@ Canonicalize `(ops, c, ne)` into `out`, then settle each `scope` index through
 surviving sum's count (e.g. the `+1` from `a*a' = a'a + 1` inside a `Σ_i` scope).
 """
 function emit_scaled_by_scope!(
-        out::QTermDict, ops::Vector{Op}, c::CNum,
+        out::QTermDict{A}, ops::Vector{Op{A}}, c::CNum,
         ne::Vector{NonEqualPair}, scope::Vector{Index},
-    )
-    temp = QTermDict()
+    ) where {A}
+    temp = QTermDict{A}()
     canonicalize!(temp, ops, c, ne)
     return settle_scope!(out, temp, scope)
 end
@@ -226,36 +226,36 @@ function settle_scope!(out::QTermDict, temp::QTermDict, scope::Vector{Index})
     return out
 end
 
-function Base.:*(a::QSym, b::QSym)
-    out = QTermDict()
+function Base.:*(a::Op{A}, b::Op{A}) where {A}
+    out = QTermDict{A}()
     emit_product!(
         out,
-        Op[a], CNUM_ONE, EMPTY_NE,
-        Op[b], CNUM_ONE, EMPTY_NE,
+        Op{A}[a], CNUM_ONE, EMPTY_NE,
+        Op{A}[b], CNUM_ONE, EMPTY_NE,
         EMPTY_INDICES, false
     )
     return QAdd(out, EMPTY_INDICES)
 end
 
-function Base.:*(a::QAdd, b::QSym)
-    out = QTermDict()
+function Base.:*(a::QAdd{A}, b::Op{A}) where {A}
+    out = QTermDict{A}()
     needs = !isempty(a.indices)
     for (ta, ca) in a
         emit_product!(
             out, ta.ops, ca, ta.ne,
-            Op[b], CNUM_ONE, EMPTY_NE,
+            Op{A}[b], CNUM_ONE, EMPTY_NE,
             a.indices, needs
         )
     end
     return QAdd(out, absorb_pinned_sums(a.indices, a, b))
 end
 
-function Base.:*(a::QSym, b::QAdd)
-    out = QTermDict()
+function Base.:*(a::Op{A}, b::QAdd{A}) where {A}
+    out = QTermDict{A}()
     needs = !isempty(b.indices)
     for (tb, cb) in b
         emit_product!(
-            out, Op[a], CNUM_ONE, EMPTY_NE,
+            out, Op{A}[a], CNUM_ONE, EMPTY_NE,
             tb.ops, cb, tb.ne,
             b.indices, needs
         )
@@ -263,7 +263,7 @@ function Base.:*(a::QSym, b::QAdd)
     return QAdd(out, absorb_pinned_sums(b.indices, a, b))
 end
 
-function Base.:*(a::QAdd, b::QAdd)
+function Base.:*(a::QAdd{A}, b::QAdd{A}) where {A}
     if !isempty(a.indices) && !isempty(b.indices)
         for idx in a.indices
             idx in b.indices && throw(
@@ -277,7 +277,7 @@ function Base.:*(a::QAdd, b::QAdd)
             )
         end
     end
-    out = QTermDict()
+    out = QTermDict{A}()
     sum_indices = merge_unique(a.indices, b.indices)
     needs = !isempty(sum_indices)
     for (ta, ca) in a, (tb, cb) in b

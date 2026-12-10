@@ -42,17 +42,20 @@ const xyz_sym = (:x, :y, :z)
 function Base.show(io::IO, x::Op)
     print(io, operator_name(x))
     show_index_suffix(io, x.index)
-    k = x.kind
-    if k === OP_CREATE
-        write(io, "'")
-    elseif k === OP_TRANSITION || k === OP_COLLECTIVE_TRANSITION
-        write_subscript(io, Int(x.l1))
-        write_subscript(io, Int(x.l2))
-    elseif k === OP_PAULI || k === OP_SPIN
-        print(io, xyz_sym[x.l1])
-    end
+    with_algebra(alg -> show_rule(alg, io, x), algebras(x), x.kind)
     return
 end
+
+show_rule(::FockAlgebra, io::IO, x::Op) = (x.kind === OP_CREATE && write(io, "'"); nothing)
+function show_levels(io::IO, x::Op)
+    write_subscript(io, Int(x.l1))
+    write_subscript(io, Int(x.l2))
+    return
+end
+show_rule(::TransitionAlgebra, io::IO, x::Op) = show_levels(io, x)
+show_rule(::CollectiveAlgebra, io::IO, x::Op) = show_levels(io, x)
+show_rule(::PauliAlgebra, io::IO, x::Op) = (print(io, xyz_sym[x.l1]); nothing)
+show_rule(::SpinAlgebra, io::IO, x::Op) = (print(io, xyz_sym[x.l1]); nothing)
 
 function is_call_to(x, heads::Tuple)
     SymbolicUtils.iscall(x) || return false
@@ -141,7 +144,7 @@ function show_scaled_prefactor(io::IO, c::CNum)
     return
 end
 
-function show_ops(io::IO, ops::Vector{Op})
+function show_ops(io::IO, ops::Vector{<:Op})
     for (k, op) in enumerate(ops)
         k > 1 && write(io, " * ")
         show(io, op)
@@ -149,7 +152,7 @@ function show_ops(io::IO, ops::Vector{Op})
     return
 end
 
-function show_term(io::IO, c::CNum, ops::Vector{Op})
+function show_term(io::IO, c::CNum, ops::Vector{<:Op})
     isempty(ops) && return show_prefactor(io, c)
     show_scaled_prefactor(io, c)
     show_ops(io, ops)
@@ -161,7 +164,7 @@ function term_signature(t::QAdd)
     return term.ops, c, term.ne
 end
 
-function show_terms(io::IO, st::Vector{QAdd})
+function show_terms(io::IO, st::Vector{<:QAdd})
     isempty(st) && return write(io, "0")
     ops1, c1, _ = term_signature(st[1])
     show_term(io, c1, ops1)
@@ -178,14 +181,14 @@ function show_terms(io::IO, st::Vector{QAdd})
     return
 end
 
-function group_dep_terms(dep_qadds::Vector{QAdd}, indices::Vector{Index})
-    groups = Tuple{Vector{Index}, Vector{NonEqualPair}, Vector{QAdd}}[]
+function group_dep_terms(dep_qadds::Vector{Q}, indices::Vector{Index}) where {Q <: QAdd}
+    groups = Tuple{Vector{Index}, Vector{NonEqualPair}, Vector{Q}}[]
     for q in dep_qadds
         ops, c, ne = term_signature(q)
         used = bound_indices(c, ops, ne, indices)
         slot = position_of(g -> isequal(g[1], used) && isequal(g[2], ne), groups)
         if iszero(slot)
-            push!(groups, (used, copy_ne(ne), QAdd[q]))
+            push!(groups, (used, copy_ne(ne), Q[q]))
         else
             push!(groups[slot][3], q)
         end
@@ -215,7 +218,7 @@ function show_sum_prefix(io::IO, ::TextStyle, indices::Vector{Index}, ne_pairs::
     return
 end
 
-function show_sum_group(io::IO, terms::Vector{QAdd}, indices::Vector{Index}, ne_pairs::Vector{NonEqualPair})
+function show_sum_group(io::IO, terms::Vector{<:QAdd}, indices::Vector{Index}, ne_pairs::Vector{NonEqualPair})
     show_sum_prefix(io, TextStyle(), indices, ne_pairs)
     group = length(terms) > 1
     group && write(io, "(")
@@ -272,9 +275,9 @@ function Base.show(io::IO, x::QAdd)
     return
 end
 
-function split_index_dependent(st::Vector{QAdd}, indices::Vector{Index})
-    dep = QAdd[]
-    indep = QAdd[]
+function split_index_dependent(st::Vector{Q}, indices::Vector{Index}) where {Q <: QAdd}
+    dep = Q[]
+    indep = Q[]
     for t in st
         ops, c, ne = term_signature(t)
         dependent = any(idx -> depends_on_scope_index(c, ops, ne, idx), indices)
@@ -283,7 +286,7 @@ function split_index_dependent(st::Vector{QAdd}, indices::Vector{Index})
     return dep, indep
 end
 
-function show_sum_groups(io::IO, dep::Vector{QAdd}, indices::Vector{Index})
+function show_sum_groups(io::IO, dep::Vector{<:QAdd}, indices::Vector{Index})
     for (k, (used, ne_pairs, terms)) in enumerate(group_dep_terms(dep, indices))
         k > 1 && write(io, " + ")
         show_sum_group(io, terms, used, ne_pairs)

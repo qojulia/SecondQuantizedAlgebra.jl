@@ -31,13 +31,15 @@ julia> SuperOperator(dissipator(a))
 
 See also [`Lindbladian`](@ref), [`SuperExpr`](@ref), [`compose`](@ref).
 """
-struct SuperOperator
-    arguments::SuperTermDict
+struct SuperOperator{A}
+    arguments::SuperTermDict{A}
     indices::Vector{Index}
-    function SuperOperator(::CanonicalTerms, arguments::SuperTermDict, indices::Vector{Index})
-        return new(prune_dead_ne(arguments, indices), indices)
+    function SuperOperator(::CanonicalTerms, arguments::SuperTermDict{A}, indices::Vector{Index}) where {A}
+        return new{A}(prune_dead_ne(arguments, indices), indices)
     end
 end
+
+algebras(::SuperOperator{A}) where {A} = A
 
 """
     SuperBuilder()
@@ -64,19 +66,21 @@ a ⋅ (·) + 2 * a ⋅ (·) ⋅ a'
 
 See also [`LindbladianBuilder`](@ref).
 """
-struct SuperBuilder
-    args::SuperTermDict
+struct SuperBuilder{A}
+    args::SuperTermDict{A}
     indices::Vector{Index}
 end
-SuperBuilder() = SuperBuilder(SuperTermDict(), Index[])
+SuperBuilder(::Type{A} = BuiltinAlgebras) where {A} = SuperBuilder(SuperTermDict{A}(), Index[])
 
-superop(args::SuperTermDict, indices::Vector{Index}) =
+superop(args::SuperTermDict{A}, indices::Vector{Index}) where {A} =
     SuperOperator(CanonicalTerms(), args, indices)
-superop_pruned(args::SuperTermDict, indices::Vector{Index}) =
+superop_pruned(args::SuperTermDict{A}, indices::Vector{Index}) where {A} =
     superop(args, drop_unused_indices(args, indices))
 
+pair_algebras(::Type{<:Pair{SuperTerm{A}}}) where {A} = A
+
 function SuperOperator(pairs, indices::Vector{Index})
-    out = SuperTermDict()
+    out = SuperTermDict{pair_algebras(eltype(pairs))}()
     for (t, c) in pairs
         cc = to_cnum(c)
         emit_sandwich!(out, t.left, t.right, cc, t.ne, bound_indices(t, cc, indices))
@@ -84,11 +88,23 @@ function SuperOperator(pairs, indices::Vector{Index})
     return superop_pruned(out, copy(indices))
 end
 
-Base.zero(::Type{SuperOperator}) = superop(SuperTermDict(), Index[])
-Base.zero(::SuperOperator) = zero(SuperOperator)
-Base.one(::Type{SuperOperator}) =
-    superop(SuperTermDict(SuperTerm(Op[], Op[], EMPTY_NE) => CNUM_ONE), Index[])
-Base.one(::SuperOperator) = one(SuperOperator)
+with_algebras(::Type{A}, S::SuperOperator{A}) where {A} = S
+function with_algebras(::Type{A}, S::SuperOperator) where {A}
+    d = SuperTermDict{A}()
+    sizehint!(d, length(S.arguments))
+    for (t, c) in S.arguments
+        d[SuperTerm(retag(A, t.left), retag(A, t.right), copy_ne(t.ne))] = c
+    end
+    return superop(d, copy(S.indices))
+end
+
+Base.zero(::Type{SuperOperator}) = zero(SuperOperator{BuiltinAlgebras})
+Base.zero(::Type{SuperOperator{A}}) where {A} = superop(SuperTermDict{A}(), Index[])
+Base.zero(::SuperOperator{A}) where {A} = zero(SuperOperator{A})
+Base.one(::Type{SuperOperator}) = one(SuperOperator{BuiltinAlgebras})
+Base.one(::Type{SuperOperator{A}}) where {A} =
+    superop(SuperTermDict{A}(SuperTerm(no_ops(A), no_ops(A), EMPTY_NE) => CNUM_ONE), Index[])
+Base.one(::SuperOperator{A}) where {A} = one(SuperOperator{A})
 Base.iszero(S::SuperOperator) = isempty(S.arguments)
 function Base.isone(S::SuperOperator)
     length(S.arguments) == 1 || return false
@@ -99,7 +115,7 @@ end
 Base.length(S::SuperOperator) = length(S.arguments)
 Base.iterate(S::SuperOperator) = iterate(S.arguments)
 Base.iterate(S::SuperOperator, state) = iterate(S.arguments, state)
-Base.eltype(::Type{SuperOperator}) = Pair{SuperTerm, CNum}
+Base.eltype(::Type{SuperOperator{A}}) where {A} = Pair{SuperTerm{A}, CNum}
 Base.keys(S::SuperOperator) = keys(S.arguments)
 Base.haskey(S::SuperOperator, t::SuperTerm) = haskey(S.arguments, t)
 Base.get(S::SuperOperator, t::SuperTerm, default) = get(S.arguments, t, default)
@@ -143,8 +159,8 @@ example.
 """
 right_operator
 
-side_qadd(ops::Vector{Op}, ne::Vector{NonEqualPair}) =
-    QAdd(QTermDict(QTerm(copy(ops), copy_ne(ne)) => CNUM_ONE), Index[])
+side_qadd(ops::Vector{Op{A}}, ne::Vector{NonEqualPair}) where {A} =
+    QAdd(QTermDict{A}(QTerm(copy(ops), copy_ne(ne)) => CNUM_ONE), Index[])
 
 get_sum_indices(S::SuperOperator) = copy(S.indices)
 
@@ -255,7 +271,9 @@ end
 
 as_side(x::Union{QAdd, QExpr}) = x
 as_side(x::QSym) = to_qadd(x)
-as_side(x::Coefficient) = single_qadd(to_cnum(x), Op[])
+as_side(x::Coefficient) = as_side(x, BuiltinAlgebras)
+as_side(x::Coefficient, ::Type{A}) where {A} = single_qadd(to_cnum(x), no_ops(A))
+as_side(x::Union{QAdd, QSym}, ::Type) = as_side(x)
 
 """
     sprepost(A, B)
@@ -285,10 +303,12 @@ function sprepost(A::Union{QField, Coefficient}, B::Union{QField, Coefficient})
     return sandwich_of(as_side(A), as_side(B))
 end
 
-sprepost_poly(A::QAdd, B::QAdd) =
-    superop(add_sandwiches!(SuperTermDict(), CNUM_ONE, A, B, "`sprepost`"), Index[])
+sprepost_poly(A::QAdd{X}, B::QAdd{X}) where {X} =
+    superop(add_sandwiches!(SuperTermDict{X}(), CNUM_ONE, A, B, "`sprepost`"), Index[])
 
-function add_sandwiches!(out::SuperTermDict, c::CNum, A::QAdd, B::QAdd, what::AbstractString)
+sprepost_poly(A::QAdd, B::QAdd) = with_joint(sprepost_poly, A, B)
+
+function add_sandwiches!(out::SuperTermDict{X}, c::CNum, A::QAdd{X}, B::QAdd{X}, what::AbstractString) where {X}
     isempty(A.indices) || summed_side_error(what)
     isempty(B.indices) || summed_side_error(what)
     for (ta, ca) in A.arguments, (tb, cb) in B.arguments
@@ -335,7 +355,7 @@ See also [`spre`](@ref), [`sprepost`](@ref).
 """
 spost(B::Union{QField, Coefficient}) = sprepost(1, B)
 
-function Base.:+(a::SuperOperator, b::SuperOperator)
+function Base.:+(a::SuperOperator{A}, b::SuperOperator{A}) where {A}
     d = copy_args(a.arguments)
     for (t, c) in b.arguments
         addto_key!(d, copy_key(t), c)
@@ -343,9 +363,10 @@ function Base.:+(a::SuperOperator, b::SuperOperator)
     return superop_pruned(d, merge_unique(copy(a.indices), b.indices))
 end
 Base.:+(a::SuperOperator) = a
+Base.:+(a::SuperOperator, b::SuperOperator) = with_joint(+, a, b)
 
-function Base.:-(a::SuperOperator)
-    d = SuperTermDict()
+function Base.:-(a::SuperOperator{A}) where {A}
+    d = SuperTermDict{A}()
     sizehint!(d, length(a.arguments))
     for (t, c) in a.arguments
         d[copy_key(t)] = -c
@@ -354,10 +375,10 @@ function Base.:-(a::SuperOperator)
 end
 Base.:-(a::SuperOperator, b::SuperOperator) = a + (-b)
 
-function scale(S::SuperOperator, c::CNum)
-    iszero(c) && return zero(SuperOperator)
+function scale(S::SuperOperator{A}, c::CNum) where {A}
+    iszero(c) && return zero(S)
     isequal(c, CNUM_ONE) && return S
-    d = SuperTermDict()
+    d = SuperTermDict{A}()
     sizehint!(d, length(S.arguments))
     for (t, v) in S.arguments
         nv = v * c
@@ -391,9 +412,9 @@ a ⋅ (·) ⋅ a'
 
 See also [`SuperOperator`](@ref).
 """
-function compose(A::SuperOperator, B::SuperOperator)
+function compose(A::SuperOperator{X}, B::SuperOperator{X}) where {X}
     check_operands(A, B)
-    out = SuperTermDict()
+    out = SuperTermDict{X}()
     bs = [(tb, cb, bound_indices(tb, cb, B.indices)) for (tb, cb) in B.arguments]
     for (ta, ca) in A.arguments
         ba = bound_indices(ta, ca, A.indices)
@@ -408,9 +429,9 @@ function compose(A::SuperOperator, B::SuperOperator)
 end
 
 
-function apply_map(S::SuperOperator, ρ::QAdd)
+function apply_map(S::SuperOperator{A}, ρ::QAdd{A}) where {A}
     check_operands(S, ρ)
-    out = QTermDict()
+    out = QTermDict{A}()
     rs = [(r, cr, bound_indices(r, cr, ρ.indices)) for (r, cr) in ρ.arguments]
     for (t, c) in S.arguments
         bt = bound_indices(t, c, S.indices)
@@ -424,9 +445,10 @@ function apply_map(S::SuperOperator, ρ::QAdd)
     return QAdd(out, drop_unused_indices(out, merge_unique(copy(S.indices), ρ.indices)))
 end
 
-(S::SuperOperator)(ρ::QAdd) = apply_map(S, ρ)
-(S::SuperOperator)(ρ::QSym) = apply_map(S, to_qadd(ρ))
-(S::SuperOperator)(ρ::Coefficient) = apply_map(S, single_qadd(to_cnum(ρ), Op[]))
+(S::SuperOperator{A})(ρ::QAdd{A}) where {A} = apply_map(S, ρ)
+(S::SuperOperator)(ρ::QAdd) = with_joint(apply_map, S, ρ)
+(S::SuperOperator)(ρ::QSym) = S(to_qadd(ρ))
+(S::SuperOperator)(ρ::Coefficient) = apply_map(S, single_qadd(to_cnum(ρ), no_ops(algebras(S))))
 
 @noinline function negative_power_error()
     throw(ArgumentError("negative powers of a superoperator are not supported"))
@@ -505,8 +527,8 @@ a' * a' * a
 
 See also `transpose`.
 """
-function Base.adjoint(S::SuperOperator)
-    out = SuperTermDict()
+function Base.adjoint(S::SuperOperator{A}) where {A}
+    out = SuperTermDict{A}()
     for (t, c) in S.arguments
         emit_sandwich!(
             out, reversed_adjoint(t.left), reversed_adjoint(t.right), conj(c), t.ne,
@@ -535,8 +557,8 @@ julia> transpose(2 * dissipator(a))(a' * a)
 
 See also [`Lindbladian`](@ref).
 """
-function Base.transpose(S::SuperOperator)
-    out = SuperTermDict()
+function Base.transpose(S::SuperOperator{A}) where {A}
+    out = SuperTermDict{A}()
     sizehint!(out, length(S.arguments))
     for (t, c) in S.arguments
         out[SuperTerm(copy(t.right), copy(t.left), copy_ne(t.ne))] = c

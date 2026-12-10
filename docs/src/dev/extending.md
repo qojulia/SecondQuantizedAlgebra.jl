@@ -60,6 +60,67 @@ using SecondQuantizedAlgebra: SuperOperator, left_operator, right_operator
 [(left_operator(t), right_operator(t), c) for (t, c) in SuperOperator(dissipator(a))]
 ```
 
+## Adding an operator algebra
+
+An operator kind belongs to an [`OpAlgebra`](@ref), a singleton type whose rules are methods of a fixed set of hooks. The built-in kinds are written the same way, so a package adds an algebra without editing this one. An [`OpKind`](@ref) carries the [`algebra_id`](@ref) of its algebra in its high byte. Every `Op{A}` carries in `A` the union of algebras it may meet, given by [`space_algebras`](@ref) of its Hilbert space. Rules are found by a switch over that union at compile time, so there is no registry and an algebra adds no cost to expressions that do not use it.
+
+Fermions need an algebra id, two kinds, a Hilbert space and the rules that differ from the defaults. An odd operator anticommutes with every odd operator on another site.
+
+```@example algebra
+using SecondQuantizedAlgebra
+import SecondQuantizedAlgebra as SQA
+using SecondQuantizedAlgebra: Op, OpKind, Coeff, NoReduction, ScalarReduction
+
+struct FermionAlgebra <: SQA.OpAlgebra end
+SQA.algebra_id(::FermionAlgebra) = 0x10
+const F_DESTROY = OpKind(0x10, 0x00)
+const F_CREATE = OpKind(0x10, 0x01)
+const Fermions = Union{SQA.BuiltinAlgebras, FermionAlgebra}
+
+struct FermionSpace <: SQA.HilbertSpace
+    name::Symbol
+end
+SQA.space_algebras(::Type{FermionSpace}) = Fermions
+FDestroy(::FermionSpace, name::Symbol) = Op{Fermions}(F_DESTROY, name, 1)
+
+SQA.adjoint_rule(::FermionAlgebra, o::Op) = SQA.with_kind(o, o.kind === F_DESTROY ? F_CREATE : F_DESTROY)
+SQA.is_ordered(::FermionAlgebra, a::Op, b::Op) = !(a.kind === F_DESTROY && b.kind === F_CREATE)
+SQA.commute_rule(::FermionAlgebra, a::Op, ::Op) = (-1, Coeff(1), a, Coeff(0), a, 0)
+SQA.reduces(::FermionAlgebra) = true
+SQA.reduce_rule(::FermionAlgebra, a::Op, b::Op) =
+    a.kind === b.kind ? (ScalarReduction, a, Coeff(0)) : (NoReduction, a, Coeff(0))
+SQA.is_odd(::FermionAlgebra, ::Op) = true
+SQA.show_rule(::FermionAlgebra, io::IO, o::Op) = (o.kind === F_CREATE && write(io, "⁺"); nothing)
+
+c = FDestroy(FermionSpace(:f), :c)
+d = FDestroy(FermionSpace(:f), :d)
+c * c', d * c, c * c
+```
+
+A built-in operator carries `BuiltinAlgebras`, which every union contains, so it combines with a fermion and the result carries the larger union. An average stores its operator without the type, so reading back an operator of an added algebra costs one runtime dispatch, and the first expression with a new union compiles the pipeline for it. Numeric conversion of odd operators needs a Jordan-Wigner string and is not provided.
+
+!!! warning "Algebra ids are not checked"
+    Rules are found from the algebra byte of a kind alone, so two algebras with the same id in one expression give wrong results without an error: the operators of one follow the rules of the other. The ids `0x00` to `0x0f` are reserved for the built-in algebras. There is no registry, so a package should state its id in its documentation; two added algebras can meet only when their ids differ.
+
+```@docs
+OpAlgebra
+BuiltinAlgebras
+algebra_id
+algebras
+space_algebras
+with_kind
+adjoint_rule
+is_ordered
+commute_rule
+reduce_rule
+ReduceKind
+reduces
+is_odd
+named_sites
+show_rule
+latex_rule
+```
+
 ## Adding a numeric backend
 
 The numeric core in `src/numeric/` converts an expression into a list of terms, each a `ComplexF64` coefficient with a list of operator factors, and hands them to a backend. A backend is a singleton subtype of [`NumericBackend`](@ref) with methods for the following functions:

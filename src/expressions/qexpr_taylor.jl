@@ -36,15 +36,15 @@ taylor_scale(q::QAdd, c::CNum) = isequal(c, CNUM_ONE) ? q : q * c
 
 lower_qexpr(::F, q::QAdd) where {F} = q
 
-function lower_qexpr(lower_function::F, q::QExpr)::QAdd where {F}
+function lower_qexpr(lower_function::F, q::QExpr{A})::QAdd{A} where {F, A}
     if q.kind == QEXPR_ADD
-        builder = QAddBuilder()
+        builder = QAddBuilder(A)
         for arg in q.args
             accumulate!(builder, lower_qexpr(lower_function, arg))
         end
         return build(builder)
     elseif q.kind == QEXPR_MUL
-        isempty(q.args) && return single_qadd(q.coeff, EMPTY_OPS)
+        isempty(q.args) && return single_qadd(q.coeff, no_ops(A))
         result = taylor_scale(lower_qexpr(lower_function, first(q.args)), q.coeff)
         @inbounds for i in 2:length(q.args)
             result = result * lower_qexpr(lower_function, q.args[i])
@@ -54,19 +54,19 @@ function lower_qexpr(lower_function::F, q::QExpr)::QAdd where {F}
     return lower_function(q)
 end
 
-function taylor_function_argument(arg::QExprArg)::QAdd
+function taylor_function_argument(arg::QExprArg{A})::QAdd{A} where {A}
     polynomial = lower_qexpr(f -> nested_taylor_error(), arg)
     isempty(polynomial.indices) || bound_sum_taylor_error()
     return polynomial
 end
 
-function taylor_function(kind::QExprKind, argument::QAdd, order::Int)::QAdd
-    builder = QAddBuilder()
+function taylor_function(kind::QExprKind, argument::QAdd{A}, order::Int)::QAdd{A} where {A}
+    builder = QAddBuilder(A)
     stride = kind == QEXPR_EXPIM ? 1 : 2
     lowest = kind == QEXPR_SIN ? 1 : 0
     lowest > order && return build(builder)
     step = stride == 1 || order < lowest + stride ? argument : argument * argument
-    power = lowest == 1 ? argument : single_qadd(CNUM_ONE, EMPTY_OPS)
+    power = lowest == 1 ? argument : single_qadd(CNUM_ONE, no_ops(A))
     denominator = big(1)
     for n in lowest:stride:order
         if n > lowest
@@ -85,8 +85,8 @@ function taylor_function(kind::QExprKind, argument::QAdd, order::Int)::QAdd
     return build(builder)
 end
 
-function lower_taylor_qexpr(q::QExpr, order::Int)::QAdd
-    cache = Dict{QExpr, QAdd}()
+function lower_taylor_qexpr(q::QExpr{A}, order::Int)::QAdd{A} where {A}
+    cache = Dict{QExpr{A}, QAdd{A}}()
     return lower_qexpr(q) do f
         get!(cache, f) do
             argument = taylor_function_argument(only(f.args))
@@ -125,7 +125,7 @@ true
 
 See also [`sin`](@ref sin(::QField)), [`cos`](@ref cos(::QField)), [`expim`](@ref expim(::QField)).
 """
-function Symbolics.taylor(q::QExpr, ns::UnitRange{T})::QAdd where {T <: Integer}
+function Symbolics.taylor(q::QExpr{A}, ns::UnitRange{T})::QAdd{A} where {A, T <: Integer}
     return lower_taylor_qexpr(q, taylor_prefix_order(ns))
 end
 function Symbolics.taylor(q::Union{QSym, QAdd}, ns::UnitRange{T})::QAdd where {T <: Integer}

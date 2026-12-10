@@ -19,18 +19,18 @@ a ⋅ (·) ⋅ a' => 2
 
 See also [`left_operator`](@ref), [`coefficient`](@ref).
 """
-struct SuperTerm
-    left::Vector{Op}
-    right::Vector{Op}
+struct SuperTerm{A}
+    left::Vector{Op{A}}
+    right::Vector{Op{A}}
     ne::Vector{NonEqualPair}
     hash::UInt
-    SuperTerm(left::Vector{Op}, right::Vector{Op}, ne::Vector{NonEqualPair}) =
-        new(left, right, ne, superterm_hash(left, right, ne))
-    SuperTerm(left::Vector{Op}, right::Vector{Op}, ne::Vector{NonEqualPair}, h::UInt) =
-        new(left, right, ne, h)
+    SuperTerm(left::Vector{Op{A}}, right::Vector{Op{A}}, ne::Vector{NonEqualPair}) where {A} =
+        new{A}(left, right, ne, superterm_hash(left, right, ne))
+    SuperTerm(left::Vector{Op{A}}, right::Vector{Op{A}}, ne::Vector{NonEqualPair}, h::UInt) where {A} =
+        new{A}(left, right, ne, h)
 end
 
-@inline superterm_hash(left::Vector{Op}, right::Vector{Op}, ne::Vector{NonEqualPair}) =
+@inline superterm_hash(left::Vector{<:Op}, right::Vector{<:Op}, ne::Vector{NonEqualPair}) =
     hash(:SuperTerm, hash(left, hash(right, hash(ne, zero(UInt)))))
 
 Base.isequal(a::SuperTerm, b::SuperTerm) = a.hash == b.hash && isequal(a.left, b.left) &&
@@ -38,7 +38,7 @@ Base.isequal(a::SuperTerm, b::SuperTerm) = a.hash == b.hash && isequal(a.left, b
 Base.:(==)(a::SuperTerm, b::SuperTerm) = isequal(a, b)
 Base.hash(t::SuperTerm, h::UInt) = hash(t.hash, h)
 
-const SuperTermDict = Dict{SuperTerm, CNum}
+const SuperTermDict{A} = Dict{SuperTerm{A}, CNum}
 
 copy_key(t::SuperTerm) = SuperTerm(copy(t.left), copy(t.right), copy_ne(t.ne), t.hash)
 
@@ -63,8 +63,8 @@ julia> get(sprepost(2a, a'), superterm([a], [a']), 0)
 
 See also [`SuperTerm`](@ref).
 """
-superterm(left::AbstractVector{<:QSym}, right::AbstractVector{<:QSym}, ne::Vector{NonEqualPair} = EMPTY_NE) =
-    SuperTerm(Op[o for o in left], Op[o for o in right], canonical_ne(ne))
+superterm(left::AbstractVector{Op{A}}, right::AbstractVector{Op{A}}, ne::Vector{NonEqualPair} = EMPTY_NE) where {A} =
+    SuperTerm(Op{A}[o for o in left], Op{A}[o for o in right], canonical_ne(ne))
 
 function depends_on_term(c::CNum, t::SuperTerm, idx::Index)
     for op in t.right
@@ -102,14 +102,14 @@ Canonicalize each side under the shared constraints and add the outer product of
 canonical sides into `out`. Both sides are copied.
 """
 function canonical_sandwich!(
-        out::SuperTermDict, left::Vector{Op}, right::Vector{Op}, c::CNum,
+        out::SuperTermDict{A}, left::Vector{Op{A}}, right::Vector{Op{A}}, c::CNum,
         ne::Vector{NonEqualPair},
-    )
+    ) where {A}
     iszero(c) && return out
     cne = canonical_ne(ne)
-    lt = QTermDict()
+    lt = QTermDict{A}()
     canonicalize!(lt, copy(left), CNUM_ONE, cne)
-    rt = QTermDict()
+    rt = QTermDict{A}()
     canonicalize!(rt, copy(right), CNUM_ONE, cne)
     for (a, ca) in lt, (b, cb) in rt
         addto_key!(out, SuperTerm(a.ops, b.ops, cne), c * (ca * cb))
@@ -124,7 +124,7 @@ The two-sided analogue of the `QAdd` method: every scope index that a canonical 
 `temp` no longer mentions through either side or its coefficient is eliminated with its
 constrained count, or kept with its constraints when the count is unknown.
 """
-function settle_scope!(out::SuperTermDict, temp::SuperTermDict, scope::Vector{Index})
+function settle_scope!(out::SuperTermDict{A}, temp::SuperTermDict{A}, scope::Vector{Index}) where {A}
     for (term, cv) in temp
         mentions(c, idx) = depends_on_term(c, term, idx)
         coef, ne = eliminate_binders(mentions, cv, term.ne, scope)
@@ -135,11 +135,11 @@ function settle_scope!(out::SuperTermDict, temp::SuperTermDict, scope::Vector{In
 end
 
 function settle_sandwich!(
-        out::SuperTermDict, left::Vector{Op}, right::Vector{Op}, c::CNum,
+        out::SuperTermDict{A}, left::Vector{Op{A}}, right::Vector{Op{A}}, c::CNum,
         ne::Vector{NonEqualPair}, scope::Vector{Index},
-    )
+    ) where {A}
     isempty(scope) && return canonical_sandwich!(out, left, right, c, ne)
-    temp = SuperTermDict()
+    temp = SuperTermDict{A}()
     canonical_sandwich!(temp, left, right, c, ne)
     return settle_scope!(out, temp, scope)
 end
@@ -153,9 +153,9 @@ diagonal substitution applied to the unsorted sides, then canonicalize both side
 every binder the result no longer mentions.
 """
 function emit_sandwich!(
-        out::SuperTermDict, left::Vector{Op}, right::Vector{Op}, c::CNum,
+        out::SuperTermDict{A}, left::Vector{Op{A}}, right::Vector{Op{A}}, c::CNum,
         ne::Vector{NonEqualPair}, scope::Vector{Index},
-    )
+    ) where {A}
     isempty(scope) && return canonical_sandwich!(out, left, right, c, ne)
     partition_binders!((left, right), c, ne, scope, scope) do (l, r), pc, pne, pscope, _
         settle_sandwich!(out, l, r, pc, pne, pscope)
@@ -169,16 +169,16 @@ end
 The one-sided version of [`emit_sandwich!`](@ref), used when a map is applied to an operator.
 """
 function emit_applied!(
-        out::QTermDict, ops::Vector{Op}, c::CNum, ne::Vector{NonEqualPair},
+        out::QTermDict{A}, ops::Vector{Op{A}}, c::CNum, ne::Vector{NonEqualPair},
         scope::Vector{Index},
-    )
+    ) where {A}
     isempty(scope) && return canonicalize!(out, ops, c, ne)
     partition_binders!((ops,), c, ne, scope, scope) do (part,), pc, pne, pscope, _
-        temp = QTermDict()
+        temp = QTermDict{A}()
         canonicalize!(temp, copy(part), pc, pne)
         settle_scope!(out, temp, pscope)
     end
     return out
 end
 
-reversed_adjoint(ops::Vector{Op}) = Op[adjoint(o) for o in Iterators.reverse(ops)]
+reversed_adjoint(ops::Vector{Op{A}}) where {A} = Op{A}[adjoint(o) for o in Iterators.reverse(ops)]

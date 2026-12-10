@@ -1,6 +1,6 @@
-struct OrderedTerm
+struct OrderedTerm{A}
     prefactor::CNum
-    ops::Vector{Op}
+    ops::Vector{Op{A}}
 end
 
 struct HeisenbergPair
@@ -81,8 +81,8 @@ function symmetric_to_normal(s::QAdd)
 end
 symmetric_to_normal(op::QSym) = symmetric_to_normal(to_qadd(op))
 
-function convert_ordering(s::QAdd, α::Rational)
-    d = QTermDict()
+function convert_ordering(s::QAdd{A}, α::Rational) where {A}
+    d = QTermDict{A}()
     for (term, c) in s.arguments
         convert_term!(d, c, term.ops, term.ne, α)
     end
@@ -99,10 +99,10 @@ Every site holding both operators of a pair in `HEISENBERG_PAIRS` is expanded by
 Heisenberg pair kind is one more entry in `HEISENBERG_PAIRS`.
 """
 function convert_term!(
-        d::QTermDict, c::CNum, ops::Vector{Op},
+        d::QTermDict{A}, c::CNum, ops::Vector{Op{A}},
         ne::Vector{NonEqualPair}, α::Rational,
-    )
-    current = OrderedTerm[OrderedTerm(c, ops)]
+    ) where {A}
+    current = OrderedTerm{A}[OrderedTerm(c, ops)]
     for pair in HEISENBERG_PAIRS
         for (key, m, n) in conjugate_sites(ops, pair)
             current = expand_site!(current, pair, key, m, n, α)
@@ -114,7 +114,7 @@ function convert_term!(
     return
 end
 
-function conjugate_sites(ops::Vector{Op}, pair::HeisenbergPair)
+function conjugate_sites(ops::Vector{<:Op}, pair::HeisenbergPair)
     counts = Dict{SiteKey, Tuple{Int, Int}}()
     for op in ops
         raising = op.kind === pair.raising
@@ -131,12 +131,12 @@ function conjugate_sites(ops::Vector{Op}, pair::HeisenbergPair)
 end
 
 function expand_site!(
-        current::Vector{OrderedTerm}, pair::HeisenbergPair,
+        current::Vector{OrderedTerm{A}}, pair::HeisenbergPair,
         key::SiteKey, m::Int, n::Int, α::Rational,
-    )
+    ) where {A}
     Kα = pair.K * to_cnum(α)
     kmax = min(m, n)
-    next = OrderedTerm[]
+    next = OrderedTerm{A}[]
     sizehint!(next, length(current) * (kmax + 1))
     for t in current
         push!(next, t)
@@ -152,7 +152,7 @@ function expand_site!(
     return next
 end
 
-function remove_at!(ops::Vector{Op}, kind::OpKind, key::SiteKey, k::Int)
+function remove_at!(ops::Vector{<:Op}, kind::OpKind, key::SiteKey, k::Int)
     removed = 0
     i = 1
     while i <= length(ops) && removed < k
