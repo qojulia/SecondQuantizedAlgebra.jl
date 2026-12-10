@@ -224,8 +224,10 @@ function basis_from_pivots(operators::Vector{QAdd{A}}, pivots::Vector{QTerm{A}})
     return JumpBasis(operators, pivots, coeff_inverse(block))
 end
 
-JumpBasis(operators::AbstractVector) =
-    basis_from_operators(QAdd{jump_algebras(eltype(operators))}[jump_direction(o) for o in operators])
+function JumpBasis(operators::AbstractVector)
+    A, J = joint_jumps(operators)
+    return basis_from_operators(QAdd{A}[jump_direction(o) for o in J])
+end
 JumpBasis(operators::Union{QSym, QAdd}...) = JumpBasis(collect(operators))
 JumpBasis() = basis_from_operators(QAdd{BuiltinAlgebras}[])
 
