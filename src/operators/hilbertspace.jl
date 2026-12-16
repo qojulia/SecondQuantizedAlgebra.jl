@@ -168,5 +168,8 @@ Operator built by `constructor` on factor `idx` of `h`, which must be a `T`.
 The operator is built and validated on the single space, then moved to factor `idx`, so
 every role constructor gets its `ProductSpace` methods from its single-space one.
 """
-on_factor(constructor::F, h::ProductSpace, ::Type{T}, idx::Int, name::Symbol, args...) where {F, T <: HilbertSpace} =
-    set_acts_on(constructor(subspace(h, idx, T), name, args...), idx)
+function on_factor(constructor::F, h::ProductSpace, ::Type{T}, idx::Int, name::Symbol, args...) where {F, T <: HilbertSpace}
+    A = space_algebras(typeof(h))
+    check_algebras(A)
+    return retag(A, set_acts_on(constructor(subspace(h, idx, T), name, args...), idx))
+end

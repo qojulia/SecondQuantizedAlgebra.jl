@@ -93,7 +93,7 @@ import SecondQuantizedAlgebra: QAdd, Coeff, SuperOperator, spre, spost, sprepost
         lowered = SuperOperator(Lt)
         for n in -3:3
             Ln = harmonic(Lt, ωd, t, n)
-            @test Ln isa Lindbladian{QAdd}
+            @test Ln isa Lindbladian{<:QAdd}
             @test isequal(SuperOperator(Ln), harmonic(lowered, ωd, t, n))
         end
         Hs = (ω0 - ωd) * a' * a - F / 2 * x

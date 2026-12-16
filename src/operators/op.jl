@@ -1,29 +1,75 @@
 """
-    OpKind
+    OpKind(Alg::Type{<:OpAlgebra}, role::Integer)
+    OpKind(alg::OpAlgebra, role::Integer)
+    OpKind(algebra::Integer, role::Integer)
 
-Kind of an operator, as returned by [`optype`](@ref).
+Kind of an operator, as returned by [`optype`](@ref): a 32-bit code whose high 24 bits hold
+the [`algebra_id`](@ref) of its [`OpAlgebra`](@ref) and whose low byte numbers the kind
+within that algebra.
 
-The values are `OP_DESTROY`, `OP_CREATE`, `OP_TRANSITION`, `OP_COLLECTIVE_TRANSITION`,
+The built-in kinds are `OP_DESTROY`, `OP_CREATE`, `OP_TRANSITION`, `OP_COLLECTIVE_TRANSITION`,
 `OP_PAULI`, `OP_SPIN`, `OP_POSITION` and `OP_MOMENTUM`. They are public but not exported.
 
-See also [`optype`](@ref), [`is_destroy`](@ref).
+See also [`optype`](@ref), [`is_destroy`](@ref), [`OpAlgebra`](@ref).
 """
-@enum OpKind::UInt8 OP_DESTROY OP_CREATE OP_TRANSITION OP_PAULI OP_SPIN OP_POSITION OP_MOMENTUM OP_COLLECTIVE_TRANSITION
+struct OpKind
+    code::UInt32
+end
+
+@noinline invalid_opkind_error(algebra, role) =
+    throw(ArgumentError("invalid OpKind($algebra, $role): algebra must be in 0..0x00ffffff and role in 0..0xff"))
+function OpKind(algebra::UInt32, role::UInt8)
+    algebra <= UInt32(0x00ffffff) || invalid_opkind_error(algebra, role)
+    return OpKind((algebra << 8) | UInt32(role))
+end
+function OpKind(algebra::Integer, role::Integer)
+    (0 <= algebra <= 0x00ffffff && 0 <= role <= 0xff) || invalid_opkind_error(algebra, role)
+    return OpKind(UInt32(algebra), UInt8(role))
+end
+
+@inline kind_algebra(k::OpKind) = k.code >> 8
+@inline kind_role(k::OpKind) = k.code % UInt8
+
+const OP_DESTROY = OpKind(0x00, 0x00)
+const OP_CREATE = OpKind(0x00, 0x01)
+const OP_TRANSITION = OpKind(0x01, 0x00)
+const OP_PAULI = OpKind(0x02, 0x00)
+const OP_SPIN = OpKind(0x03, 0x00)
+const OP_POSITION = OpKind(0x04, 0x00)
+const OP_MOMENTUM = OpKind(0x04, 0x01)
+const OP_COLLECTIVE_TRANSITION = OpKind(0x05, 0x00)
+
+const BUILTIN_KIND_NAMES = (
+    OP_DESTROY => :OP_DESTROY, OP_CREATE => :OP_CREATE, OP_TRANSITION => :OP_TRANSITION,
+    OP_PAULI => :OP_PAULI, OP_SPIN => :OP_SPIN, OP_POSITION => :OP_POSITION,
+    OP_MOMENTUM => :OP_MOMENTUM, OP_COLLECTIVE_TRANSITION => :OP_COLLECTIVE_TRANSITION,
+)
+
+function Base.show(io::IO, k::OpKind)
+    for (kind, name) in BUILTIN_KIND_NAMES
+        kind === k && return print(io, name)
+    end
+    return print(io, "OpKind(", repr(kind_algebra(k)), ", ", repr(kind_role(k)), ")")
+end
+Base.isless(a::OpKind, b::OpKind) = isless(a.code, b.code)
+Base.hash(k::OpKind, h::UInt) = hash(k.code, h)
 
 """
-    Op <: QSym
+    Op{A} <: QSym
 
 Type of every single operator, whatever its kind.
 
-Operators are made with [`Destroy`](@ref), [`Create`](@ref), [`Transition`](@ref),
+Built-in operators are made with [`Destroy`](@ref), [`Create`](@ref), [`Transition`](@ref),
 [`CollectiveTransition`](@ref), [`Pauli`](@ref), [`Spin`](@ref), [`Position`](@ref)
-and [`Momentum`](@ref), never with `Op` directly. Since all of them share this
+and [`Momentum`](@ref); packages adding an [`OpAlgebra`](@ref) construct operators with
+`Op(SpaceType, h, kind, name, ...)`. Since all of them share this
 type, use [`optype`](@ref) or the predicates such as [`is_destroy`](@ref) to tell
-them apart instead of `isa`.
+them apart instead of `isa`. The parameter `A` is the union of the [`OpAlgebra`](@ref)s
+the operator may meet, [`BuiltinAlgebras`](@ref) unless a package adds algebras.
 
 See also [`optype`](@ref), [`operator_name`](@ref), [`acts_on`](@ref).
 """
-struct Op <: QSym
+struct Op{A} <: QSym
     kind::OpKind
     name_id::Int32
     space_index::Int32
@@ -36,7 +82,7 @@ end
 
 const NOIDX_H = hash(NO_INDEX, zero(UInt))
 function Base.hash(o::Op, h::UInt)
-    h = hash(o.kind, h)
+    h = hash(o.kind.code, h)
     h = hash(o.name_id, h)
     h = hash(o.space_index, h)
     h = hash(o.l1, h)
@@ -280,22 +326,46 @@ a * σ₂₁
 See also [`acts_on`](@ref), [`rename`](@ref).
 """
 set_acts_on(o::Op, aon::Integer) =
-    Op(o.kind, o.name_id, Int32(aon), o.index, o.l1, o.l2, o.g, o.nlev)
+    Op{algebras(o)}(o.kind, o.name_id, Int32(aon), o.index, o.l1, o.l2, o.g, o.nlev)
 
 rename(o::Op, name::Symbol) =
-    Op(o.kind, name_id(name), o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+    Op{algebras(o)}(o.kind, name_id(name), o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
 rename(o::Op, name::AbstractString) = name_must_be_symbol(name)
 
-with_kind(o::Op, kind::OpKind) = Op(kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+"""
+    with_kind(o::Op, kind::OpKind) -> Op
+
+The operator `o` with its kind replaced by `kind`, on the same site and with the same name and
+index. An [`adjoint_rule`](@ref) that swaps two kinds uses it.
+
+See also [`OpKind`](@ref), [`optype`](@ref).
+"""
+@inline function with_kind(o::Op{A}, kind::OpKind) where {A}
+    (kind_algebra(kind) === kind_algebra(o.kind) || owns(A, kind)) || foreign_kind_error(A, kind)
+    return Op{A}(kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+end
+
+"""
+    op_levels(o::Op) -> Tuple{Int, Int}
+
+The two integer level fields `(l1, l2)` stored in `o`: the levels of a transition, the axis
+`(axis, 0)` of a Pauli or spin operator, or user-defined integer labels of an added algebra.
+
+See also [`with_levels`](@ref).
+"""
+op_levels(o::Op) = (Int(o.l1), Int(o.l2))
 
 """
     with_levels(o::Op, l1, l2) -> Op
 
-Copy of `o` with the level fields replaced: the levels of a transition, or the axis `l1`
-(with `l2 = 0`) of a Pauli or spin operator.
+Copy of `o` with the level fields replaced: the levels of a transition, the axis `l1`
+(with `l2 = 0`) of a Pauli or spin operator, or user-defined integer labels of an added
+algebra.
+
+See also [`op_levels`](@ref).
 """
 with_levels(o::Op, l1::Integer, l2::Integer) =
-    Op(o.kind, o.name_id, o.space_index, o.index, Int32(l1), Int32(l2), o.g, o.nlev)
+    Op{algebras(o)}(o.kind, o.name_id, o.space_index, o.index, Int32(l1), Int32(l2), o.g, o.nlev)
 
 """
     IndexedOperator(op, i::Index)
@@ -320,7 +390,5 @@ See also [`Index`](@ref), [`Σ`](@ref), [`operator_index`](@ref).
 function IndexedOperator(op::Op, i::Index)
     is_collective_transition(op) && has_index(i) &&
         throw(ArgumentError("CollectiveTransition is already collective and cannot be indexed"))
-    return Op(op.kind, op.name_id, op.space_index, i, op.l1, op.l2, op.g, op.nlev)
+    return Op{algebras(op)}(op.kind, op.name_id, op.space_index, i, op.l1, op.l2, op.g, op.nlev)
 end
-
-const EMPTY_OPS = Op[]

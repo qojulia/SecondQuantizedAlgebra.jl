@@ -61,8 +61,8 @@ julia> ch, rate = first(channels(L)); jump(ch), rate
 See also [`Channel`](@ref), [`jump`](@ref).
 """
 hamiltonian(L::Lindbladian) = L.hamiltonian
-function channels(L::Lindbladian)
-    return sort!(collect(L.channels); by = first, lt = canonical_isless)
+function channels(L::Lindbladian{O}) where {O}
+    return sort!(collect(L.channels)::Vector{Pair{Channel{O}, CNum}}; by = first, lt = canonical_isless)
 end
 
 """
@@ -105,8 +105,17 @@ LindbladianBuilder{O}() where {O <: Union{QAdd, QExpr}} =
     LindbladianBuilder{O, typeof(hamiltonian_accumulator(O))}(
     hamiltonian_accumulator(O), Dict{Channel{O}, CNum}(),
 )
+LindbladianBuilder{QAdd}() = LindbladianBuilder{QAdd{BuiltinAlgebras}}()
+LindbladianBuilder{QExpr}() = LindbladianBuilder{QExpr{BuiltinAlgebras}}()
 
-function accumulate!(b::LindbladianBuilder{O}, L::Lindbladian{O}, scale::CNum = CNUM_ONE) where {O}
+function accumulate!(b::LindbladianBuilder{O}, L::Lindbladian, scale::CNum = CNUM_ONE) where {O}
+    if !(L isa Lindbladian{O})
+        (O <: QAdd && L isa Lindbladian{<:QAdd}) || (O <: QExpr && L isa Lindbladian{<:QExpr}) ||
+            throw(MethodError(accumulate!, (b, L, scale)))
+        A = algebras(O)
+        algebras(L) <: A || builder_algebras_error(A, algebras(L))
+        return accumulate!(b, with_algebras(A, L), scale)
+    end
     iszero(scale) && return b
     H = L.hamiltonian
     add_hamiltonian!(b.hamiltonian, isequal(scale, CNUM_ONE) ? H : scale_jump(H, scale))
@@ -149,9 +158,12 @@ function add_channel!(
     return b
 end
 
-Base.zero(::Type{Lindbladian}) = zero(Lindbladian{QAdd})
-Base.zero(::Type{Lindbladian{QAdd}}) = Lindbladian{QAdd}(zero_qadd(), Dict{Channel{QAdd}, CNum}())
-Base.zero(::Type{Lindbladian{QExpr}}) = Lindbladian{QExpr}(qexpr_zero(), Dict{Channel{QExpr}, CNum}())
+algebras(::Lindbladian{O}) where {O} = algebras(O)
+algebras(::Type{Lindbladian{O}}) where {O} = algebras(O)
+
+Base.zero(::Type{Lindbladian}) = zero(Lindbladian{QAdd{BuiltinAlgebras}})
+Base.zero(::Type{Lindbladian{QAdd{A}}}) where {A} = Lindbladian{QAdd{A}}(zero_qadd(A), Dict{Channel{QAdd{A}}, CNum}())
+Base.zero(::Type{Lindbladian{QExpr{A}}}) where {A} = Lindbladian{QExpr{A}}(qexpr_zero(A), Dict{Channel{QExpr{A}}, CNum}())
 Base.zero(::L) where {L <: Lindbladian} = zero(L)
 Base.iszero(L::Lindbladian) = iszero(L.hamiltonian) && isempty(L.channels)
 
@@ -167,9 +179,9 @@ Base.one(::Type{<:Lindbladian}) = lindbladian_one_error()
 Base.one(::Lindbladian) = lindbladian_one_error()
 Base.isone(::Lindbladian) = false
 
-Base.isequal(a::Lindbladian{O}, b::Lindbladian{O}) where {O} =
+Base.isequal(a::Lindbladian, b::Lindbladian) =
     isequal(a.hamiltonian, b.hamiltonian) && isequal(a.channels, b.channels)
-Base.:(==)(a::Lindbladian{O}, b::Lindbladian{O}) where {O} = isequal(a, b)
+Base.:(==)(a::Lindbladian, b::Lindbladian) = isequal(a, b)
 Base.hash(L::Lindbladian, h::UInt) = hash(:Lindbladian, hash(L.hamiltonian, hash(L.channels, h)))
 
 
@@ -196,12 +208,12 @@ function hamiltonian_action(H::Union{QField, Coefficient})
     return Lindbladian{typeof(G)}(drop_identity(G), Dict{Channel{typeof(G)}, CNum}())
 end
 
-jump_type(::QAdd, ::QAdd) = QAdd
-jump_type(::QField, ::QField) = QExpr
+jump_type(::QAdd{A}, ::QAdd{B}) where {A, B} = QAdd{Union{A, B}}
+jump_type(a::QField, b::QField) = QExpr{joint_algebras(a, b)}
 
-promote_jump(::Type{QAdd}, x::QAdd) = x
-promote_jump(::Type{QExpr}, x::QAdd) = qexpr_from_qadd(x)
-promote_jump(::Type{QExpr}, x::QExpr) = x
+promote_jump(::Type{QAdd{A}}, x::QAdd) where {A} = with_algebras(A, x)
+promote_jump(::Type{QExpr{A}}, x::QAdd) where {A} = qexpr_from_qadd(with_algebras(A, x))
+promote_jump(::Type{QExpr{A}}, x::QExpr) where {A} = with_algebras(A, x)
 
 """
     dissipator(J)
@@ -279,7 +291,7 @@ function dissipator(J::Union{QSym, QAdd}, Γ::Coefficient, pair::Pair{Index, Ind
         end
         specs = next
     end
-    b = LindbladianBuilder{QAdd}()
+    b = LindbladianBuilder{typeof(Jq)}()
     for (partners, γ, sc, ne) in specs
         K = isempty(partners) ? Jq : change_index(Jq, partners)
         add_channel!(b, Jq, K, γ, sc, ne)
@@ -313,9 +325,19 @@ See also [`dissipator`](@ref), [`hamiltonian_action`](@ref).
 liouvillian(H::Union{QField, Coefficient}, J::AbstractVector; rates = nothing) =
     hamiltonian_action(H) + channel_family(J, rates)
 
-function channel_family(J::AbstractVector, rates)
-    b = LindbladianBuilder{QAdd}()
-    add_channels!(b, J, rates)
+jumps_algebra(::AbstractVector{<:Union{Op{A}, QAdd{A}}}) where {A} = A
+jumps_algebra(J::AbstractVector) = algebra_union(operand_algebras, J)
+
+function channel_family(jumps::AbstractVector, rates)
+    A = jumps_algebra(jumps)
+    A === BuiltinAlgebras && return channel_family_typed(BuiltinAlgebras, jumps, rates)
+    return channel_family_typed(A, jumps, rates)
+end
+
+function channel_family_typed(::Type{A}, jumps::AbstractVector, rates) where {A}
+    check_algebras(A)
+    b = LindbladianBuilder{QAdd{A}}()
+    add_channels!(b, jumps, rates)
     return finish!(b)
 end
 
@@ -349,27 +371,40 @@ add_channels!(::LindbladianBuilder, ::AbstractVector, ::Any) =
 
 liouvillian(H::Union{QField, Coefficient}) = hamiltonian_action(H)
 
-function formal_lindbladian(L::Lindbladian{QAdd})
-    chans = Dict{Channel{QExpr}, CNum}()
+function map_lindbladian_terms(f::F, ::Type{P}, L::Lindbladian) where {F, P}
+    chans = Dict{Channel{P}, CNum}()
+    sizehint!(chans, length(L.channels))
     for (ch, γ) in L.channels
-        J = qexpr_from_qadd(ch.jump)
-        K = is_diagonal(ch) ? J : qexpr_from_qadd(ch.partner)
-        chans[Channel{QExpr}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
+        J = f(ch.jump)
+        K = is_diagonal(ch) ? J : f(ch.partner)
+        chans[Channel{P}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
     end
-    return Lindbladian{QExpr}(qexpr_from_qadd(L.hamiltonian), chans)
+    return Lindbladian{P}(f(L.hamiltonian), chans)
 end
-formal_lindbladian(L::Lindbladian{QExpr}) = L
 
-Base.:+(a::Lindbladian{QAdd}, b::Lindbladian{QAdd}) = add_lindbladians(a, b)
-Base.:+(a::Lindbladian{QExpr}, b::Lindbladian{QExpr}) = add_lindbladians(a, b)
+formal_lindbladian(L::Lindbladian{QAdd{A}}) where {A} =
+    map_lindbladian_terms(qexpr_from_qadd, QExpr{A}, L)
+formal_lindbladian(L::Lindbladian{<:QExpr}) = L
+
+Base.:+(a::Lindbladian{QAdd{A}}, b::Lindbladian{QAdd{A}}) where {A} = add_lindbladians(a, b)
+Base.:+(a::Lindbladian{QExpr{A}}, b::Lindbladian{QExpr{A}}) where {A} = add_lindbladians(a, b)
+
+with_algebras(::Type{A}, L::Lindbladian{<:Union{QAdd{A}, QExpr{A}}}) where {A} = L
+function with_algebras(::Type{A}, L::Lindbladian{O}) where {A, O}
+    check_algebras(A)
+    P = O <: QAdd ? QAdd{A} : QExpr{A}
+    return map_lindbladian_terms(x -> with_algebras(A, x), P, L)
+end
+Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QAdd}) = with_joint(+, a, b)
+Base.:+(a::Lindbladian{<:QExpr}, b::Lindbladian{<:QExpr}) = with_joint(+, a, b)
 function add_lindbladians(a::Lindbladian{O}, b::Lindbladian{O}) where {O}
     builder = LindbladianBuilder{O}()
     accumulate!(builder, a)
     accumulate!(builder, b)
     return finish!(builder)
 end
-Base.:+(a::Lindbladian{QAdd}, b::Lindbladian{QExpr}) = formal_lindbladian(a) + b
-Base.:+(a::Lindbladian{QExpr}, b::Lindbladian{QAdd}) = a + formal_lindbladian(b)
+Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QExpr}) = formal_lindbladian(a) + b
+Base.:+(a::Lindbladian{<:QExpr}, b::Lindbladian{<:QAdd}) = a + formal_lindbladian(b)
 Base.:+(a::Lindbladian) = a
 
 function scale(L::Lindbladian{O}, c::CNum) where {O}
@@ -384,8 +419,8 @@ Base.:-(a::Lindbladian, b::Lindbladian) = a + (-b)
 Base.:*(L::Lindbladian, c::Coefficient) = scale(L, to_cnum(c))
 Base.:*(c::Coefficient, L::Lindbladian) = scale(L, to_cnum(c))
 
-function SuperOperator(L::Lindbladian{QAdd})
-    b = SuperBuilder()
+function SuperOperator(L::Lindbladian{QAdd{A}}) where {A}
+    b = SuperBuilder(A)
     lower_hamiltonian!(b, L.hamiltonian)
     for (ch, γ) in L.channels
         lower_channel!(b, ch.jump, ch.partner, γ, ch.scope, ch.ne)
@@ -393,19 +428,19 @@ function SuperOperator(L::Lindbladian{QAdd})
     return finish!(b)
 end
 
-function lower_hamiltonian!(b::SuperBuilder, H::QAdd)
+function lower_hamiltonian!(b::SuperBuilder{A}, H::QAdd{A}) where {A}
     for (t, c) in H.arguments
-        addto_key!(b.args, SuperTerm(copy(t.ops), Op[], copy_ne(t.ne)), CNUM_NEG_IM * c)
-        addto_key!(b.args, SuperTerm(Op[], copy(t.ops), copy_ne(t.ne)), CNUM_IM * c)
+        addto_key!(b.args, SuperTerm(copy(t.ops), no_ops(A), copy_ne(t.ne)), CNUM_NEG_IM * c)
+        addto_key!(b.args, SuperTerm(no_ops(A), copy(t.ops), copy_ne(t.ne)), CNUM_IM * c)
     end
     merge_indices!(b.indices, H.indices)
     return b
 end
 
 function lower_channel!(
-        b::SuperBuilder, J::QAdd, K::QAdd, γ::CNum, scope::Vector{Index},
+        b::SuperBuilder{A}, J::QAdd{A}, K::QAdd{A}, γ::CNum, scope::Vector{Index},
         ne::Vector{NonEqualPair},
-    )
+    ) where {A}
     minus_half = CNUM_NEG1 * (CNUM_HALF * γ)
     for (tj, cj) in J.arguments, (tk, ck) in K.arguments
         emit_sandwich!(
@@ -415,8 +450,8 @@ function lower_channel!(
     end
     for (t, c) in adjoint(K) * J
         term_ne = merge_ne(ne, t.ne)
-        emit_sandwich!(b.args, t.ops, EMPTY_OPS, minus_half * c, term_ne, scope)
-        emit_sandwich!(b.args, EMPTY_OPS, t.ops, minus_half * c, term_ne, scope)
+        emit_sandwich!(b.args, t.ops, no_ops(A), minus_half * c, term_ne, scope)
+        emit_sandwich!(b.args, no_ops(A), t.ops, minus_half * c, term_ne, scope)
     end
     merge_indices!(b.indices, scope)
     return b
@@ -424,10 +459,10 @@ end
 
 SuperOperator(S::SuperOperator) = S
 
-function Σ(L::Lindbladian{QAdd}, i::Index, non_equal::Vector{Index} = Index[])
+function Σ(L::Lindbladian{QAdd{A}}, i::Index, non_equal::Vector{Index} = Index[]) where {A}
     require_sum_range(i)
     i in L.hamiltonian.indices && shared_binder_error(i)
-    b = LindbladianBuilder{QAdd}()
+    b = LindbladianBuilder{QAdd{A}}()
     iszero(L.hamiltonian) || add_hamiltonian!(b.hamiltonian, Σ(L.hamiltonian, i, non_equal))
     for (ch, γ) in L.channels
         i in ch.scope && shared_binder_error(i)
@@ -437,7 +472,7 @@ function Σ(L::Lindbladian{QAdd}, i::Index, non_equal::Vector{Index} = Index[])
             add_channel!(b, ch.jump, ch.partner, γ, scope_i, ne_aug)
             continue
         end
-        ops = Op[o for q in (ch.jump, ch.partner) for t in keys(q.arguments) for o in t.ops]
+        ops = Op{A}[o for q in (ch.jump, ch.partner) for t in keys(q.arguments) for o in t.ops]
         diag = coinciding_pairs(i, ops, ne_aug)
         add_channel!(b, ch.jump, ch.partner, γ, scope_i, merge_ne_pairs(ne_aug, diag))
         for (_, ext) in diag

@@ -48,16 +48,6 @@ is meant.
 """
 @enum SiteCmp::UInt8 Less Equal Undetermined Greater
 
-"""
-    ReduceKind
-
-Outcome tag for `reduce_pair`:
-- `NoReduction`: pair does not reduce; `op` and `factor` slots are ignored.
-- `ScalarReduction`: pair contracts to the scalar `factor`; both ops disappear.
-- `OpReduction`: pair reduces to `op * factor`; `op` replaces the first input.
-"""
-@enum ReduceKind::UInt8 NoReduction ScalarReduction OpReduction
-
 function position_of(pred::F, v::Union{AbstractVector, Tuple}) where {F}
     for i in eachindex(v)
         pred(v[i]) && return i

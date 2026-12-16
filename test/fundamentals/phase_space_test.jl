@@ -35,6 +35,15 @@ import SecondQuantizedAlgebra: simplify
         @test iszero((x + p) - (p + x))
     end
 
+    @testset "Same-kind quadratures on one site sort by name" begin
+        h = PhaseSpace(:q)
+        xb, xa = Position(h, :xb), Position(h, :xa)
+        pb, pa = Momentum(h, :pb), Momentum(h, :pa)
+        @test repr(xb * xa) == repr(xa * xb) == "xa * xb"
+        @test repr(pb * pa) == repr(pa * pb) == "pa * pb"
+        @test iszero(commutator(xb, xa))
+    end
+
     @testset "Simplify: [X, P] = i" begin
         h = PhaseSpace(:q)
         x = Position(h, :x)

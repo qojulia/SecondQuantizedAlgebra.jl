@@ -27,7 +27,7 @@ end
         @test collect(basis) == side.([a, a' * a])
         @test basis[2] == side(a' * a)
         @test length(basis) == 2
-        @test eltype(basis) == QAdd
+        @test eltype(basis) <: QAdd
         @test basis == JumpBasis([a, a' * a + 1])
         @test hash(basis) == hash(JumpBasis([a, a' * a + 1]))
         @test basis != JumpBasis(a' * a, a)

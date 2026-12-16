@@ -57,11 +57,16 @@ struct QuantumToolboxBackend <: NumericBackend end
 
 """
     numeric_operator(be, op::Op, subbasis)
+    numeric_operator(be, alg::OpAlgebra, op::Op, subbasis)
 
 Map a single-site operator `op` to its numeric matrix on `subbasis` (the subsystem basis
-for `op`'s slot). Backends implement it as a closed `k === OP_*` value-branch on `op.kind`.
+for `op`'s slot). Backends implement the 3-argument form for built-in kinds. An external
+[`OpAlgebra`](@ref) can specialize the 4-argument form for any backend without modifying
+either package; by default it forwards to the 3-argument form.
 """
 function numeric_operator end
+numeric_operator(be::NumericBackend, ::OpAlgebra, op::Op, subbasis) =
+    numeric_operator(be, op, subbasis)
 
 """
     numeric_function(backend, f, op)
@@ -83,6 +88,13 @@ cutoff / spin number; ignored for spaces that carry their own level count). Retu
 """
 function numeric_basis end
 
+"""
+    implicit_dimensions(h::HilbertSpace)
+
+Default truncation dimensions for finite-dimensional Hilbert spaces when `dims` is omitted
+in `to_numeric(op, h; backend)`. Built-in finite spaces ([`NLevelSpace`](@ref),
+[`PauliSpace`](@ref)) define it; external finite-dimensional spaces may extend it.
+"""
 implicit_dimensions(h::NLevelSpace) = h.n
 implicit_dimensions(::PauliSpace) = 2
 implicit_dimensions(h::ProductSpace) = map(implicit_dimensions, h.spaces)
@@ -171,18 +183,20 @@ Expectation value `⟨state| numop |state⟩` (a `ComplexF64`), or a `Vector{Com
 function numeric_expect end
 
 """
-    numeric_backend(state) -> NumericBackend
+    numeric_backend(target) -> Union{NumericBackend, Nothing}
 
-Return the numeric backend owning `state`. Third-party backends must implement this hook
-for their state types to support [`numeric_average`](@ref) and state-based [`to_numeric`](@ref).
+Return the numeric backend owning a state or basis `target`, or `nothing` if `target` does
+not belong to any loaded backend. Third-party backends implement this hook for their state
+and basis types to support [`numeric_average`](@ref) and 2-argument [`to_numeric`](@ref)`(op, target)`.
 """
-function numeric_backend end
+numeric_backend(::Any) = nothing
 
 """
-    numeric_basis(state)
+    numeric_basis(target)
 
-Return the backend basis/dimensions carried by `state`. Third-party backends must implement
-this together with [`numeric_backend`](@ref) for state-based numeric conversion.
+Return the backend basis or dimensions carried by a state or basis `target`. Third-party
+backends implement this together with [`numeric_backend`](@ref) for state- and basis-based
+numeric conversion.
 """
 numeric_basis(s::Union{StateVector, AbstractOperator}) = basis(s)
 
@@ -236,8 +250,18 @@ end
 """Create a fresh eager zero operator for streaming indexed assembly."""
 function numeric_zero end
 
-"""Accumulate a scaled product without retaining summand-local operators or mutating replacements."""
-function numeric_add_term! end
+"""
+    numeric_add_term!(be::NumericBackend, basis, accumulator, coefficient::ComplexF64, factors)
+
+Accumulate `coefficient * prod(factors)` into `accumulator` in place during eager indexed-sum
+conversion, where `factors` are already embedded on `basis` and not retained across summands.
+"""
+numeric_add_term!(be::NumericBackend, basis, accumulator, coefficient::ComplexF64, factors) = throw(
+    ArgumentError(
+        "eager indexed sums are not implemented for $(typeof(be)); " *
+            "define `numeric_zero` and `numeric_add_term!(be, basis, acc, coeff, factors)`",
+    ),
+)
 
 function numeric_expim(matrix::Matrix{ComplexF64})
     # Accept only round-off asymmetry (backward-error scale n·eps) and use the nearest

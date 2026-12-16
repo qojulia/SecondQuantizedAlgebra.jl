@@ -30,7 +30,7 @@ raw_dissipator(J, K = J) = sprepost(J, K') - (1 // 2) * spre(K' * J) - (1 // 2) 
         @test iszero(hamiltonian_action(1))
         @test hamiltonian_action(a' * a + 5) == hamiltonian_action(a' * a)
         ch = only(channels(dissipator(a))).first
-        @test ch isa SecondQuantizedAlgebra.Channel{QAdd}
+        @test ch isa SecondQuantizedAlgebra.Channel{<:QAdd}
         @test jump(ch) == a + 0
         @test partner(ch) === jump(ch)
         @test isempty(scope(ch))
@@ -119,15 +119,15 @@ raw_dissipator(J, K = J) = sprepost(J, K') - (1 // 2) * spre(K' * J) - (1 // 2) 
         Lf = hamiltonian_action(cos(φ)) + dissipator(φ)
         Sp = SuperOperator(Lp)
         X = SuperExpr(Lf)
-        @test Lp isa Lindbladian{QAdd}
-        @test Lf isa Lindbladian{QExpr}
-        @test @inferred(Lp + Lp) isa Lindbladian{QAdd}
-        @test @inferred(Lf + Lf) isa Lindbladian{QExpr}
-        @test @inferred(Lp + Lf) isa Lindbladian{QExpr}
+        @test Lp isa Lindbladian{<:QAdd}
+        @test Lf isa Lindbladian{<:QExpr}
+        @test @inferred(Lp + Lp) isa Lindbladian{<:QAdd}
+        @test @inferred(Lf + Lf) isa Lindbladian{<:QExpr}
+        @test @inferred(Lp + Lf) isa Lindbladian{<:QExpr}
         @test @inferred(Lp + Sp) isa SuperOperator
         @test @inferred(Lf + Sp) isa SuperExpr
-        @test @inferred(2 * Lp) isa Lindbladian{QAdd}
-        @test @inferred(2 * Lf) isa Lindbladian{QExpr}
+        @test @inferred(2 * Lp) isa Lindbladian{<:QAdd}
+        @test @inferred(2 * Lf) isa Lindbladian{<:QExpr}
         @test @inferred(2 * Sp) isa SuperOperator
         @test @inferred(2 * X) isa SuperExpr
         @test @inferred(2 + Lp) isa SuperOperator

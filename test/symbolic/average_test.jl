@@ -280,6 +280,11 @@ import SecondQuantizedAlgebra:
         @test isequal(qadjoint(g * average(a)), inner_adjoint(g * average(a)))
         lifted = make_time_dependent(average(a), t)
         @test isequal(qadjoint(lifted), inner_adjoint(lifted))
+
+        hp = PhaseSpace(:reordered)
+        x, p = Position(hp, :x), Momentum(hp, :p)
+        reordered = qadjoint(make_time_dependent(average(x * p), t))
+        @test isequal(undo_average(reordered), p * x)
         hs = NLevelSpace(:atom, 2)
         i = Index(hs, :i, 3, hs)
         summed = average(Σ(IndexedOperator(Transition(hs, :σ, 1, 2), i), i))
@@ -307,7 +312,7 @@ import SecondQuantizedAlgebra:
     @testset "public entry points remain inferable" begin
         @inferred average(a)
         @inferred average(ad * a)
-        @inferred undo_average(average(a))
+        @inferred QAdd undo_average(average(a))
         i = Index(h, :i, 3, h)
         summed = average(Σ(IndexedOperator(a, i), i))
         @inferred get_sum_indices(summed)

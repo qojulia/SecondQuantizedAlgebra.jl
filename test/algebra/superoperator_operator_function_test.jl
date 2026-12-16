@@ -14,7 +14,7 @@ import SecondQuantizedAlgebra: SuperOperator, SuperExpr, QAdd, QExpr, sprepost, 
     @testset "transmon Hamiltonian" begin
         H = 4EC * π_ * π_ - EJ * cos(φ)
         L = hamiltonian_action(H)
-        @test L isa Lindbladian{QExpr}
+        @test L isa Lindbladian{<:QExpr}
         X = SuperExpr(L)
         @test !isempty(collect(formal_terms(X)))
         @test taylor(X, 0:4) == SuperOperator(hamiltonian_action(taylor(H, 0:4)))
@@ -24,7 +24,7 @@ import SecondQuantizedAlgebra: SuperOperator, SuperExpr, QAdd, QExpr, sprepost, 
 
     @testset "formal jump" begin
         D = γ * dissipator(cos(φ))
-        @test D isa Lindbladian{QExpr}
+        @test D isa Lindbladian{<:QExpr}
         @test taylor(SuperExpr(D), 0:2) == SuperOperator(γ * dissipator(taylor(cos(φ), 0:2)))
         @test iszero(transpose(taylor(D, 0:3))(1))
         # Loss terms are split into the same additive atoms as the gain term.
@@ -64,7 +64,7 @@ import SecondQuantizedAlgebra: SuperOperator, SuperExpr, QAdd, QExpr, sprepost, 
     @testset "promotion" begin
         Lf = hamiltonian_action(cos(φ))
         Lp = dissipator(φ)
-        @test (Lf + Lp) isa Lindbladian{QExpr}
+        @test (Lf + Lp) isa Lindbladian{<:QExpr}
         @test (Lf ∘ Lp) isa SuperExpr
         @test (Lf ∘ Lp)(φ) == Lf(Lp(φ))
         @test SuperOperator(SuperExpr(Lp)) == SuperOperator(Lp)

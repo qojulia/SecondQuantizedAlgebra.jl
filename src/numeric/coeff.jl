@@ -3,7 +3,12 @@ const NO_TIME_PARAMETER = ()
 const NO_PARAMETER = ScalarRules()
 
 function expand_parameter(parameter::AbstractDict)
-    op_rules = OpRules()
+    A = algebra_union(pair_algebras, parameter)
+    return expand_parameter(A, parameter)
+end
+
+function expand_parameter(::Type{A}, parameter::AbstractDict) where {A}
+    op_rules = OpRules{A}()
     scalar_rules = ScalarRules()
     for (k, v) in parameter
         add_parameter_rule!(op_rules, scalar_rules, k, v)
@@ -178,9 +183,9 @@ function at_time(g::G, @nospecialize(valuefuncs), p_aware::Bool) where {G}
     end
 end
 
-const CoeffTerm = Tuple{CNum, Vector{Op}}
+const CoeffTerm{A} = Tuple{CNum, Vector{Op{A}}}
 
-coeff_terms(q::QAdd) = CoeffTerm[(c, t.ops) for (t, c) in q.arguments]
+coeff_terms(q::QAdd{A}) where {A} = CoeffTerm{A}[(c, t.ops) for (t, c) in q.arguments]
 
 struct SplitScalarRules
     re::ScalarRules

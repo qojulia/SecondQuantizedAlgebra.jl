@@ -1,9 +1,9 @@
-function map_sides(f::F, S::SuperOperator) where {F}
-    out = SuperTermDict()
+function map_sides(f::F, S::SuperOperator{A}) where {F, A}
+    out = SuperTermDict{A}()
     for (t, c) in S.arguments
         lt = f(t.left, t.ne)
         rt = f(t.right, t.ne)
-        temp = SuperTermDict()
+        temp = SuperTermDict{A}()
         for (a, ca) in lt, (b, cb) in rt
             addto_key!(temp, SuperTerm(a.ops, b.ops, t.ne), c * (ca * cb))
         end
@@ -12,8 +12,8 @@ function map_sides(f::F, S::SuperOperator) where {F}
     return superop_pruned(out, copy(S.indices))
 end
 
-function restream_side(ops::Vector{Op}, ne::Vector{NonEqualPair})
-    out = QTermDict()
+function restream_side(ops::Vector{Op{A}}, ne::Vector{NonEqualPair}) where {A}
+    out = QTermDict{A}()
     stream!(out, copy(ops), CNUM_ONE, ne)
     return out
 end
@@ -34,15 +34,15 @@ function SymbolicUtils.substitute(S::SuperOperator, rules::AbstractDict; replace
     return substitute_with(S, SubstitutionRules(rules, replace_adjoint))
 end
 
-function substitute_side(ops::Vector{Op}, ne::Vector{NonEqualPair}, r::SubstitutionRules)
+function substitute_side(ops::Vector{<:Op}, ne::Vector{NonEqualPair}, r::SubstitutionRules)
     side = substitute_with(side_qadd(ops, ne), r)
     isempty(side.indices) || summed_side_error("an operator substitution inside a superoperator")
     return side
 end
 
-function substitute_with(S::SuperOperator, r::SubstitutionRules)
+function substitute_with(S::SuperOperator{A}, r::SubstitutionRules{A}) where {A}
     (iszero(S) || isempty(r)) && return S
-    out = SuperTermDict()
+    out = SuperTermDict{A}()
     for (t, c) in S.arguments
         nc = substitute_cnum(c, r)
         iszero(nc) && continue
@@ -58,6 +58,7 @@ function substitute_with(S::SuperOperator, r::SubstitutionRules)
     end
     return superop_pruned(out, copy(S.indices))
 end
+substitute_with(S::SuperOperator, r::SubstitutionRules) = with_joint(substitute_with, S, r)
 
 function Symbolics.get_variables(S::SuperOperator; kwargs...)
     vars = SymbolicUtils.BasicSymbolic[]
@@ -70,8 +71,8 @@ function Symbolics.get_variables(S::SuperOperator; kwargs...)
     return vars
 end
 
-function get_operators(S::SuperOperator)
-    ops = Op[]
+function get_operators(S::SuperOperator{A}) where {A}
+    ops = Op{A}[]
     for t in keys(S.arguments)
         append!(ops, t.left)
         append!(ops, t.right)
@@ -113,9 +114,9 @@ function map_lindbladian(
     return finish!(b)
 end
 
-exponential_form(L::Lindbladian{QAdd}) = rewrite(exponential_form, exponential_form, L)
-trigonometric_form(L::Lindbladian{QAdd}) = rewrite(trigonometric_form, trigonometric_form, L)
-map_coefficients(f::F, L::Lindbladian{QAdd}) where {F} =
+exponential_form(L::Lindbladian{<:QAdd}) = rewrite(exponential_form, exponential_form, L)
+trigonometric_form(L::Lindbladian{<:QAdd}) = rewrite(trigonometric_form, trigonometric_form, L)
+map_coefficients(f::F, L::Lindbladian{<:QAdd}) where {F} =
     rewrite(x -> map_coefficients(f, x), c -> to_cnum(f(c)), L)
 
 function assume_distinct_index(L::Lindbladian{O}, pairs::Vector{Tuple{Index, Index}}) where {O}
@@ -160,7 +161,11 @@ function constraint_pairs(L::Lindbladian)
     return out
 end
 
-function accumulate!(b::SuperBuilder, S::SuperOperator, scale::CNum = CNUM_ONE)
+function accumulate!(b::SuperBuilder{A}, S::SuperOperator, scale::CNum = CNUM_ONE) where {A}
+    algebras(S) <: A || builder_algebras_error(A, algebras(S))
+    return accumulate!(b, with_algebras(A, S), scale)
+end
+function accumulate!(b::SuperBuilder{A}, S::SuperOperator{A}, scale::CNum = CNUM_ONE) where {A}
     iszero(scale) && return b
     for (t, c) in S.arguments
         addto_key!(b.args, copy_key(t), scale === CNUM_ONE ? c : c * scale)
@@ -168,21 +173,23 @@ function accumulate!(b::SuperBuilder, S::SuperOperator, scale::CNum = CNUM_ONE)
     isempty(S.indices) || merge_indices!(b.indices, S.indices)
     return b
 end
-accumulate!(b::SuperBuilder, L::Lindbladian{QAdd}) = accumulate!(b, SuperOperator(L))
+accumulate!(b::SuperBuilder{A}, L::Lindbladian{<:QAdd}) where {A} = accumulate!(b, SuperOperator(L))
 
-function accumulate!(b::SuperBuilder, c::Coefficient, A::Union{QAdd, QSym, Coefficient}, B::Union{QAdd, QSym, Coefficient})
+function accumulate!(b::SuperBuilder{X}, c::Coefficient, A::Union{QAdd, Op, Coefficient}, B::Union{QAdd, Op, Coefficient}) where {X}
     cc = to_cnum(c)
     iszero(cc) && return b
-    add_sandwiches!(b.args, cc, as_side(A), as_side(B), "`accumulate!`")
+    A_ = A isa Coefficient ? A : builder_operand(X, A)
+    B_ = B isa Coefficient ? B : builder_operand(X, B)
+    add_sandwiches!(b.args, cc, as_side(A_, X), as_side(B_, X), "`accumulate!`")
     return b
 end
 
 build(b::SuperBuilder) = superop_pruned(copy(b.args), copy(b.indices))
 finish!(b::SuperBuilder) = superop_pruned(b.args, b.indices)
 
-function Base.sum(a::AbstractArray{SuperOperator})
-    isempty(a) && return zero(SuperOperator)
-    b = SuperBuilder()
+function Base.sum(a::AbstractArray{SuperOperator{A}}) where {A}
+    isempty(a) && return zero(SuperOperator{A})
+    b = SuperBuilder(A)
     for x in a
         accumulate!(b, x)
     end
@@ -198,7 +205,7 @@ function Base.sum(a::AbstractArray{Lindbladian{O}}) where {O}
     return finish!(b)
 end
 
-MA.operate(::typeof(sum), a::AbstractArray{SuperOperator}) = sum(a)
+MA.operate(::typeof(sum), a::AbstractArray{SuperOperator{A}}) where {A} = sum(a)
 MA.operate(::typeof(sum), a::AbstractArray{Lindbladian{O}}) where {O} = sum(a)
 
 """
@@ -228,10 +235,20 @@ canonical_isless(a::SuperOperator, b::SuperOperator) = isless(
     (superoperator_order_key(a), indices_key(a.indices)), (superoperator_order_key(b), indices_key(b.indices)),
 )
 
-function canonical_isless(a::Channel{O}, b::Channel{O}) where {O}
-    isequal(a.jump, b.jump) || return canonical_isless(a.jump, b.jump)
-    isequal(a.partner, b.partner) || return canonical_isless(a.partner, b.partner)
+function channel_scope_isless(a::Channel, b::Channel)
     sa, sb = map(index_key, a.scope), map(index_key, b.scope)
     sa != sb && return isless(sa, sb)
     return isless(ne_sort_key(a.ne), ne_sort_key(b.ne))
+end
+
+function canonical_isless(a::Channel{<:QAdd}, b::Channel{<:QAdd})
+    isequal(a.jump, b.jump) || return canonical_isless(a.jump, b.jump)
+    isequal(a.partner, b.partner) || return canonical_isless(a.partner, b.partner)
+    return channel_scope_isless(a, b)
+end
+
+function canonical_isless(a::Channel{<:QExpr}, b::Channel{<:QExpr})
+    isequal(a.jump, b.jump) || return canonical_isless(a.jump, b.jump)
+    isequal(a.partner, b.partner) || return canonical_isless(a.partner, b.partner)
+    return channel_scope_isless(a, b)
 end

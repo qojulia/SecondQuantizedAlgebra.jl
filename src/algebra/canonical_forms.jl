@@ -28,8 +28,8 @@ See also [`simplify`](@ref), [`expand_completeness`](@ref),
 """
 normal_order(op::QSym) = to_qadd(op)
 
-function normal_order(q::QAdd)
-    out = QTermDict()
+function normal_order(q::QAdd{A}) where {A}
+    out = QTermDict{A}()
     for (t, c) in q
         stream!(out, copy(t.ops), c, t.ne)
     end
@@ -237,8 +237,8 @@ julia> expand_completeness(σ11)
 
 See also [`assume_distinct_index`](@ref), [`normal_order`](@ref).
 """
-function expand_completeness(q::QAdd)
-    out = QTermDict()
+function expand_completeness(q::QAdd{A}) where {A}
+    out = QTermDict{A}()
     for (t, c) in q
         depended = Index[idx for idx in q.indices if depends_on_index_term(c, t.ops, idx)]
         expand_gs_ops(copy(t.ops), c) do ops1, c1
@@ -276,14 +276,14 @@ julia> assume_distinct_index(σ(2, 1, j) * σ(1, 2, i), [(i, j)])
 
 See also [`Σ`](@ref), [`expand_completeness`](@ref).
 """
-function assume_distinct_index(q::QAdd, pairs::Vector{Tuple{Index, Index}})
-    out = QTermDict()
+function assume_distinct_index(q::QAdd{A}, pairs::Vector{Tuple{Index, Index}}) where {A}
+    out = QTermDict{A}()
     for (t, c) in q
         ne = t.ne
         for (a, b) in pairs
             ne = merge_ne_pair(ne, a, b)
         end
-        temp = QTermDict()
+        temp = QTermDict{A}()
         canonicalize!(temp, copy(t.ops), c, ne)
         settle_scope!(out, temp, bound_indices(t, c, q.indices))
     end

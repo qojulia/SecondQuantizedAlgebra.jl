@@ -141,11 +141,35 @@ sum_symtype(::Real) = Real
 sum_symtype(@nospecialize(body)) = Number
 
 avg_symtype_from_arg(arg::RawExpression) =
-    SymbolicUtils.isconst(arg) ? avg_symtype_from_arg(arg.val) : Number
+    SymbolicUtils.isconst(arg) ? avg_symtype_from_value(arg.val) : Number
 avg_symtype_from_arg(op::Union{Op, QAdd}) = avg_symtype(op)
 avg_symtype_from_arg(@nospecialize(arg)) = Number
 
-average_leaf(op::QField) = SymbolicUtils.Term{SymbolicUtils.SymReal}(sym_average, QField[op]; type = avg_symtype(op))
+function avg_symtype_from_value(@nospecialize(v))
+    v isa RawExpression && return avg_symtype_from_arg(v)
+    v isa Union{Op, QAdd} && return with_operand(avg_symtype, v)::Union{Type{Real}, Type{Number}}
+    return Number
+end
+
+average_leaf(op::QField) = SymbolicUtils.Term{SymbolicUtils.SymReal}(sym_average, [op]; type = avg_symtype(op))
+
+@inline function with_operand(f::F, @nospecialize(x)) where {F}
+    x isa Op{BuiltinAlgebras} && return f(x)
+    x isa QAdd{BuiltinAlgebras} && return f(x)
+    return erased_call(f, x)
+end
+
+@noinline erased_call(f::F, @nospecialize(x)) where {F} = f(x)
+@noinline erased_call(f::F, @nospecialize(a), @nospecialize(b)) where {F} = f(a, b)
+
+function average_algebras(x::RawExpression)
+    A = Ref{Type}(BuiltinAlgebras)
+    foreach_operand(op -> (A[] = merge_algebras(A[], operand_algebras(op))), x)
+    return A[]
+end
+average_algebras(::Any) = BuiltinAlgebras
+
+operand_qadd(::Type{A}, @nospecialize(x)) where {A} = with_operand(op -> with_algebras(A, to_qadd(op)), x)::QAdd{A}
 
 """
     averaged_operator(x)
@@ -220,8 +244,10 @@ end
 
 lift_child(@nospecialize(a), iv) = a isa RawExpression ? make_time_dependent(a, iv) : a
 
-function lift_average(leaf::RawExpression, iv)
-    op = undo_average(leaf)
+lift_average(leaf::RawExpression, iv) =
+    with_operand(op -> lift_operand(to_qadd(op), iv), averaged_operator(leaf))::RawExpression
+
+function lift_operand(op::QAdd, iv)
     nm = avg_var_name(op)
     raw_iv = SymbolicUtils.unwrap(iv)
     fn = SymbolicUtils.Sym{SymbolicUtils.SymReal}(
@@ -329,9 +355,9 @@ function average_term_ops(term::QTerm)
     return average_leaf(inner)
 end
 
-function rebuild_indexed_sum(inner::QAdd, indices::Vector{Index}, ne::Vector{NonEqualPair})
+function rebuild_indexed_sum(inner::QAdd{A}, indices::Vector{Index}, ne::Vector{NonEqualPair}) where {A}
     isempty(ne) && return QAdd(inner.arguments, indices)
-    new_args = QTermDict()
+    new_args = QTermDict{A}()
     for (term, c) in inner.arguments
         addto!(new_args, term.ops, c, merge_ne(term.ne, ne))
     end
@@ -363,26 +389,47 @@ a + ω * a' * a
 See also [`average`](@ref).
 """
 function undo_average(x::SymbolicUtils.BasicSymbolic)
-    is_average(x) && return to_qadd(averaged_operator(x))
+    A = average_algebras(x)
+    A === BuiltinAlgebras && return undo_average(BuiltinAlgebras, x)
+    return erased_call(undo_average, A, x)::QAdd
+end
+
+function undo_average(::Type{A}, x::SymbolicUtils.BasicSymbolic) where {A}
+    is_average(x) && return operand_qadd(A, averaged_operator(x))
     if is_indexed_sum(x)
-        return rebuild_indexed_sum(undo_average(sum_body(x)), sum_indices(x), sum_ne(x))
+        return rebuild_indexed_sum(undo_average(A, sum_body(x)), sum_indices(x), sum_ne(x))
     end
-    SymbolicUtils.iscall(x) || return to_qadd(x)
+    SymbolicUtils.iscall(x) || return with_algebras(A, to_qadd(x))
     f = SymbolicUtils.operation(x)
     args = SymbolicUtils.arguments(x)
     if f === (/) && length(args) == 2 && !contains_average(args[2])
-        return undo_average(args[1]) * inv(to_cnum(args[2]))
+        return undo_average(A, args[1]) * inv(to_cnum(args[2]))
     end
-    f === (+) && return sum(QAdd[undo_average(a) for a in args])
-    f === (*) && return prod(QAdd[undo_average(a) for a in args])
-    return to_qadd(x)
+    f === (+) && return sum(QAdd{A}[undo_average(A, a) for a in args])
+    f === (*) && return prod(QAdd{A}[undo_average(A, a) for a in args])
+    return with_algebras(A, to_qadd(x))
 end
+undo_average(::Type{A}, x::Number) where {A} = single_qadd(to_cnum(x), no_ops(A))
 
-undo_average(x::Number) = single_qadd(to_cnum(x), Op[])
+undo_average(x::Number) = undo_average(BuiltinAlgebras, x)
 undo_average(x::Num) = undo_average(SymbolicUtils.unwrap(x))
 undo_average(x::QSym) = to_qadd(x)
 undo_average(x::QAdd) = x
-undo_average(eq::Symbolics.Equation) = undo_average(eq.lhs) => undo_average(eq.rhs)
+function undo_average_pair((Al, lhs, Ar, rhs))
+    l = Al === BuiltinAlgebras ? undo_average(BuiltinAlgebras, lhs) : undo_average(Al, lhs)
+    r = Ar === BuiltinAlgebras ? undo_average(BuiltinAlgebras, rhs) : undo_average(Ar, rhs)
+    return l => r
+end
+
+function undo_average(eq::Symbolics.Equation)
+    lhs, rhs = SymbolicUtils.unwrap(eq.lhs), SymbolicUtils.unwrap(eq.rhs)
+    Al = average_algebras(lhs)
+    Ar = average_algebras(rhs)
+    if Al === BuiltinAlgebras && Ar === BuiltinAlgebras
+        return undo_average(BuiltinAlgebras, lhs) => undo_average(BuiltinAlgebras, rhs)
+    end
+    return erased_call(undo_average_pair, (Al, lhs, Ar, rhs))::Pair{<:QAdd, <:QAdd}
+end
 
 """
     has_sum_metadata(x) -> Bool
@@ -526,9 +573,9 @@ function foreach_operand(f::F, x::RawExpression) where {F}
 end
 
 function visit_operand(f::F, @nospecialize(v)) where {F}
-    v isa Op && return f(v)
-    v isa QAdd && return f(v)
-    v isa QExpr && return f(v)
+    v isa Union{Op, QAdd} && return with_operand(f, v)
+    v isa QExpr{BuiltinAlgebras} && return f(v)
+    v isa QExpr && return erased_call(f, v)
     v isa RawExpression && return f(v)
     return nothing
 end
@@ -637,12 +684,11 @@ inner_adjoint(x::Union{RawExpression, Num, Number, QField}) = qadjoint(x)
 function adjoint_average(v::RawExpression)
     op = averaged_operator(v)
     SymbolicUtils.hasmetadata(v, AverageOperator) &&
-        return lift_average(average(adjoint(op::QAdd)), SymbolicUtils.arguments(v)[1])
+        return with_operand(x -> lift_operand(adjoint(x), only(SymbolicUtils.arguments(v))), op::QAdd)::RawExpression
     return adjoint_average_leaf(op)
 end
 
 function adjoint_average_leaf(@nospecialize(inner))
-    inner isa Op && return average_leaf(adjoint(inner))
-    inner isa QAdd && return average_leaf(adjoint(inner))
+    inner isa Union{Op, QAdd} && return with_operand(x -> average_leaf(adjoint(x)), inner)::RawExpression
     throw(ArgumentError("cannot take the adjoint of the averaged argument `$inner`"))
 end

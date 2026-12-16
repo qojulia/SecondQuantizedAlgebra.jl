@@ -30,7 +30,7 @@ function bogoliubov_matrix(U::AbstractMatrix, V::AbstractMatrix, n::Int)
     return matrix
 end
 
-bogoliubov_transform(modes::Vector{Op}, matrix::Matrix{CNum}) =
+bogoliubov_transform(modes::Vector{<:Op}, matrix::Matrix{CNum}) =
     linear_transform(vcat(modes, adjoint.(modes)), matrix)
 
 """

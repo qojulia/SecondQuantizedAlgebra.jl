@@ -1,19 +1,19 @@
 using PrecompileTools: @setup_workload, @compile_workload
 
-precompile(canonicalize!, (QTermDict, Vector{Op}, CNum, Vector{NonEqualPair}))
-precompile(addto!, (QTermDict, Vector{Op}, CNum, Vector{NonEqualPair}))
+precompile(canonicalize!, (QTermDict{BuiltinAlgebras}, Vector{Op{BuiltinAlgebras}}, CNum, Vector{NonEqualPair}))
+precompile(addto!, (QTermDict{BuiltinAlgebras}, Vector{Op{BuiltinAlgebras}}, CNum, Vector{NonEqualPair}))
 precompile(iszero, (CNum,))
 precompile(-, (CNum,))
 precompile(merge_unique, (Vector{Index}, Vector{Index}))
 precompile(merge_ne, (Vector{NonEqualPair}, Vector{NonEqualPair}))
 
 for T in (Int, Float64, ComplexF64, Rational{Int}, Num)
-    precompile(*, (T, Op))
-    precompile(*, (Op, T))
+    precompile(*, (T, Op{BuiltinAlgebras}))
+    precompile(*, (Op{BuiltinAlgebras}, T))
 end
-precompile(get_prefactor, (QAdd,))
-precompile(get_operators, (QAdd,))
-precompile(get_variables, (QAdd,))
+precompile(get_prefactor, (QAdd{BuiltinAlgebras},))
+precompile(get_operators, (QAdd{BuiltinAlgebras},))
+precompile(get_variables, (QAdd{BuiltinAlgebras},))
 precompile(to_num, (CNum,))
 
 @setup_workload begin

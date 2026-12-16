@@ -14,7 +14,7 @@ their three components; and a pair of quadratures position and momentum. On a pr
 julia> h = FockSpace(:cavity) ⊗ NLevelSpace(:atom, 3);
 
 julia> fundamental_operators(h; names = [:b, :s])
-6-element Vector{Op}:
+6-element Vector{Op{SecondQuantizedAlgebra.BuiltinAlgebras}}:
  b
  s₁₂
  s₁₃
@@ -26,11 +26,11 @@ julia> fundamental_operators(h; names = [:b, :s])
 See also [`find_operators`](@ref), [`unique_up_to_adjoint`](@ref).
 """
 fundamental_operators(h::FockSpace, si::Int = 1; names::AbstractVector = Symbol[]) =
-    Op[Destroy(factor_name(names, si, :a), si)]
+    Op{BuiltinAlgebras}[Destroy(factor_name(names, si, :a), si)]
 
 function fundamental_operators(h::NLevelSpace, si::Int = 1; names::AbstractVector = Symbol[])
     name = factor_name(names, si, :σ)
-    ops = Op[]
+    ops = Op{BuiltinAlgebras}[]
     for i in 1:(h.n)
         for j in i:(h.n)
             (i == j) && i == h.ground_state && continue
@@ -42,25 +42,25 @@ end
 
 function fundamental_operators(h::CollectiveNLevelSpace, si::Int = 1; names::AbstractVector = Symbol[])
     name = factor_name(names, si, :S)
-    return Op[CollectiveTransition(name, i, j, si) for i in 1:h.n for j in 1:h.n]
+    return Op{BuiltinAlgebras}[CollectiveTransition(name, i, j, si) for i in 1:h.n for j in 1:h.n]
 end
 
 fundamental_operators(h::PauliSpace, si::Int = 1; names::AbstractVector = Symbol[]) =
-    Op[Pauli(factor_name(names, si, :σ), axis, si) for axis in 1:3]
+    Op{BuiltinAlgebras}[Pauli(factor_name(names, si, :σ), axis, si) for axis in 1:3]
 
 fundamental_operators(h::SpinSpace, si::Int = 1; names::AbstractVector = Symbol[]) =
-    Op[Spin(factor_name(names, si, :S), axis, si) for axis in 1:3]
+    Op{BuiltinAlgebras}[Spin(factor_name(names, si, :S), axis, si) for axis in 1:3]
 
 function fundamental_operators(h::PhaseSpace, si::Int = 1; names::AbstractVector = Symbol[])
     x, p = isempty(names) ? (:x, :p) : phase_space_names(names[si])
-    return Op[Position(x, si), Momentum(p, si)]
+    return Op{BuiltinAlgebras}[Position(x, si), Momentum(p, si)]
 end
 
 phase_space_names(n::Union{Tuple, AbstractVector}) = (n[1], n[2])
 phase_space_names(n) = throw(ArgumentError("a PhaseSpace names entry must be a (position, momentum) pair, got $n"))
 
 function fundamental_operators(h::ProductSpace; names::AbstractVector = Symbol[])
-    ops = Op[]
+    ops = Op{space_algebras(typeof(h))}[]
     for (i, space) in enumerate(h.spaces)
         append!(ops, fundamental_operators(space, i; names))
     end
@@ -121,7 +121,7 @@ set of moment or cumulant equations of that order is written in. `names` is pass
 # Examples
 ```jldoctest
 julia> find_operators(FockSpace(:cavity), 2)
-3-element Vector{Union{Op, SecondQuantizedAlgebra.QAdd}}:
+3-element Vector{Union{Op{SecondQuantizedAlgebra.BuiltinAlgebras}, SecondQuantizedAlgebra.QAdd{SecondQuantizedAlgebra.BuiltinAlgebras}}}:
  a
  a * a
  a' * a
@@ -133,7 +133,8 @@ function find_operators(h::HilbertSpace, order::Int; names::AbstractVector = Sym
     fund_ops = fundamental_operators(h; names = isempty(names) ? default_names(h) : names)
     fund_ops = unique(vcat(fund_ops, adjoint.(fund_ops)))
 
-    all_ops = Union{Op, QAdd}[]
+    A = space_algebras(typeof(h))
+    all_ops = Union{Op{A}, QAdd{A}}[]
     for i in 1:order
         for c in with_replacement_combinations(fund_ops, i)
             product = prod(reverse(c))

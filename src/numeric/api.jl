@@ -1,7 +1,7 @@
 const QuantumState = Union{StateVector, AbstractOperator}
 
 """
-    to_numeric(op, h::HilbertSpace, dims; backend, parameter, time_parameter, operators, adjoint_ops, op_type, default_time_dependence)
+    to_numeric(op, h::HilbertSpace, dims; backend, parameter, time_parameter, operators, adjoint_ops, op_type, default_time_dependence, sites)
     to_numeric(op, h::HilbertSpace; backend, kwargs...)
     to_numeric(op, basis; kwargs...)
     to_numeric(op, state; kwargs...)
@@ -54,6 +54,8 @@ Keywords:
   `dense` or `QuantumToolbox.to_dense`, is applied to the result. A time-dependent result is
   always the backend's time-dependent operator, so only the default and `identity` are
   accepted.
+- `sites`: dictionary mapping a symbolic subsystem slot (`Int`) to the numeric basis slots
+  (`Vector{Int}`) used when unrolling bound [`Σ`](@ref) sums.
 
 Static formal operator functions are evaluated directly on the chosen finite basis.
 Their complete arguments are materialized before the matrix function is applied.
@@ -131,16 +133,18 @@ function to_numeric(
         op::QField, b::Basis;
         parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
         operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
+        sites::AbstractDict = EMPTY_SITES,
     )
-    return to_numeric_kw(QuantumOpticsBackend(), op, b; parameter, time_parameter, operators, adjoint_ops, op_type)
+    return to_numeric_kw(QuantumOpticsBackend(), op, b; parameter, time_parameter, operators, adjoint_ops, op_type, sites)
 end
 
 function to_numeric(
         x::Union{Number, SymbolicUtils.BasicSymbolic}, b::Basis;
         parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
         operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
+        sites::AbstractDict = EMPTY_SITES,
     )
-    return to_numeric_kw(QuantumOpticsBackend(), x, b; parameter, time_parameter, operators, adjoint_ops, op_type)
+    return to_numeric_kw(QuantumOpticsBackend(), x, b; parameter, time_parameter, operators, adjoint_ops, op_type, sites)
 end
 
 function to_numeric(
@@ -149,20 +153,44 @@ function to_numeric(
         parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
         operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
         default_time_dependence::Bool = true,
+        sites::AbstractDict = EMPTY_SITES,
     ) where {H <: HilbertSpace, B <: NumericBackend}
     b = numeric_basis(backend, h, dims)
-    return to_numeric_kw(backend, op, b; parameter, time_parameter, operators, adjoint_ops, op_type, default_time_dependence)
+    return to_numeric_kw(
+        backend, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
+        default_time_dependence, sites,
+    )
 end
 
 to_numeric(ops::AbstractVector{T}, h::H, dims; backend::B = default_backend(), kwargs...) where {T, H <: HilbertSpace, B <: NumericBackend} =
     [to_numeric(op, h, dims; backend, kwargs...) for op in ops]
 
-to_numeric(op, state::QuantumState; kwargs...) = to_numeric(op, numeric_basis(state); kwargs...)
-to_numeric(op::QField, state::QuantumState, d::AbstractDict{<:QSym} = NO_SUBS) =
-    to_numeric(op, numeric_basis(state), d)
-to_numeric(x::Number, state::QuantumState) = to_numeric(x, numeric_basis(state))
+@noinline unsupported_numeric_target_error(fn::Symbol, target) = throw(
+    ArgumentError(
+        "$fn: unsupported target of type $(typeof(target)); " *
+            "pass a loaded backend basis or state, or `(h::HilbertSpace, dims; backend)`",
+    ),
+)
 
-to_numeric(ops::AbstractVector, b::Basis; kwargs...) = [to_numeric(op, b; kwargs...) for op in ops]
+function to_numeric(
+        op, target;
+        parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
+        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
+        default_time_dependence::Bool = true,
+        sites::AbstractDict = EMPTY_SITES,
+    )
+    be = numeric_backend(target)
+    be === nothing && unsupported_numeric_target_error(:to_numeric, target)
+    b = numeric_basis(target)
+    return to_numeric_kw(
+        be, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
+        default_time_dependence, sites,
+    )
+end
+to_numeric(ops::AbstractVector, target; kwargs...) = [to_numeric(op, target; kwargs...) for op in ops]
+
+to_numeric(op::QField, state::QuantumState, d::AbstractDict{<:QSym}) =
+    to_numeric(op, numeric_basis(state), d)
 
 """
     numeric_average(x, state[, operators])
@@ -194,17 +222,23 @@ See also [`expect`](@ref expect(::QField, ::Any)), [`to_numeric`](@ref), [`avera
 """
 function numeric_average end
 
-numeric_average(op, state::QuantumState, d::AbstractDict{<:QSym} = NO_SUBS) =
+numeric_average(op, state, d::AbstractDict{<:QSym} = NO_SUBS) =
     numeric_average_impl(op, state, d)
 function numeric_average(op, states::AbstractVector, d::AbstractDict{<:QSym} = NO_SUBS)
     isempty(states) && throw(ArgumentError("numeric_average: states vector is empty"))
     return numeric_average_vec(op, states, d)
 end
 
-state_context(state, d::AbstractDict{<:QSym}) = NumericContext(numeric_backend(state), numeric_basis(state), d)
+function state_context(state, d::AbstractDict{<:QSym})
+    be = numeric_backend(state)
+    be === nothing && unsupported_numeric_target_error(:numeric_average, state)
+    return NumericContext(be, numeric_basis(state), d)
+end
 
-numeric_average_impl(op::QField, state, d::AbstractDict{<:QSym}) =
-    numeric_expect(numeric_backend(state), to_numeric_lazy(op, state_context(state, d)), state)
+function numeric_average_impl(op::QField, state, d::AbstractDict{<:QSym})
+    ctx = state_context(state, d)
+    return numeric_expect(ctx.backend, to_numeric_lazy(op, ctx), state)
+end
 numeric_average_impl(x::Number, ::Any, ::AbstractDict{<:QSym}) = to_complex(x)
 numeric_average_impl(x::Num, state, d::AbstractDict{<:QSym}) =
     numeric_average_impl(SymbolicUtils.unwrap(x), state, d)
@@ -213,13 +247,13 @@ function numeric_average_impl(avg::RawExpression, state, d::AbstractDict{<:QSym}
     if SymbolicUtils.hasmetadata(avg, AverageOperator) ||
             (SymbolicUtils.iscall(avg) && SymbolicUtils.operation(avg) isa AvgFunc) ||
             is_indexed_sum(avg)
-        return to_complex(numeric_average_impl(undo_average(avg), state, d))
+        return with_operand(q -> to_complex(numeric_average_impl(q, state, d)), undo_average(avg))::Union{Float64, ComplexF64}
     end
     avg === Symbolics.IM && return ComplexF64(im)
     if SymbolicUtils.isconst(avg)
         v = avg.val
-        v isa Op && return to_complex(numeric_average_impl(v, state, d))
-        v isa QAdd && return to_complex(numeric_average_impl(v, state, d))
+        v isa Union{Op, QAdd} &&
+            return with_operand(q -> to_complex(numeric_average_impl(q, state, d)), v)::Union{Float64, ComplexF64}
         return to_complex(avg)
     end
     SymbolicUtils.iscall(avg) || throw(ArgumentError("numeric_average not implemented for $(typeof(avg))"))
@@ -238,8 +272,10 @@ function fold_averages(op::F, r::ComplexF64, args, state, d::AbstractDict{<:QSym
     return r
 end
 
-numeric_average_vec(op::QField, states, d::AbstractDict{<:QSym}) =
-    numeric_expect(numeric_backend(first(states)), to_numeric_lazy(op, state_context(first(states), d)), states)
+function numeric_average_vec(op::QField, states, d::AbstractDict{<:QSym})
+    ctx = state_context(first(states), d)
+    return numeric_expect(ctx.backend, to_numeric_lazy(op, ctx), states)
+end
 numeric_average_vec(op, states, d::AbstractDict{<:QSym}) =
     [numeric_average(op, ψ, d) for ψ in states]
 

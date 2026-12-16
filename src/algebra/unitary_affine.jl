@@ -1,5 +1,5 @@
-function validate_disjoint_blocks(blocks::Vector{AffineBlock})
-    seen = Set{Op}()
+function validate_disjoint_blocks(blocks::Vector{AffineBlock{A}}) where {A}
+    seen = Set{Op{A}}()
     for block in blocks, generator in block.basis
         generator in seen && unitary_error(
             "affine blocks cannot overlap on generator `$generator`",
@@ -9,7 +9,7 @@ function validate_disjoint_blocks(blocks::Vector{AffineBlock})
     return blocks
 end
 
-function validated_action(blocks::Vector{AffineBlock}, relations::Vector{ParamRelation})
+function validated_action(blocks::Vector{AffineBlock{A}}, relations::Vector{ParamRelation}) where {A}
     isempty(blocks) && unitary_error("an affine action needs at least one block")
     validate_disjoint_blocks(blocks)
     usable = all(is_usable_rel, relations) ? relations : filter(is_usable_rel, relations)
@@ -24,7 +24,7 @@ function operator_affine_structure(o::Op)
     return AFFINE_NONE
 end
 
-function infer_affine_structure(basis::Vector{Op})
+function infer_affine_structure(basis::Vector{<:Op})
     n = length(basis)
     n > 0 || unitary_error("an affine action needs at least one generator")
     structure = operator_affine_structure(first(basis))
@@ -59,9 +59,9 @@ function infer_affine_structure(basis::Vector{Op})
 end
 
 function AffineAction(
-        basis::Vector{Op}, linear::Matrix{CNum}, shift::Vector{CNum},
+        basis::Vector{Op{A}}, linear::Matrix{CNum}, shift::Vector{CNum},
         relations::Vector{ParamRelation} = ParamRelation[],
-    )
+    ) where {A}
     structure = infer_affine_structure(basis)
     n = length(basis)
     size(linear) == (n, n) || unitary_error(
@@ -70,7 +70,7 @@ function AffineAction(
     length(shift) == n || unitary_error(
         "an affine block on $n generators needs $n shifts; got $(length(shift))",
     )
-    return validated_action(AffineBlock[AffineBlock(structure, basis, linear, shift)], relations)
+    return validated_action(AffineBlock{A}[AffineBlock(structure, basis, linear, shift)], relations)
 end
 
 function reduce_affine(c::CNum, relations::Vector{ParamRelation}, scratch::Vector{ParamRelation})
@@ -116,24 +116,24 @@ function inverse_linear(linear::Matrix{CNum}, structure::AffineStructure)
     unitary_error("no exact inverse strategy is registered for affine structure `$structure`")
 end
 
-function add_block_rules!(rules::Dict{Op, QAdd}, block::AffineBlock)
+function add_block_rules!(rules::Dict{Op{A}, QAdd{A}}, block::AffineBlock{A}) where {A}
     n = length(block.basis)
     for i in 1:n
-        terms = QTermDict()
+        terms = QTermDict{A}()
         sizehint!(terms, n + 1)
         for j in 1:n
             coefficient = block.linear[i, j]
-            iszero(coefficient) || addto!(terms, Op[block.basis[j]], coefficient)
+            iszero(coefficient) || addto!(terms, Op{A}[block.basis[j]], coefficient)
         end
         offset = block.shift[i]
-        iszero(offset) || addto!(terms, Op[], offset)
+        iszero(offset) || addto!(terms, Op{A}[], offset)
         rules[block.basis[i]] = QAdd(terms, EMPTY_INDICES)
     end
     return rules
 end
 
-function affine_rules(action::AffineAction)
-    rules = Dict{Op, QAdd}()
+function affine_rules(action::AffineAction{A}) where {A}
+    rules = Dict{Op{A}, QAdd{A}}()
     sizehint!(rules, sum(length(block.basis) for block in action.blocks))
     for block in action.blocks
         add_block_rules!(rules, block)
@@ -141,14 +141,14 @@ function affine_rules(action::AffineAction)
     return rules
 end
 
-function canonical_block_basis(structure::AffineStructure, raw::Vector{Op})
+function canonical_block_basis(structure::AffineStructure, raw::Vector{Op{A}}) where {A}
     unique!(raw)
     if structure === AFFINE_BOSONIC_NAMBU
         lowerings = sort!(unique(lowering.(raw)); lt = canonical_isless)
         return vcat(lowerings, adjoint.(lowerings))
     elseif structure === AFFINE_SYMPLECTIC_PHASE_SPACE
-        positions = sort!(unique(Op[generator for generator in raw if is_position(generator)]); lt = canonical_isless)
-        momenta = Op[]
+        positions = sort!(unique(Op{A}[generator for generator in raw if is_position(generator)]); lt = canonical_isless)
+        momenta = Op{A}[]
         for x in positions
             found = position_of(
                 p -> is_momentum(p) && site_key(p) == site_key(x), raw,
@@ -179,9 +179,9 @@ function identity_linear(n::Int)
     return linear
 end
 
-function extend_blocks(blocks::Vector{AffineBlock}, basis::Vector{Op})
+function extend_blocks(blocks::Vector{AffineBlock{A}}, basis::Vector{Op{A}}) where {A}
     n = length(basis)
-    locations = Dict{Op, Int}(generator => i for (i, generator) in enumerate(basis))
+    locations = Dict{Op{A}, Int}(generator => i for (i, generator) in enumerate(basis))
     linear = identity_linear(n)
     shift = fill(CNUM_ZERO, n)
     for block in blocks
@@ -200,7 +200,7 @@ function extend_blocks(blocks::Vector{AffineBlock}, basis::Vector{Op})
     return linear, shift
 end
 
-subset_positions(subset::Vector{Op}, superset::Vector{Op}) =
+subset_positions(subset::Vector{<:Op}, superset::Vector{<:Op}) =
     Int[position_of(==(operator), superset) for operator in subset]
 
 function is_identity_affine_linear(linear::Matrix{CNum})
@@ -258,8 +258,8 @@ function compose_subset_block(
 end
 
 function compose_overlapping(
-        first_blocks::Vector{AffineBlock}, second::AffineBlock, relations::Vector{ParamRelation},
-    )
+        first_blocks::Vector{AffineBlock{A}}, second::AffineBlock{A}, relations::Vector{ParamRelation},
+    ) where {A}
     structure = second.structure
     all(block -> block.structure === structure, first_blocks) || unitary_error(
         "overlapping affine blocks must describe the same canonical algebra",
@@ -278,8 +278,8 @@ function compose_overlapping(
 end
 
 function compose_action(
-        first::AffineAction, second::AffineAction, relations::Vector{ParamRelation},
-    )
+        first::AffineAction{A}, second::AffineAction{A}, relations::Vector{ParamRelation},
+    ) where {A}
     result = copy(first.blocks)
     kept = length(result)
     for block in second.blocks
@@ -311,15 +311,15 @@ function canonical_block_inverse(block::AffineBlock, relations::Vector{ParamRela
     return AffineBlock(block.structure, block.basis, linear, shift)
 end
 
-function canonical_affine_inverse(action::AffineAction)
-    blocks = AffineBlock[
+function canonical_affine_inverse(action::AffineAction{A}) where {A}
+    blocks = AffineBlock{A}[
         canonical_block_inverse(block, action.relations) for block in action.blocks
     ]
     return AffineAction(blocks, action.relations)
 end
 
-canonical_transform(action::AffineAction) =
-    validated_transform(action, zero_qadd(), StaticTime())
+canonical_transform(action::AffineAction{A}) where {A} =
+    validated_transform(action, zero_qadd(A), StaticTime())
 
 function substitute_relation(r::ParamRelation, rules::AbstractDict)
     hi = Symbolics.substitute(r.hi, rules)
@@ -340,8 +340,8 @@ function substitute_affine_block(block::AffineBlock, rules::AbstractDict)
     return AffineBlock(block.structure, block.basis, linear, shift)
 end
 
-function substitute_affine_action(action::AffineAction, rules::AbstractDict)
-    blocks = AffineBlock[substitute_affine_block(block, rules) for block in action.blocks]
+function substitute_affine_action(action::AffineAction{A}, rules::AbstractDict) where {A}
+    blocks = AffineBlock{A}[substitute_affine_block(block, rules) for block in action.blocks]
     relations = ParamRelation[substitute_relation(r, rules) for r in action.relations]
     return validated_action(blocks, relations)
 end

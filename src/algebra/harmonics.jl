@@ -98,7 +98,7 @@ function harmonic_parts(args::Dict{K, CNum}, ω::Real, t::Num) where {K}
     return parts
 end
 
-harmonics(q::QAdd, ω::Real, t::Num) = Dict{Int, QAdd}(
+harmonics(q::QAdd{A}, ω::Real, t::Num) where {A} = Dict{Int, QAdd{A}}(
     n => QAdd(d, drop_unused_indices(d, q.indices)) for (n, d) in harmonic_parts(q.arguments, ω, t)
 )
 

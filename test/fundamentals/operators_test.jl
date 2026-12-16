@@ -81,7 +81,7 @@ import SecondQuantizedAlgebra: OP_DESTROY, OP_PAULI, OP_TRANSITION, rename, set_
 
         H = ω₀ * a' * a + ωₐ * Sz + g * (a + a') * Sx
         ops = get_operators(H)
-        @test eltype(ops) === Op
+        @test isconcretetype(eltype(ops)) && eltype(ops) <: Op
         @test length(ops) == 4
         @test ops == [a, a', Sx, Sz]
         @test get_operators(a * a) == [a]
