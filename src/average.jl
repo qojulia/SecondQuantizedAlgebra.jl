@@ -160,16 +160,14 @@ average_leaf(op::QField) = SymbolicUtils.Term{SymbolicUtils.SymReal}(sym_average
 end
 
 @noinline erased_call(f::F, @nospecialize(x)) where {F} = f(x)
-
-const BuiltinOperand = Union{Op{BuiltinAlgebras}, QAdd{BuiltinAlgebras}, QExpr{BuiltinAlgebras}}
-
-builtin_averages(x) = !has_subterm(y -> is_average(y) && !(averaged_operator(y) isa BuiltinOperand), x)
+@noinline erased_call(f::F, @nospecialize(a), @nospecialize(b)) where {F} = f(a, b)
 
 function average_algebras(x::RawExpression)
-    algs = Type[BuiltinAlgebras]
-    foreach_operand(op -> push!(algs, operand_algebras(op)), x)
-    return Union{algs...}
+    A = Ref{Type}(BuiltinAlgebras)
+    foreach_operand(op -> (A[] = merge_algebras(A[], operand_algebras(op))), x)
+    return A[]
 end
+average_algebras(::Any) = BuiltinAlgebras
 
 operand_qadd(::Type{A}, @nospecialize(x)) where {A} = with_operand(op -> with_algebras(A, to_qadd(op)), x)::QAdd{A}
 
@@ -391,8 +389,9 @@ a + ω * a' * a
 See also [`average`](@ref).
 """
 function undo_average(x::SymbolicUtils.BasicSymbolic)
-    builtin_averages(x) && return undo_average(BuiltinAlgebras, x)
-    return erased_call(x -> undo_average(average_algebras(x), x), x)::QAdd
+    A = average_algebras(x)
+    A === BuiltinAlgebras && return undo_average(BuiltinAlgebras, x)
+    return erased_call(undo_average, A, x)::QAdd
 end
 
 function undo_average(::Type{A}, x::SymbolicUtils.BasicSymbolic) where {A}
@@ -416,11 +415,20 @@ undo_average(x::Number) = undo_average(BuiltinAlgebras, x)
 undo_average(x::Num) = undo_average(SymbolicUtils.unwrap(x))
 undo_average(x::QSym) = to_qadd(x)
 undo_average(x::QAdd) = x
+function undo_average_pair((Al, lhs, Ar, rhs))
+    l = Al === BuiltinAlgebras ? undo_average(BuiltinAlgebras, lhs) : undo_average(Al, lhs)
+    r = Ar === BuiltinAlgebras ? undo_average(BuiltinAlgebras, rhs) : undo_average(Ar, rhs)
+    return l => r
+end
+
 function undo_average(eq::Symbolics.Equation)
     lhs, rhs = SymbolicUtils.unwrap(eq.lhs), SymbolicUtils.unwrap(eq.rhs)
-    builtin_averages(lhs) && builtin_averages(rhs) &&
+    Al = average_algebras(lhs)
+    Ar = average_algebras(rhs)
+    if Al === BuiltinAlgebras && Ar === BuiltinAlgebras
         return undo_average(BuiltinAlgebras, lhs) => undo_average(BuiltinAlgebras, rhs)
-    return erased_call(e -> undo_average(e.lhs) => undo_average(e.rhs), eq)::Pair{<:QAdd, <:QAdd}
+    end
+    return erased_call(undo_average_pair, (Al, lhs, Ar, rhs))::Pair{<:QAdd, <:QAdd}
 end
 
 """

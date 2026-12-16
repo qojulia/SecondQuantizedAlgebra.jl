@@ -200,7 +200,7 @@ end
 
 function channel_mentions(J, K, γ::CNum, idx::Index)
     return mentions_index(J, idx) || mentions_index(K, idx) ||
-        depends_on_index_term(γ, no_ops(algebras(J)), idx)
+        coefficient_depends_on(γ, SymbolicUtils.unwrap(index_sym(idx)))
 end
 
 function check_jump(J::QAdd)

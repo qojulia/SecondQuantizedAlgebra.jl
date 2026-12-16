@@ -128,7 +128,7 @@ See also [`sin`](@ref sin(::QField)), [`cos`](@ref cos(::QField)), [`expim`](@re
 function Symbolics.taylor(q::QExpr{A}, ns::UnitRange{T})::QAdd{A} where {A, T <: Integer}
     return lower_taylor_qexpr(q, taylor_prefix_order(ns))
 end
-function Symbolics.taylor(q::Union{QSym, QAdd}, ns::UnitRange{T})::QAdd where {T <: Integer}
+function Symbolics.taylor(q::Union{Op{A}, QAdd{A}}, ns::UnitRange{T})::QAdd{A} where {A, T <: Integer}
     taylor_prefix_order(ns)
     return to_qadd(q)
 end

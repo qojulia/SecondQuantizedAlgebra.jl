@@ -161,6 +161,10 @@ function constraint_pairs(L::Lindbladian)
     return out
 end
 
+function accumulate!(b::SuperBuilder{A}, S::SuperOperator, scale::CNum = CNUM_ONE) where {A}
+    algebras(S) <: A || builder_algebras_error(A, algebras(S))
+    return accumulate!(b, with_algebras(A, S), scale)
+end
 function accumulate!(b::SuperBuilder{A}, S::SuperOperator{A}, scale::CNum = CNUM_ONE) where {A}
     iszero(scale) && return b
     for (t, c) in S.arguments
@@ -169,12 +173,14 @@ function accumulate!(b::SuperBuilder{A}, S::SuperOperator{A}, scale::CNum = CNUM
     isempty(S.indices) || merge_indices!(b.indices, S.indices)
     return b
 end
-accumulate!(b::SuperBuilder{A}, L::Lindbladian{QAdd{A}}) where {A} = accumulate!(b, SuperOperator(L))
+accumulate!(b::SuperBuilder{A}, L::Lindbladian{<:QAdd}) where {A} = accumulate!(b, SuperOperator(L))
 
-function accumulate!(b::SuperBuilder{X}, c::Coefficient, A::Union{QAdd{X}, Op{X}, Coefficient}, B::Union{QAdd{X}, Op{X}, Coefficient}) where {X}
+function accumulate!(b::SuperBuilder{X}, c::Coefficient, A::Union{QAdd, Op, Coefficient}, B::Union{QAdd, Op, Coefficient}) where {X}
     cc = to_cnum(c)
     iszero(cc) && return b
-    add_sandwiches!(b.args, cc, as_side(A, X), as_side(B, X), "`accumulate!`")
+    A_ = A isa Coefficient ? A : builder_operand(X, A)
+    B_ = B isa Coefficient ? B : builder_operand(X, B)
+    add_sandwiches!(b.args, cc, as_side(A_, X), as_side(B_, X), "`accumulate!`")
     return b
 end
 

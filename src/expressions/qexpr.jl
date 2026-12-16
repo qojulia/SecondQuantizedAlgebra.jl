@@ -258,7 +258,7 @@ end
 
 function depends_on_any_index(c::CNum, indices::Vector{Index})
     for idx in indices
-        depends_on_index_term(c, no_ops(BuiltinAlgebras), idx) && return true
+        coefficient_depends_on(c, SymbolicUtils.unwrap(index_sym(idx))) && return true
     end
     return false
 end

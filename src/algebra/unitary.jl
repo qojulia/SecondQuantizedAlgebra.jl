@@ -92,10 +92,8 @@ fock_modes(modes::Tuple{Op{A}, Vararg{Op{A}}}, what::AbstractString) where {A} =
     collect_fock_modes(A, modes, what)
 fock_modes(modes::AbstractVector{Op{A}}, what::AbstractString) where {A} =
     collect_fock_modes(A, modes, what)
-function fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{<:Op}}, what::AbstractString)
-    isempty(modes) && unitary_error("$what needs at least one Fock mode")
-    return collect_fock_modes(algebra_union(algebras, modes), modes, what)
-end
+fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{<:Op}}, what::AbstractString) =
+    collect_fock_modes(algebra_union(algebras, modes), modes, what)
 
 function collect_fock_modes(::Type{A}, modes, what::AbstractString) where {A}
     isempty(modes) && unitary_error("$what needs at least one Fock mode")
@@ -229,12 +227,11 @@ conj(α)*α + conj(α) * a + α * a' + a' * a
 
 See also [`transform`](@ref), [`UnitaryTransform`](@ref).
 """
-function conjugate(q::QAdd{B}, U::UnitaryTransform{T, A}) where {B, T, A}
-    B <: A || return conjugate(q, with_algebras(Union{A, B}, U))
-    promoted = with_algebras(A, q)
-    validate_coverage(promoted, U)
-    return reduce_params(apply_rules(promoted, U.rules), U.action.relations)
+function conjugate(q::QAdd{A}, U::UnitaryTransform{T, A}) where {T, A}
+    validate_coverage(q, U)
+    return reduce_params(apply_rules(q, U.rules), U.action.relations)
 end
+conjugate(q::QAdd, U::UnitaryTransform) = with_joint(conjugate, q, U)
 
 conjugate(o::QSym, U::UnitaryTransform) =
     conjugate(to_qadd(o), U)
@@ -270,13 +267,13 @@ transform(q::QAdd, U::UnitaryTransform{DynamicTime}) = conjugate(q, U) + U.gauge
 transform(o::QSym, U::UnitaryTransform) =
     transform(to_qadd(o), U)
 
-function conjugate(q::QExpr{B}, U::UnitaryTransform{T, A}) where {B, T, A}
-    frame = with_algebras(Union{A, B}, U)
+function conjugate(q::QExpr{A}, U::UnitaryTransform{T, A}) where {T, A}
     return map_args(
-        conjugate, with_algebras(Union{A, B}, q),
-        reduce_affine(q.coeff, U.action.relations, ParamRelation[]), frame,
+        conjugate, q,
+        reduce_affine(q.coeff, U.action.relations, ParamRelation[]), U,
     )
 end
+conjugate(q::QExpr, U::UnitaryTransform) = with_joint(conjugate, q, U)
 
 transform(q::QExpr, U::UnitaryTransform{StaticTime}) = conjugate(q, U)
 transform(q::QExpr, U::UnitaryTransform{DynamicTime}) = conjugate(q, U) + U.gauge
@@ -390,6 +387,7 @@ algebras(::UnitaryTransform{T, A}) where {T, A} = A
 
 with_algebras(::Type{A}, U::UnitaryTransform{T, A}) where {T, A} = U
 function with_algebras(::Type{C}, U::UnitaryTransform{T}) where {C, T}
+    check_algebras(C)
     blocks = AffineBlock{C}[
         AffineBlock(block.structure, retag(C, block.basis), block.linear, block.shift)
             for block in U.action.blocks
@@ -400,12 +398,10 @@ function with_algebras(::Type{C}, U::UnitaryTransform{T}) where {C, T}
     )
 end
 
-function compose(
-        first::UnitaryTransform, second::UnitaryTransform, time::T,
-    ) where {T <: Union{StaticTime, DynamicTime}}
-    C = joint_algebras(first, second)
-    return compose(with_algebras(C, first), with_algebras(C, second), time)
-end
+compose(
+    first::UnitaryTransform, second::UnitaryTransform, time::T,
+) where {T <: Union{StaticTime, DynamicTime}} =
+    with_joint((a, b) -> compose(a, b, time), first, second)
 
 function compose(
         first::UnitaryTransform{<:Any, A}, second::UnitaryTransform{<:Any, A}, time::T,

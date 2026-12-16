@@ -203,6 +203,7 @@ end
 
 with_algebras(::Type{A}, X::SuperExpr{A}) where {A} = X
 function with_algebras(::Type{A}, X::SuperExpr) where {A}
+    check_algebras(A)
     formal = FormalDict{A}()
     for (t, c) in X.formal
         formal[FormalSandwich(with_algebras(A, t.left), with_algebras(A, t.right))] = c

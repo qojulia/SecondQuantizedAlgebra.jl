@@ -108,7 +108,14 @@ LindbladianBuilder{O}() where {O <: Union{QAdd, QExpr}} =
 LindbladianBuilder{QAdd}() = LindbladianBuilder{QAdd{BuiltinAlgebras}}()
 LindbladianBuilder{QExpr}() = LindbladianBuilder{QExpr{BuiltinAlgebras}}()
 
-function accumulate!(b::LindbladianBuilder{O}, L::Lindbladian{O}, scale::CNum = CNUM_ONE) where {O}
+function accumulate!(b::LindbladianBuilder{O}, L::Lindbladian, scale::CNum = CNUM_ONE) where {O}
+    if !(L isa Lindbladian{O})
+        (O <: QAdd && L isa Lindbladian{<:QAdd}) || (O <: QExpr && L isa Lindbladian{<:QExpr}) ||
+            throw(MethodError(accumulate!, (b, L, scale)))
+        A = algebras(O)
+        algebras(L) <: A || builder_algebras_error(A, algebras(L))
+        return accumulate!(b, with_algebras(A, L), scale)
+    end
     iszero(scale) && return b
     H = L.hamiltonian
     add_hamiltonian!(b.hamiltonian, isequal(scale, CNUM_ONE) ? H : scale_jump(H, scale))
@@ -318,16 +325,19 @@ See also [`dissipator`](@ref), [`hamiltonian_action`](@ref).
 liouvillian(H::Union{QField, Coefficient}, J::AbstractVector; rates = nothing) =
     hamiltonian_action(H) + channel_family(J, rates)
 
-joint_jumps(J::AbstractVector{<:Union{Op{A}, QAdd{A}, QExpr{A}}}) where {A} = (A, J)
-function joint_jumps(J::AbstractVector)
-    A = algebra_union(operand_algebras, J)
-    return A, [with_algebras(A, Jk) for Jk in J]
-end
+jumps_algebra(::AbstractVector{<:Union{Op{A}, QAdd{A}}}) where {A} = A
+jumps_algebra(J::AbstractVector) = algebra_union(operand_algebras, J)
 
 function channel_family(jumps::AbstractVector, rates)
-    A, J = joint_jumps(jumps)
+    A = jumps_algebra(jumps)
+    A === BuiltinAlgebras && return channel_family_typed(BuiltinAlgebras, jumps, rates)
+    return channel_family_typed(A, jumps, rates)
+end
+
+function channel_family_typed(::Type{A}, jumps::AbstractVector, rates) where {A}
+    check_algebras(A)
     b = LindbladianBuilder{QAdd{A}}()
-    add_channels!(b, J, rates)
+    add_channels!(b, jumps, rates)
     return finish!(b)
 end
 
@@ -361,15 +371,19 @@ add_channels!(::LindbladianBuilder, ::AbstractVector, ::Any) =
 
 liouvillian(H::Union{QField, Coefficient}) = hamiltonian_action(H)
 
-function formal_lindbladian(L::Lindbladian{QAdd{A}}) where {A}
-    chans = Dict{Channel{QExpr{A}}, CNum}()
+function map_lindbladian_terms(f::F, ::Type{P}, L::Lindbladian) where {F, P}
+    chans = Dict{Channel{P}, CNum}()
+    sizehint!(chans, length(L.channels))
     for (ch, γ) in L.channels
-        J = qexpr_from_qadd(ch.jump)
-        K = is_diagonal(ch) ? J : qexpr_from_qadd(ch.partner)
-        chans[Channel{QExpr{A}}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
+        J = f(ch.jump)
+        K = is_diagonal(ch) ? J : f(ch.partner)
+        chans[Channel{P}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
     end
-    return Lindbladian{QExpr{A}}(qexpr_from_qadd(L.hamiltonian), chans)
+    return Lindbladian{P}(f(L.hamiltonian), chans)
 end
+
+formal_lindbladian(L::Lindbladian{QAdd{A}}) where {A} =
+    map_lindbladian_terms(qexpr_from_qadd, QExpr{A}, L)
 formal_lindbladian(L::Lindbladian{<:QExpr}) = L
 
 Base.:+(a::Lindbladian{QAdd{A}}, b::Lindbladian{QAdd{A}}) where {A} = add_lindbladians(a, b)
@@ -379,13 +393,7 @@ with_algebras(::Type{A}, L::Lindbladian{<:Union{QAdd{A}, QExpr{A}}}) where {A} =
 function with_algebras(::Type{A}, L::Lindbladian{O}) where {A, O}
     check_algebras(A)
     P = O <: QAdd ? QAdd{A} : QExpr{A}
-    chans = Dict{Channel{P}, CNum}()
-    for (ch, γ) in L.channels
-        J = with_algebras(A, ch.jump)
-        K = is_diagonal(ch) ? J : with_algebras(A, ch.partner)
-        chans[Channel{P}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
-    end
-    return Lindbladian{P}(with_algebras(A, L.hamiltonian), chans)
+    return map_lindbladian_terms(x -> with_algebras(A, x), P, L)
 end
 Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QAdd}) = with_joint(+, a, b)
 Base.:+(a::Lindbladian{<:QExpr}, b::Lindbladian{<:QExpr}) = with_joint(+, a, b)

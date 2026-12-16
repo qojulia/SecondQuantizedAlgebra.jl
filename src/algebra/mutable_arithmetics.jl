@@ -89,30 +89,32 @@ function MA.operate(
     )
     isempty(a) && return init
     if init isa QAdd || init isa QSym || init isa Coefficient
-        A = init isa Coefficient ? sum_algebras(identity, a) : Union{algebras(init), sum_algebras(identity, a)}
-        return build_sum(identity, a, accumulate!(QAddBuilder(A), init))
+        A = init isa Coefficient ? sum_algebras(a) : Union{algebras(init), sum_algebras(a)}
+        return build_sum(a, accumulate!(QAddBuilder(A), init))
     end
     return mapreduce(identity, MA.add!!, a; init)
 end
 MA.promote_operation(::typeof(sum), ::Type{<:AbstractArray{QAdd{A}}}) where {A} = QAdd{A}
 MA.promote_operation(::typeof(sum), ::Type{<:AbstractArray{<:QAdd}}) = QAdd
 
-sum_algebras(::typeof(identity), ::AbstractArray{QAdd{A}}) where {A} = A
-sum_algebras(::typeof(identity), a::AbstractArray) =
-    mapreduce(operand_algebras, (x, y) -> Union{x, y}, a)
+sum_algebras(::AbstractArray{QAdd{A}}) where {A} = A
+sum_algebras(a::AbstractArray) = algebra_union(operand_algebras, a)
 
 function widen_builder(::Type{B}, b::QAddBuilder{A}) where {B, A}
     check_algebras(B)
     out = QAddBuilder(B)
+    sizehint!(out.args, length(b.args))
     for (term, c) in b.args
-        addto_key!(out.args, QTerm(Op{B}[retag(B, o) for o in term.ops], term.ne), c)
+        out.args[QTerm(retag(B, term.ops), term.ne, term.hash)] = c
     end
     append!(out.indices, b.indices)
     return out
 end
 
+Base.sum(a::AbstractArray{QAdd{A}}) where {A} =
+    isempty(a) ? zero_qadd(A) : build_sum(a, QAddBuilder(A))
 Base.sum(a::AbstractArray{<:QAdd}) =
-    isempty(a) ? zero(QAdd) : build_sum(identity, a, QAddBuilder(sum_algebras(identity, a)))
+    isempty(a) ? zero(QAdd) : build_sum(a, QAddBuilder(sum_algebras(a)))
 
 function Base.sum(f::F, a::AbstractArray{<:QAdd}) where {F}
     state = iterate(a)
@@ -139,9 +141,9 @@ function build_mapped_sum(f::F, a::AbstractArray{<:QAdd}, state, b::QAddBuilder{
     return build(b)
 end
 
-function build_sum(f::F, a::AbstractArray{<:QAdd}, b::QAddBuilder) where {F}
+function build_sum(a::AbstractArray{<:QAdd}, b::QAddBuilder)
     for x in a
-        accumulate!(b, f(x))
+        accumulate!(b, x)
     end
     return build(b)
 end

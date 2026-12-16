@@ -117,7 +117,7 @@ function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}},
     return terms
 end
 
-function to_numeric_translated(S::SuperOperator{A}, ctx::NumericContext, parameter, time_parameter, op_type) where {A}
+function to_numeric_translated(S::SuperOperator, ctx::NumericContext, parameter, time_parameter, op_type)
     S_ = apply_parameter(S, parameter)
     if !isempty(S_.indices)
         isempty(ctx.sites) && indexed_map_error()
@@ -168,10 +168,10 @@ to_numeric(S::Union{NumericMap, FormalMap}, state::QuantumState, d::AbstractDict
     to_numeric(S, numeric_basis(state), d)
 
 function to_numeric_indexed(
-        be::NumericBackend, basis, S::SuperOperator{A},
+        be::NumericBackend, basis, S::SuperOperator,
         sites::AbstractDict{Int, Vector{Int}},
         d::AbstractDict{<:QSym}, scalar_subs::AbstractDict,
-    ) where {A}
+    )
     validate_sites(be, basis, sites)
     ctx = NumericContext(be, basis, d, Dict{Int, Vector{Int}}(sites))
     return eager_superoperator(unrolled_sandwiches(S, ctx.sites, scalar_subs), ctx)
@@ -268,14 +268,15 @@ resolve_coefficient(c::CNum, sub_coef::Dict{Index, Index}, r::CoefficientRules) 
     ArgumentError("`to_numeric_master` requires a Hermitian Hamiltonian"),
 )
 
-function master_hamiltonian(H::QAdd{A}, ctx::NumericContext, r::CoefficientRules, tp) where {A}
+function master_hamiltonian(H::QAdd{A}, ctx::NumericContext, r::CoefficientRules{B}, tp) where {A, B}
+    C = Union{A, B}
     H_ = apply_parameter(H, r.parameter)
     terms = unrolled_terms(H_, ctx.sites, r.sites)
     if !isempty(tp)
         check_td_hermitian(H_, terms, ctx, tp)
         return to_numeric_td(terms, ctx, tp)
     end
-    op = static_operator(OpTerm{A}[(to_complex(c), ops) for (c, ops) in terms], ctx, EagerOperator())
+    op = static_operator(OpTerm{C}[(to_complex(c), ops) for (c, ops) in terms], ctx, EagerOperator())
     hermitian_matrix(numeric_matrix(ctx.backend, op)) || non_hermitian_error()
     return op
 end
@@ -374,9 +375,11 @@ jump_terms(u::JumpVector, basis::MonomialBasis{A}) where {A} =
 )
 
 function master_collapse_operators(
-        L::Lindbladian{QAdd{A}}, ctx::NumericContext, r::CoefficientRules, tp, tol::Real,
-    ) where {A}
-    basis = MonomialBasis(A)
+        L::Lindbladian{QAdd{A}}, ctx::NumericContext, r::CoefficientRules{B}, tp, tol::Real,
+    ) where {A, B}
+    C = Union{A, B}
+    check_algebras(C)
+    basis = MonomialBasis(C)
     Γ = Dict{Tuple{Int, Int}, ComplexF64}()
     td = Tuple{JumpVector, Complex{Num}}[]
     for (ch, γ) in channels(L)
@@ -400,7 +403,7 @@ function master_collapse_operators(
             return nothing
         end
     end
-    static_terms = Vector{OpTerm{A}}[]
+    static_terms = Vector{OpTerm{C}}[]
     for block in rate_blocks(length(basis.ops), Γ)
         append_block_terms!(static_terms, block, Γ, basis, tol)
     end

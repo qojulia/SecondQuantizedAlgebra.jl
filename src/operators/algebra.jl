@@ -61,8 +61,8 @@ algebra_id(::Type{T}) where {T <: OpAlgebra} = algebra_id(T())
     return UInt32(id)
 end
 
-OpKind(::Type{T}, role::Integer) where {T <: OpAlgebra} = OpKind(alg_id(T()), UInt8(role))
-OpKind(alg::OpAlgebra, role::Integer) = OpKind(alg_id(alg), UInt8(role))
+OpKind(::Type{T}, role::Integer) where {T <: OpAlgebra} = OpKind(T(), role)
+OpKind(alg::OpAlgebra, role::Integer) = OpKind(alg_id(alg), role)
 
 """
     adjoint_rule(alg::OpAlgebra, o::Op) -> Op
@@ -163,12 +163,7 @@ end
     return nothing
 end
 
-@inline function owns(::Type{U}, k::OpKind) where {U}
-    U isa Union && return owns(U.a, k) || owns(U.b, k)
-    M = algebra_members(U)
-    M === U || return owns(M, k)
-    return kind_algebra(k) === alg_id(U())
-end
+@inline owns(::Type{U}, k::OpKind) where {U} = has_algebra_id(U, kind_algebra(k))
 
 @inline function with_algebra(f::F, ::Type{U}, k::OpKind) where {F, U}
     if U isa Union
@@ -294,8 +289,6 @@ space_algebras(::Type{ProductSpace{T}}) where {T} = product_algebras(T)
 @inline product_algebras(::Type{T}) where {T <: Tuple} =
     Union{space_algebras(Base.tuple_type_head(T)), product_algebras(Base.tuple_type_tail(T))}
 
-retag(::Type{A}, o::Op{A}) where {A} = o
-
 @noinline narrowing_error(::Type{A}, o::Op) where {A} =
     throw(ArgumentError("the operator $o of the algebras $(algebras(o)) does not fit the algebras $A"))
 
@@ -304,7 +297,12 @@ function Base.convert(::Type{Op{A}}, o::Op) where {A}
     check_algebras(A)
     return retag(A, o)
 end
+
+retag(::Type{A}, o::Op{A}) where {A} = o
 retag(::Type{A}, o::Op) where {A} = Op{A}(o.kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+retag(::Type{A}, ops::Vector{Op{A}}) where {A} = ops
 retag(::Type{A}, ops::Vector{<:Op}) where {A} = Op{A}[retag(A, o) for o in ops]
 
+const EMPTY_BUILTIN_OPS = Op{BuiltinAlgebras}[]
+no_ops(::Type{BuiltinAlgebras}) = EMPTY_BUILTIN_OPS
 no_ops(::Type{A}) where {A} = Op{A}[]

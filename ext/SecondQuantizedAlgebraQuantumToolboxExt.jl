@@ -173,8 +173,8 @@ qtb_eager(op::QTB.QuantumObjectEvolution) =
     QTB.Qobj(SO.concretize(op.data), QTB.Operator(), op.dimensions)
 qtb_eager(op::QTB.QuantumObject) = op
 
-SQA.to_numeric_lazy(op::Op{A}, ctx::SQA.NumericContext{QuantumToolboxBackend}) where {A} =
-    SQA.to_numeric_lazy(SQA.single_qadd(SQA.CNUM_ONE, Op{A}[op]), ctx)
+SQA.to_numeric_lazy(op::Op, ctx::SQA.NumericContext{QuantumToolboxBackend}) =
+    SQA.to_numeric_lazy(SQA.to_qadd(op), ctx)
 
 function trace_product(A::SparseMatrixCSC, ρ::AbstractMatrix)
     value = 0.0im
@@ -232,9 +232,9 @@ qtb_numeric_basis(ds) = qtb_numeric_basis(Tuple(ds))
 SQA.numeric_basis(o::QTB.AbstractQuantumObject{QTB.Bra}) = qtb_numeric_basis(o.dims[2])
 SQA.numeric_basis(o::QTB.AbstractQuantumObject) = qtb_numeric_basis(o.dims[1])
 
-SQA.to_numeric(op::Op{A}, dims::QTBDims, d::AbstractDict{<:SQA.QSym} = SQA.NO_SUBS) where {A} =
+SQA.to_numeric(op::Op, dims::QTBDims, d::AbstractDict{<:SQA.QSym} = SQA.NO_SUBS) =
     SQA.static_operator(
-    SQA.single_qadd(SQA.CNUM_ONE, Op{A}[op]),
+    SQA.to_qadd(op),
     SQA.NumericContext(QuantumToolboxBackend(), dims, d),
     SQA.EagerOperator(),
 )

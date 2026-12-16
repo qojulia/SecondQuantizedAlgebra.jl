@@ -184,7 +184,7 @@ with_algebras(::Type{A}, b::JumpBasis{A}) where {A} = b
 function with_algebras(::Type{A}, b::JumpBasis) where {A}
     check_algebras(A)
     ops = QAdd{A}[with_algebras(A, o) for o in b.operators]
-    pivots = QTerm{A}[QTerm(retag(A, t.ops), copy_ne(t.ne)) for t in b.pivot_terms]
+    pivots = QTerm{A}[QTerm(retag(A, t.ops), copy_ne(t.ne), t.hash) for t in b.pivot_terms]
     return JumpBasis(ops, pivots, b.pivot_inverse)
 end
 
@@ -234,8 +234,14 @@ function basis_from_pivots(operators::Vector{QAdd{A}}, pivots::Vector{QTerm{A}})
 end
 
 function JumpBasis(operators::AbstractVector)
-    A, J = joint_jumps(operators)
-    return basis_from_operators(QAdd{A}[jump_direction(o) for o in J])
+    A = jumps_algebra(operators)
+    A === BuiltinAlgebras && return jump_basis_typed(BuiltinAlgebras, operators)
+    return jump_basis_typed(A, operators)
+end
+
+function jump_basis_typed(::Type{A}, operators::AbstractVector) where {A}
+    check_algebras(A)
+    return basis_from_operators(QAdd{A}[with_algebras(A, jump_direction(o)) for o in operators])
 end
 JumpBasis(operators::Union{QSym, QAdd}...) = JumpBasis(collect(operators))
 JumpBasis() = basis_from_operators(QAdd{BuiltinAlgebras}[])

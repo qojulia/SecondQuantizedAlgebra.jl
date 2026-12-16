@@ -52,6 +52,7 @@ function Base.show(io::IO, k::OpKind)
     return print(io, "OpKind(", repr(kind_algebra(k)), ", ", repr(kind_role(k)), ")")
 end
 Base.isless(a::OpKind, b::OpKind) = isless(a.code, b.code)
+Base.hash(k::OpKind, h::UInt) = hash(k.code, h)
 
 """
     Op{A} <: QSym
@@ -81,7 +82,7 @@ end
 
 const NOIDX_H = hash(NO_INDEX, zero(UInt))
 function Base.hash(o::Op, h::UInt)
-    h = hash(o.kind, h)
+    h = hash(o.kind.code, h)
     h = hash(o.name_id, h)
     h = hash(o.space_index, h)
     h = hash(o.l1, h)

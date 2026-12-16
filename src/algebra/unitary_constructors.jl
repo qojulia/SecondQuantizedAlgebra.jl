@@ -279,6 +279,8 @@ function Displace(x::Op{A}, p::Op{A}, dx::Real, dp::Real) where {A}
     phase_pair(x, p, "`Displace`")
     return shift_transform(Op{A}[x, p], CNum[to_cnum(dx), to_cnum(dp)])
 end
+Displace(x::Op, p::Op, dx::Real, dp::Real) =
+    with_joint((a, b) -> Displace(a, b, dx, dp), x, p)
 
 function Displace(x::Op{A}, p::Op{A}, dx::Real, dp::Real, t::Num) where {A}
     phase_pair(x, p, "`Displace`")
@@ -287,6 +289,8 @@ function Displace(x::Op{A}, p::Op{A}, dx::Real, dp::Real, t::Num) where {A}
     gauge = displacement_gauge(Op{A}[x, p], shift, CNum[dt(c, tt) for c in shift])
     return timed_transform(shift_transform(Op{A}[x, p], shift), gauge, tt)
 end
+Displace(x::Op, p::Op, dx::Real, dp::Real, t::Num) =
+    with_joint((a, b) -> Displace(a, b, dx, dp, t), x, p)
 
 function spin_generator(S::Op{A}, axis::Integer) where {A}
     (is_pauli(S) || is_spin(S)) || unitary_error(

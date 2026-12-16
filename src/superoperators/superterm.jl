@@ -30,6 +30,8 @@ struct SuperTerm{A}
         new{A}(left, right, ne, h)
 end
 
+algebras(::SuperTerm{A}) where {A} = A
+
 @inline superterm_hash(left::Vector{<:Op}, right::Vector{<:Op}, ne::Vector{NonEqualPair}) =
     hash(:SuperTerm, hash(left, hash(right, hash(ne, zero(UInt)))))
 
@@ -65,6 +67,11 @@ See also [`SuperTerm`](@ref).
 """
 superterm(left::AbstractVector{Op{A}}, right::AbstractVector{Op{A}}, ne::Vector{NonEqualPair} = EMPTY_NE) where {A} =
     SuperTerm(Op{A}[o for o in left], Op{A}[o for o in right], canonical_ne(ne))
+function superterm(left::AbstractVector{<:QSym}, right::AbstractVector{<:QSym}, ne::Vector{NonEqualPair} = EMPTY_NE)
+    A = merge_algebras(algebra_union(algebras, left), algebra_union(algebras, right))
+    check_algebras(A)
+    return SuperTerm(Op{A}[retag(A, o) for o in left], Op{A}[retag(A, o) for o in right], canonical_ne(ne))
+end
 
 function depends_on_term(c::CNum, t::SuperTerm, idx::Index)
     for op in t.right

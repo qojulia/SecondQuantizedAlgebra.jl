@@ -1,7 +1,5 @@
 using SecondQuantizedAlgebra
-import SecondQuantizedAlgebra: numeric_backend, numeric_basis, numeric_expect,
-    numeric_zero, numeric_add_term!, numeric_superoperator, numeric_superoperator_td,
-    numeric_matrix, implicit_dimensions
+import SecondQuantizedAlgebra: numeric_backend, numeric_basis
 using QuantumOpticsBase
 using Symbolics: @variables
 using LinearAlgebra: diagm, dot, kron

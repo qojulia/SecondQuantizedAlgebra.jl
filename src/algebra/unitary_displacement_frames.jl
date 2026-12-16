@@ -190,8 +190,9 @@ DisplacementFrame(modes::FockModes, H::QAdd, t::Num) =
     displacement_frame(hamiltonian_drift(fock_frame_basis(modes)..., H, CNUM_ONE), t)
 
 quadrature_frame_basis(x::Op{A}, p::Op{A}) where {A} = (phase_pair(x, p, "`DisplacementFrame`"); Op{A}[x, p])
+quadrature_frame_basis(x::Op, p::Op) = with_joint(quadrature_frame_basis, x, p)
 
-DisplacementFrame(x::Op{A}, p::Op{A}, H::QAdd) where {A} =
+DisplacementFrame(x::Op, p::Op, H::QAdd) =
     displacement_frame(hamiltonian_drift(quadrature_frame_basis(x, p), 2, H, CNUM_IM))
-DisplacementFrame(x::Op{A}, p::Op{A}, H::QAdd, t::Num) where {A} =
+DisplacementFrame(x::Op, p::Op, H::QAdd, t::Num) =
     displacement_frame(hamiltonian_drift(quadrature_frame_basis(x, p), 2, H, CNUM_IM), t)

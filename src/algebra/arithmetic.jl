@@ -119,7 +119,7 @@ function with_algebras(::Type{A}, x::QAdd) where {A}
     d = QTermDict{A}()
     sizehint!(d, length(x.arguments))
     for (t, c) in x.arguments
-        d[QTerm(retag(A, t.ops), copy_ne(t.ne))] = c
+        d[QTerm(retag(A, t.ops), copy_ne(t.ne), t.hash)] = c
     end
     return QAdd(d, copy(x.indices))
 end
@@ -132,11 +132,18 @@ function with_joint(f::F, a, b) where {F}
     return f(with_algebras(X, a), with_algebras(X, b))
 end
 
-algebra_union(f::F, xs) where {F} = mapreduce(f, (x, y) -> Union{x, y}, xs; init = BuiltinAlgebras)
+@inline merge_algebras(x::Type, y::Type) = (x === y || y <: x) ? x : Union{x, y}
 
 operand_algebras(x::QField) = algebras(x)
 operand_algebras(::Any) = BuiltinAlgebras
-pair_algebras((k, v)::Pair) = Union{operand_algebras(k), operand_algebras(v)}
+pair_algebras((k, v)::Pair) = merge_algebras(operand_algebras(k), operand_algebras(v))
+
+algebra_union(f::F, xs) where {F} = mapreduce(f, merge_algebras, xs; init = BuiltinAlgebras)
+function algebra_union(::typeof(pair_algebras), d::AbstractDict{K, V}) where {K, V}
+    isempty(d) && return BuiltinAlgebras
+    isconcretetype(K) && isconcretetype(V) && return pair_algebras(first(d))
+    return mapreduce(pair_algebras, merge_algebras, d; init = BuiltinAlgebras)
+end
 
 Base.:+(a::Union{Op, QAdd}, b::Union{Op, QAdd}) = with_joint(+, a, b)
 Base.:*(a::Union{Op, QAdd}, b::Union{Op, QAdd}) = with_joint(*, a, b)

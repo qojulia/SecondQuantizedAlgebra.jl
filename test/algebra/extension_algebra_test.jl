@@ -118,6 +118,7 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
     @testset "canonical anticommutation relations" begin
         @test iszero(c' * c' * c)
         @test iszero(c * c)
+        @test iszero(anticommutator(c, c))
         @test iszero(anticommutator(c, c') - 1)
         @test iszero(anticommutator(c, d'))
         @test iszero(anticommutator(c, d))

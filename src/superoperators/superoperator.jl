@@ -77,13 +77,22 @@ superop(args::SuperTermDict{A}, indices::Vector{Index}) where {A} =
 superop_pruned(args::SuperTermDict{A}, indices::Vector{Index}) where {A} =
     superop(args, drop_unused_indices(args, indices))
 
-pair_algebras(::Type{<:Pair{SuperTerm{A}}}) where {A} = A
+SuperOperator(pairs, indices::Vector{Index}) =
+    superop_from_eltype(eltype(pairs), pairs, indices)
 
-function SuperOperator(pairs, indices::Vector{Index})
-    out = SuperTermDict{pair_algebras(eltype(pairs))}()
+superop_from_eltype(::Type{<:Pair{SuperTerm{A}}}, pairs, indices::Vector{Index}) where {A} =
+    superop_from_pairs(A, pairs, indices)
+function superop_from_eltype(::Type, pairs, indices::Vector{Index})
+    collected = collect(pairs)
+    return superop_from_pairs(algebra_union(p -> algebras(first(p)), collected), collected, indices)
+end
+
+function superop_from_pairs(::Type{A}, pairs, indices::Vector{Index}) where {A}
+    check_algebras(A)
+    out = SuperTermDict{A}()
     for (t, c) in pairs
         cc = to_cnum(c)
-        emit_sandwich!(out, t.left, t.right, cc, t.ne, bound_indices(t, cc, indices))
+        emit_sandwich!(out, retag(A, t.left), retag(A, t.right), cc, t.ne, bound_indices(t, cc, indices))
     end
     return superop_pruned(out, copy(indices))
 end
@@ -94,7 +103,7 @@ function with_algebras(::Type{A}, S::SuperOperator) where {A}
     d = SuperTermDict{A}()
     sizehint!(d, length(S.arguments))
     for (t, c) in S.arguments
-        d[SuperTerm(retag(A, t.left), retag(A, t.right), copy_ne(t.ne))] = c
+        d[SuperTerm(retag(A, t.left), retag(A, t.right), copy_ne(t.ne), t.hash)] = c
     end
     return superop(d, copy(S.indices))
 end

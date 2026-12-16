@@ -32,10 +32,14 @@ end
     ),
 )
 
-function embedded_leaf(op::Op, slot::Int, ctx::NumericContext)
+function site_numeric_operator(be::NumericBackend, op::Op, subbasis)
     op_is_odd(op) && odd_numeric_error(op)
+    return with_algebra(alg -> numeric_operator(be, alg, op, subbasis), algebras(op), op.kind)
+end
+
+function embedded_leaf(op::Op, slot::Int, ctx::NumericContext)
     subbasis = numeric_subbasis(ctx.backend, ctx.basis, slot)
-    leaf = with_algebra(alg -> numeric_operator(ctx.backend, alg, op, subbasis), algebras(op), op.kind)
+    leaf = site_numeric_operator(ctx.backend, op, subbasis)
     return numeric_embed(ctx.backend, ctx.basis, slot, leaf)
 end
 
