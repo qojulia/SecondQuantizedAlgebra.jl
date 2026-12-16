@@ -149,8 +149,7 @@ end
 
 to_numeric_lazy(op::Op, ctx::NumericContext) =
     numeric_lazy(ctx.backend, ctx.basis, LazyTerm[(1.0 + 0.0im, NumericFactor[single_op_factor(op, ctx)])])
-to_numeric_lazy(q::QAdd, ctx::NumericContext) =
-    numeric_lazy(ctx.backend, ctx.basis, lazy_terms(op_terms(q), ctx))
+to_numeric_lazy(q::QAdd, ctx::NumericContext) = static_operator(q, ctx, identity)
 
 const TDCoeff = Union{ComplexF64, Function}
 

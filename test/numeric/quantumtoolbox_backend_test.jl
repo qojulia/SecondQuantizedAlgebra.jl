@@ -244,6 +244,12 @@ end
         @test M ≈ Href
     end
 
+    @testset "non-integer dimensions are rejected" begin
+        wrap(dims) = SecondQuantizedAlgebra.numeric_wrap(QTBB, dims, SecondQuantizedAlgebra.sparse_identity(2))
+        @test_throws ArgumentError wrap((2.0, 1.0))
+        @test_throws ArgumentError wrap([2.0, 1.0])
+    end
+
     @testset "unsupported operator role errors" begin
         # A collective transition has no single-site realisation: the 3-arg
         # `numeric_operator(::CollectiveAlgebra, op, dim)` fallback throws.

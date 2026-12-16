@@ -90,6 +90,10 @@ end
     ),
 )
 
+@noinline site_range_error(op::QSym, si::Int, v::Int, nslots::Int) = throw(
+    ArgumentError("operator $op is on site $v, but sites[$si] has $nslots"),
+)
+
 function resolve_slot(op::QSym, sites::AbstractDict{Int, Vector{Int}})
     si = Int(op.space_index)
     isempty(sites) && return si
@@ -98,9 +102,8 @@ function resolve_slot(op::QSym, sites::AbstractDict{Int, Vector{Int}})
     isempty(slots) && return si
     if has_index(op.index)
         v = index_slot(op.index)
-        if 1 <= v <= length(slots)
-            return slots[v]
-        end
+        1 <= v <= length(slots) && return slots[v]
+        iszero(v) || site_range_error(op, si, v, length(slots))
     end
     length(slots) == 1 && return slots[1]
     return unresolved_slot_error(op, si, length(slots))

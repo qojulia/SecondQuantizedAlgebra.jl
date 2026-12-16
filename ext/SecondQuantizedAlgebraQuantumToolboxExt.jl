@@ -13,6 +13,7 @@ qtb_dims(N::Integer) = Int(N)
 qtb_dims(ds::Tuple{Integer}) = Int(ds[1])
 qtb_dims(ds::Tuple{Vararg{Integer}}) = map(Int, ds)
 qtb_dims(ds::AbstractVector{<:Integer}) = length(ds) == 1 ? Int(ds[1]) : Tuple(Int.(ds))
+qtb_dims(ds::Tuple) = throw(ArgumentError("QuantumToolbox dimensions must be integers, got $ds"))
 qtb_dims(ds) = qtb_dims(Tuple(ds))
 
 super_dimensions(basis) = QTB.Dimensions(QTB.LiouvilleSpace(QTB.Dimensions(qtb_dims(basis))))
