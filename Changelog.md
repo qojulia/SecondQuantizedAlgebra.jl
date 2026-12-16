@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Custom `HilbertSpace`s and `OpAlgebra`s can opt into `fundamental_operators`/`find_operators` and `UnitaryTransform`/`RotatingFrame` via `fundamental_operators(h; names)` and `generator_basis(alg, o)`.
 - `sorted_arguments` is now marked `@public`.
 
+### Fixed
+
+- `liouvillian(H, J)` now accepts operator functions such as `cos(φ)` in the jump vector, including alongside polynomial jumps.
+
 ### Changed (breaking)
 
 - The QuantumToolbox extension now supports the 0.52 series; older releases are no longer supported.
