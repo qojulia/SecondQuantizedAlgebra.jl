@@ -1,5 +1,3 @@
-# Built-in single-site sparse leaf matrices and backend-neutral sparse assembly.
-
 const SparseMat = SparseMatrixCSC{ComplexF64, Int}
 const NumericFactor = Tuple{Int, SparseMat}
 const LazyTerm = Tuple{ComplexF64, Vector{NumericFactor}}
@@ -81,8 +79,6 @@ function sparse_offdiag(dim::Int, up_fn::F1, dn_fn::F2) where {F1, F2}
     end
     return SparseMatrixCSC(dim, dim, colptr, rowval, nzval)
 end
-
-# Canonical 3-arg `numeric_operator(alg, op, dim)` for all built-in algebras.
 
 function numeric_operator(::FockAlgebra, op::Op, dim::Int)
     dim >= 1 || dim_error("Fock", dim)
@@ -184,8 +180,6 @@ end
 numeric_operator(::CollectiveAlgebra, ::Op, dim::Int) = collective_dim_error(dim)
 numeric_operator(alg::OpAlgebra, op::Op, ::Int) = missing_numeric_op_error(alg, op)
 
-# Type-stable subbasis access (unrolls heterogeneous tuples like `CompositeBasis.bases`).
-
 @inline subbasis_count(be::NumericBackend, basis) = length(numeric_subbases(be, basis))
 
 @inline subbasis_dims(be::NumericBackend, basis) = extract_subbasis_dims(be, numeric_subbases(be, basis))
@@ -222,8 +216,6 @@ end
     return f(subs[slot])
 end
 
-# Direct CSC embedding of `kron(I_left, kron(m, I_right))`.
-
 function prod_range(dims, lo::Int, hi::Int)
     p = 1
     for k in lo:hi
@@ -232,6 +224,11 @@ function prod_range(dims, lo::Int, hi::Int)
     return p
 end
 
+"""
+    embed_identity(left, m, right) -> SparseMat
+
+`kron(I_left, kron(m, I_right))`, built directly in CSC form.
+"""
 function embed_identity(left::Int, m::SparseMat, right::Int)
     (left == 1 && right == 1) && return m
     dm = size(m, 1)
@@ -277,32 +274,38 @@ function embed_sparse(::ReverseKron, dims, slot::Int, m::SparseMat)
     return embed_identity(prod_range(dims, slot + 1, n), m, prod_range(dims, 1, slot - 1))
 end
 
-function find_slot_matrix(factors::Vector{NumericFactor}, slot::Int)
-    for (s, m) in factors
-        s == slot && return m
+function factor_position(factors::Vector{NumericFactor}, slot::Int)
+    for k in eachindex(factors)
+        factors[k][1] == slot && return k
     end
-    return nothing
+    return 0
 end
 
 @inline kron_slots(::ForwardKron, n::Int) = 1:n
 @inline kron_slots(::ReverseKron, n::Int) = n:-1:1
 
-# Direct Kronecker product when a term has purely local factors on distinct slots,
-# collapsing contiguous identity runs into `embed_identity`.
+"""
+    kron_distinct_slots(order, dims, factors) -> SparseMat
+
+Kronecker product of a non-empty list of local factors on distinct slots, with each run of
+identities collapsed into one `embed_identity` call.
+"""
 function kron_distinct_slots(order::O, dims, factors::Vector{NumericFactor}) where {O <: Union{ForwardKron, ReverseKron}}
-    acc = nothing
+    acc = factors[1][2]
+    started = false
     id_run = 1
     for s in kron_slots(order, length(dims))
-        m = find_slot_matrix(factors, s)
-        if m === nothing
+        k = factor_position(factors, s)
+        if k == 0
             id_run *= dims[s]
         else
+            m = factors[k][2]
             piece = id_run == 1 ? m : embed_identity(id_run, m, 1)
-            acc = acc === nothing ? piece : kron(acc, piece)
+            acc = started ? kron(acc, piece) : piece
+            started = true
             id_run = 1
         end
     end
-    acc === nothing && return sparse_identity(id_run)
     return id_run == 1 ? acc : embed_identity(1, acc, id_run)
 end
 

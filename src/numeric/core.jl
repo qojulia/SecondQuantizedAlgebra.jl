@@ -27,13 +27,6 @@ NumericContext(be::NumericBackend, basis, op_subs::AbstractDict = NO_SUBS) =
     ),
 )
 
-@noinline td_unsupported_error(be::NumericBackend) = throw(
-    ArgumentError(
-        "time-dependent operators are not supported by $(typeof(be)); " *
-            "implement `numeric_time_dependent` or use `QuantumToolboxBackend()`",
-    ),
-)
-
 @noinline sub_size_error(op::Op, sz::Tuple{Int, Int}, n::Int) = throw(
     DimensionMismatch(
         "operator substitution for `$op` has size $sz, expected ($n, $n) for the full basis",
@@ -49,16 +42,22 @@ function local_leaf_matrix(op::Op, slot::Int, ctx::NumericContext)
     end
 end
 
-@inline sub_matrix(::NumericContext{<:NumericBackend, <:Any, Dict{QSym, Union{}}}, ::Op) = nothing
-@inline sub_matrix(ctx::NumericContext, op::Op) = get(ctx.op_subs, op, nothing)
+@inline is_substituted(::NumericContext{<:NumericBackend, <:Any, Dict{QSym, Union{}}}, ::Op) = false
+@inline is_substituted(ctx::NumericContext, op::Op) = haskey(ctx.op_subs, op)
 
-@inline fetch_leaf_matrix(op::Op, slot::Int, ctx::NumericContext, ::Nothing) =
+struct NoLeafCache end
+
+@inline fetch_leaf_matrix(op::Op, slot::Int, ctx::NumericContext, ::NoLeafCache) =
     local_leaf_matrix(op, slot, ctx)
 @inline fetch_leaf_matrix(op::Op, slot::Int, ctx::NumericContext, cache::Dict) =
     get!(() -> local_leaf_matrix(op, slot, ctx), cache, (op, slot))
 
-# Scan backwards to the last full-space substitution barrier (`slot == 0`): distinct local
-# slots commute, so non-adjacent factors on the same slot can contract locally.
+"""
+    find_local_slot(factors, slot) -> Int
+
+Position of the last factor on `slot` that a new factor can contract with, or `0`. Distinct
+local slots commute, so the scan only stops at a full-space substitution (`slot == 0`).
+"""
 function find_local_slot(factors::Vector{NumericFactor}, slot::Int)
     for k in length(factors):-1:1
         sk = factors[k][1]
@@ -68,13 +67,12 @@ function find_local_slot(factors::Vector{NumericFactor}, slot::Int)
     return 0
 end
 
-function contract_local_factors(ops::Vector{Op{A}}, ctx::NumericContext, cache = nothing) where {A}
+function contract_local_factors(ops::Vector{Op{A}}, ctx::NumericContext, cache = NoLeafCache()) where {A}
     factors = NumericFactor[]
     sizehint!(factors, length(ops))
     for op in ops
-        sub = sub_matrix(ctx, op)
-        if sub !== nothing
-            push!(factors, (0, sub))
+        if is_substituted(ctx, op)
+            push!(factors, (0, ctx.op_subs[op]))
         else
             slot = resolve_slot(op, ctx.sites)
             m = fetch_leaf_matrix(op, slot, ctx, cache)
@@ -101,15 +99,13 @@ function lazy_terms(terms::Vector{OpTerm{A}}, ctx::NumericContext) where {A}
 end
 
 function single_op_factor(op::Op, ctx::NumericContext)
-    sub = sub_matrix(ctx, op)
-    sub !== nothing && return (0, sub)
+    is_substituted(ctx, op) && return (0, ctx.op_subs[op])
     slot = resolve_slot(op, ctx.sites)
     return (slot, local_leaf_matrix(op, slot, ctx))
 end
 
 function single_op_sparse_dims(op::Op, ctx::NumericContext, dims)
-    sub = sub_matrix(ctx, op)
-    sub !== nothing && return sub
+    is_substituted(ctx, op) && return ctx.op_subs[op]
     slot = resolve_slot(op, ctx.sites)
     m = local_leaf_matrix(op, slot, ctx)
     return embed_sparse(numeric_kron_order(ctx.backend), dims, slot, m)
@@ -130,7 +126,7 @@ function assemble_op_terms_sparse(terms::Vector{OpTerm{A}}, ctx::NumericContext)
             m = single_op_sparse_dims(ops[1], ctx, dims)
             return isone(c) ? m : c * m
         end
-        cache = length(ops) <= 2 ? nothing : Dict{Tuple{Op{A}, Int}, SparseMat}()
+        cache = length(ops) <= 2 ? NoLeafCache() : Dict{Tuple{Op{A}, Int}, SparseMat}()
         m = term_sparse_matrix(contract_local_factors(ops, ctx, cache), ctx.backend, dims)
         return isone(c) ? m : c * m
     end
@@ -144,11 +140,8 @@ function assemble_op_terms_sparse(terms::Vector{OpTerm{A}}, ctx::NumericContext)
     return sparse(rows, cols, vals, N, N)
 end
 
-function materialize_lazy(lterms::Vector{LazyTerm}, ctx::NumericContext)
-    lazy = numeric_lazy(ctx.backend, ctx.basis, lterms)
-    lazy === nothing || return lazy
-    return numeric_wrap(ctx.backend, ctx.basis, assemble_sparse(ctx.backend, ctx.basis, lterms))
-end
+materialize_lazy(lterms::Vector{LazyTerm}, ctx::NumericContext) =
+    numeric_lazy(ctx.backend, ctx.basis, lterms)
 
 function static_operator(terms::Vector{OpTerm{A}}, ctx::NumericContext, op_type) where {A}
     op_type === identity && return materialize_lazy(lazy_terms(terms, ctx), ctx)
@@ -184,12 +177,6 @@ function td_coeff(c::Complex{Num}, basevars::Vector{Num}, @nospecialize(valuefun
     return at_time((t, vals) -> pref(vals...), valuefuncs, p_aware)
 end
 
-function wrap_time_dependent(be::NumericBackend, basis, coeffs::Vector{TDCoeff}, ops::Vector)
-    res = numeric_time_dependent(be, basis, coeffs, ops)
-    res === nothing && td_unsupported_error(be)
-    return res
-end
-
 function td_terms_sparse(terms::Vector{CoeffTerm{A}}, ctx::NumericContext, time_parameter) where {A}
     basevars, valuefuncs, p_aware = time_basis(time_parameter)
     cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
@@ -215,7 +202,7 @@ to_numeric_td(q::QAdd, ctx::NumericContext, time_parameter) =
 function to_numeric_td(terms::Vector{CoeffTerm{A}}, ctx::NumericContext, time_parameter) where {A}
     coeffs, mats, _ = td_terms_sparse(terms, ctx, time_parameter)
     wrapped = [numeric_wrap(ctx.backend, ctx.basis, m) for m in mats]
-    return wrap_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
+    return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
 end
 
 numeric_operator_dict(::NumericBackend, ::Any, operators::Dict{QSym, Union{}}, ::Bool) = operators

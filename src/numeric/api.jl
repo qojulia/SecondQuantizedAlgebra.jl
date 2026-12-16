@@ -79,7 +79,6 @@ function to_numeric(
     )
 end
 
-# Zero-kwarg fast paths for QuantumInterface bases (resolves backend via `numeric_backend`).
 function to_numeric(op::Op, b::Basis)
     be = numeric_backend(b)
     return numeric_wrap(be, b, single_op_sparse(op, NumericContext(be, b, NO_SUBS)))
@@ -180,7 +179,6 @@ function to_numeric(
     )
 end
 
-# Disambiguate `(Any, HilbertSpace, Any)` against positional operator/sites dicts.
 to_numeric(op, ::HilbertSpace, ::AbstractDict{<:QSym}; kwargs...) = throw(
     ArgumentError("pass dimensions before `operators`, or use `to_numeric(op, h, dims; operators = ...)`"),
 )

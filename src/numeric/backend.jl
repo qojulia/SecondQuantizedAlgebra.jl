@@ -220,12 +220,13 @@ left-to-right matrix-product order and each factor is
 `(slot::Int, mat::SparseMatrixCSC{ComplexF64, Int})`: `slot > 0` is a local matrix on
 subsystem `slot` (with same-slot factors between full-space replacements already
 contracted) and `slot == 0` is a full-space replacement matrix on `basis`. An empty
-`factors` vector represents the identity on `basis`. Defaults to `nothing`, which falls
-back to eager [`numeric_wrap`](@ref).
+`factors` vector represents the identity on `basis`. Defaults to the eager
+[`numeric_wrap`](@ref) of the assembled sum.
 
 See also [`numeric_wrap`](@ref), [`numeric_expect`](@ref).
 """
-numeric_lazy(::NumericBackend, basis, terms) = nothing
+numeric_lazy(be::NumericBackend, basis, terms) =
+    numeric_wrap(be, basis, assemble_sparse(be, basis, terms))
 
 """
     numeric_time_dependent(be::NumericBackend, basis, coeffs, ops)
@@ -236,13 +237,20 @@ is a `ComplexF64` or a closure, with all closures in a single call sharing one a
 `t -> value` or `(p, t) -> value`). Each entry of `ops` is already wrapped via
 [`numeric_wrap`](@ref) or [`numeric_wrap_superoperator`](@ref); a backend supporting only
 time-dependent operators can dispatch `ops` on its operator vector type so superoperators
-fall back to the default `nothing`.
+fall back to the default.
 
-Defaults to `nothing`, which causes conversion to throw an `ArgumentError`.
+Defaults to throwing an `ArgumentError`.
 
 See also [`numeric_scaled_td`](@ref), [`numeric_wrap`](@ref), [`numeric_wrap_superoperator`](@ref).
 """
-numeric_time_dependent(::NumericBackend, basis, coeffs, ops) = nothing
+numeric_time_dependent(be::NumericBackend, basis, coeffs, ops) = td_unsupported_error(be)
+
+@noinline td_unsupported_error(be::NumericBackend) = throw(
+    ArgumentError(
+        "these time-dependent operators or superoperators are not supported by $(typeof(be)); " *
+            "implement `numeric_time_dependent` or use `QuantumToolboxBackend()`",
+    ),
+)
 
 """
     numeric_scaled_td(be::NumericBackend, op, f)
@@ -252,11 +260,18 @@ amplitude `f`.
 
 `op` is already wrapped via [`numeric_wrap`](@ref), and `f` returns the real amplitude `√γ`
 (`t -> value` or `(p, t) -> value`) for time-dependent collapse operators in
-[`to_numeric_master`](@ref). Defaults to `nothing`, which throws an `ArgumentError`.
+[`to_numeric_master`](@ref). Defaults to throwing an `ArgumentError`.
 
 See also [`numeric_time_dependent`](@ref), [`to_numeric_master`](@ref).
 """
-numeric_scaled_td(::NumericBackend, op, f) = nothing
+numeric_scaled_td(be::NumericBackend, op, f) = td_collapse_unsupported_error(be)
+
+@noinline td_collapse_unsupported_error(be::NumericBackend) = throw(
+    ArgumentError(
+        "time-dependent collapse operators are not supported by $(typeof(be)); " *
+            "implement `numeric_scaled_td` or use `QuantumToolboxBackend()`",
+    ),
+)
 
 """
     numeric_backend(target) -> NumericBackend
@@ -296,7 +311,6 @@ numeric_expect(::NumericBackend, numop::AbstractMatrix, state::AbstractVector{<:
 numeric_expect(be::NumericBackend, numop, states::AbstractVector) =
     ComplexF64[numeric_expect(be, numop, s) for s in states]
 
-# Internal sentinel for default eager `op_type`.
 struct EagerOperator end
 
 auto_time_parameters(::NumericBackend) = false

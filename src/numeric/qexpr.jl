@@ -30,7 +30,7 @@ function formal_td_operator(terms::Vector{Tuple{CNum, SparseMat}}, ctx::NumericC
     basevars, valuefuncs, p_aware = time_basis(time_parameter)
     coeffs = TDCoeff[td_coeff(to_num(c), basevars, valuefuncs, p_aware) for (c, _) in terms]
     ops = [numeric_wrap(ctx.backend, ctx.basis, mat) for (_, mat) in terms]
-    return wrap_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
+    return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
 end
 
 function formal_td_terms(q::QAdd{A}, ctx::NumericContext, rules::SubstitutionRules) where {A}
@@ -71,7 +71,6 @@ function formal_td_terms(q::QExpr, ctx::NumericContext, rules::SubstitutionRules
             end
         end
     else
-        # Only coefficients outside matrix functions may vary during a solve.
         arg_mat = formal_numeric_argument(only(q.args), ctx, rules)
         push!(result, (q.coeff, formal_function(q.kind, arg_mat)))
     end

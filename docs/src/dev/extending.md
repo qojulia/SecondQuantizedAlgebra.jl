@@ -161,15 +161,15 @@ a = Destroy(h, :a, 1)
 size(to_numeric(a' * a + σx, h, (2, 2); backend = RawMatrixBackend()))
 ```
 
-It is used as `to_numeric(H, h, dims; backend = RawMatrixBackend())`; only the two bundled backends are found automatically. Optional capabilities use defaults or return `nothing` so backends only define what they support:
+It is used as `to_numeric(H, h, dims; backend = RawMatrixBackend())`; only the two bundled backends are found automatically. Optional capabilities have defaults, so backends only define what they support:
 
 | Feature | Additional methods |
 | :-- | :-- |
 | custom operator or superoperator wrapper type | [`numeric_wrap`](@ref), [`numeric_wrap_superoperator`](@ref), [`numeric_matrix`](@ref) |
 | tensor-product ordering (defaults to [`ForwardKron`](@ref)`()`) | [`numeric_kron_order`](@ref)`(be) = ReverseKron()` |
-| lazy representation for `op_type = identity` and `numeric_average` | [`numeric_lazy`](@ref)`(be, basis, terms)` (defaults to `nothing`, falling back to eager `numeric_wrap`) |
-| native time-dependent operators and superoperators | [`numeric_time_dependent`](@ref)`(be, basis, coeffs, ops)` (defaults to `nothing`, throwing `ArgumentError`) |
-| time-dependent collapse operators in `to_numeric_master` | [`numeric_scaled_td`](@ref)`(be, op, f)` (defaults to `nothing`, throwing `ArgumentError`) |
+| lazy representation for `op_type = identity` and `numeric_average` | [`numeric_lazy`](@ref)`(be, basis, terms)` (defaults to eager `numeric_wrap`) |
+| native time-dependent operators and superoperators | [`numeric_time_dependent`](@ref)`(be, basis, coeffs, ops)` (throws an `ArgumentError` by default) |
+| time-dependent collapse operators in `to_numeric_master` | [`numeric_scaled_td`](@ref)`(be, op, f)` (throws an `ArgumentError` by default) |
 | special subbases (e.g. `ManyBodyBasis`, offset `FockBasis`) | 4-argument [`numeric_operator`](@ref)`(be, alg, op, subbasis)` |
 | conversion with a state or basis in place of `(h, dims)` | [`numeric_backend`](@ref)`(target)`, [`numeric_basis`](@ref)`(target)` |
 | custom state types in `numeric_average` and `expect` | [`numeric_expect`](@ref)`(be, numop, state)` |

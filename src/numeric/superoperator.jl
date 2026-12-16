@@ -24,20 +24,6 @@ const FormalMap = Union{SuperExpr, Lindbladian{<:QExpr}}
     ),
 )
 
-@noinline td_superoperator_unsupported_error(be::NumericBackend) = throw(
-    ArgumentError(
-        "time-dependent superoperators are not supported by $(typeof(be)); " *
-            "use `QuantumToolboxBackend()` or implement `numeric_time_dependent` for superoperators",
-    ),
-)
-
-@noinline td_collapse_unsupported_error(be::NumericBackend) = throw(
-    ArgumentError(
-        "time-dependent collapse operators are not supported by $(typeof(be)); " *
-            "implement `numeric_scaled_td` or use `QuantumToolboxBackend()`",
-    ),
-)
-
 const SideKey{A} = Tuple{Vector{Op{A}}, Vector{Int}}
 const EMPTY_SLOTS = Int[]
 side_key(ops::Vector{Op{A}}, ctx::NumericContext) where {A} =
@@ -133,9 +119,7 @@ function to_numeric_td(S::SuperOperator{A}, ctx::NumericContext, time_parameter)
         push!(mats, sparse_identity(n^2))
     end
     ops = [numeric_wrap_superoperator(ctx.backend, ctx.basis, m) for m in mats]
-    res = numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
-    res === nothing && td_superoperator_unsupported_error(ctx.backend)
-    return res
+    return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
 end
 
 numeric_average_impl(::Union{NumericMap, FormalMap}, ::Any, ::AbstractDict{<:QSym}) = map_average_error()
@@ -230,7 +214,7 @@ function master_hamiltonian(H::QAdd{A}, ctx::NumericContext, r::CoefficientRules
         coeffs, mats, p_aware = td_terms_sparse(terms, ctx, tp)
         check_td_hermitian(H_, coeffs, mats, p_aware)
         wrapped = [numeric_wrap(ctx.backend, ctx.basis, m) for m in mats]
-        return wrap_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
+        return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
     end
     mat = assemble_op_terms_sparse(OpTerm{C}[(to_complex(c), ops) for (c, ops) in terms], ctx)
     hermitian_matrix(mat) || non_hermitian_error()
@@ -438,7 +422,5 @@ function td_collapse(terms::Vector{<:OpTerm}, rate::Complex{Num}, ctx::NumericCo
     f = compile_coeff(rate, basevars...)
     g = at_time((t, vals) -> collapse_amplitude(f(vals...), t), valuefuncs, p_aware)
     p_aware || foreach(g, HERMITIAN_SAMPLE_TIMES)
-    res = numeric_scaled_td(ctx.backend, op, g)
-    res === nothing && td_collapse_unsupported_error(ctx.backend)
-    return res
+    return numeric_scaled_td(ctx.backend, op, g)
 end

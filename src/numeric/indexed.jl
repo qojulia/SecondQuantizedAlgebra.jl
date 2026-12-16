@@ -93,8 +93,9 @@ end
 function resolve_slot(op::QSym, sites::AbstractDict{Int, Vector{Int}})
     si = Int(op.space_index)
     isempty(sites) && return si
-    slots = get(sites, si, nothing)
-    (slots === nothing || isempty(slots)) && return si
+    haskey(sites, si) || return si
+    slots = sites[si]
+    isempty(slots) && return si
     if has_index(op.index)
         v = index_slot(op.index)
         if 1 <= v <= length(slots)
@@ -119,7 +120,12 @@ function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_
     return NumericContext(ctx.backend, ctx.basis, ctx.op_subs, Dict(1 => collect(1:n)))
 end
 
-# Bounded-buffer COO flush: keeps streaming memory bounded while avoiding O(K²) CSC reallocations.
+"""
+    streamed_sum_sparse_validated(q, ctx, rules) -> SparseMat
+
+Sparse matrix of an indexed sum, written out term by term. Triplets are flushed into the
+accumulator in bounded batches, which caps memory without a sparse addition per term.
+"""
 function streamed_sum_sparse_validated(q::QAdd, ctx::NumericContext, rules::SplitScalarRules)
     dims = subbasis_dims(ctx.backend, ctx.basis)
     N = prod_range(dims, 1, length(dims))
