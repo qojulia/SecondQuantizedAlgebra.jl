@@ -21,16 +21,23 @@ function operator_affine_structure(o::Op)
     is_phase_space(o) && return AFFINE_SYMPLECTIC_PHASE_SPACE
     (is_pauli(o) || is_spin(o)) && return AFFINE_ORTHOGONAL
     is_transition(o) && return AFFINE_UNITARY_LINEAR
-    isempty(site_generators(o)) && return AFFINE_NONE
+    is_collective_transition(o) && return AFFINE_NONE
+    with_algebra(alg -> isempty(generator_basis(alg, o)), algebras(o), o.kind) && return AFFINE_NONE
     return AFFINE_UNITARY_LINEAR
 end
 
-function infer_affine_structure(basis::Vector{<:Op})
+function common_affine_structure(basis::Vector{<:Op})
     n = length(basis)
     n > 0 || unitary_error("an affine action needs at least one generator")
     structure = operator_affine_structure(first(basis))
-    (structure !== AFFINE_NONE && all(o -> operator_affine_structure(o) === structure, basis)) ||
+    (structure !== AFFINE_NONE && all(o -> operator_affine_structure(o) === structure, Iterators.drop(basis, 1))) ||
         unitary_error("no single exact affine structure is registered for the supplied generator basis")
+    return structure
+end
+
+function infer_affine_structure(basis::Vector{<:Op})
+    structure = common_affine_structure(basis)
+    n = length(basis)
     half = n ÷ 2
     if structure === AFFINE_BOSONIC_NAMBU
         iseven(n) || unitary_error("a bosonic Nambu basis needs an even number of generators")

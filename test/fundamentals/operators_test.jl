@@ -9,6 +9,8 @@ import SecondQuantizedAlgebra: OP_DESTROY, OP_PAULI, OP_TRANSITION, rename, set_
         hf = FockSpace(:cavity)
         fock = fundamental_operators(hf)
         @test fock == [Destroy(hf, :a)]
+        @test fundamental_operators(hf; names = [:b, :c]) == [Destroy(hf, :b)]
+        @test fundamental_operators(hf, 2; names = [:b, :c]) == [set_acts_on(Destroy(hf, :c), 2)]
         @test is_destroy(only(fock))
         @test acts_on(only(fock)) == [1]
 
@@ -37,6 +39,8 @@ import SecondQuantizedAlgebra: OP_DESTROY, OP_PAULI, OP_TRANSITION, rename, set_
         @test length(fundamental_operators(h)) == 3
         @test acts_on.(fundamental_operators(h)) == [[1], [2], [2]]
 
+        @test_throws ArgumentError fundamental_operators(h; names = [:b])
+        @test_throws ArgumentError fundamental_operators(h; names = [:b, :τ, :c])
         named = fundamental_operators(h; names = [:b, :τ])
         @test operator_name.(named) == [:b, :τ, :τ]
 

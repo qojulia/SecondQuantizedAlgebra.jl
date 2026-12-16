@@ -6,8 +6,9 @@ for multiplying and adjoining them.
 
 An algebra is a singleton subtype of `OpAlgebra`; its kinds are built with
 `OpKind(MyAlgebra, role)`. Its rules are methods of [`product_rule`](@ref),
-[`adjoint_rule`](@ref), [`is_odd`](@ref), [`named_sites`](@ref), [`show_rule`](@ref) and
-[`latex_rule`](@ref); each has a default, so an algebra defines only the rules that differ.
+[`adjoint_rule`](@ref), [`is_odd`](@ref), [`named_sites`](@ref), [`show_rule`](@ref),
+[`latex_rule`](@ref) and [`generator_basis`](@ref). Each has a default, so an algebra defines
+only the rules that differ.
 Two operators interact through these rules only when they belong to the same algebra and
 provably act on the same site. Operators on different sites commute, or anticommute when
 both are odd.
@@ -137,8 +138,9 @@ latex_rule(::OpAlgebra, ::Op, name::String, suffix::String) = "$(name)$(suffix)"
 Closed set of elementary operators on the same site as `o` for exact [`UnitaryTransform`](@ref)
 and [`RotatingFrame`](@ref) actions. Defaults to an empty vector.
 
-Return all site operators that close under `[G, ⋅]` with the Hermitian generators of `alg`
-(for example `[c, c']` for a fermion mode). The adjoint flow `i [G, ⋅]` must be
+Return the elementary operators on this site, for example `[c, c']` for a fermion mode.
+For each basis operator `X`, the commutator `[G, X]` must be a linear combination of
+the basis operators across the sites in `G`. The adjoint flow `i [G, ⋅]` must be
 skew-Hermitian in this basis so its exponential is unitary.
 
 See also [`OpAlgebra`](@ref), [`UnitaryTransform`](@ref).
@@ -317,6 +319,4 @@ retag(::Type{A}, o::Op) where {A} = Op{A}(o.kind, o.name_id, o.space_index, o.in
 retag(::Type{A}, ops::Vector{Op{A}}) where {A} = ops
 retag(::Type{A}, ops::Vector{<:Op}) where {A} = Op{A}[retag(A, o) for o in ops]
 
-const EMPTY_BUILTIN_OPS = Op{BuiltinAlgebras}[]
-no_ops(::Type{BuiltinAlgebras}) = EMPTY_BUILTIN_OPS
 no_ops(::Type{A}) where {A} = Op{A}[]

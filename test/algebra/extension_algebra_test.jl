@@ -58,12 +58,6 @@ SQA.generator_basis(::MajoranaAlgebra, o::Op) = [o]
 struct NonUnitaryAlgebra <: OpAlgebra end
 const NU_DESTROY = OpKind(NonUnitaryAlgebra, 0)
 const NU_CREATE = OpKind(NonUnitaryAlgebra, 1)
-struct NonUnitarySpace <: HilbertSpace
-    name::Symbol
-end
-SQA.space_algebra(::Type{NonUnitarySpace}) = NonUnitaryAlgebra
-NUDestroy(h::HilbertSpace, name::Symbol, aon::Int = 0) =
-    Op(NonUnitarySpace, h, NU_DESTROY, name, aon)
 SQA.adjoint_rule(::NonUnitaryAlgebra, o::Op) =
     SQA.with_kind(o, optype(o) === NU_DESTROY ? NU_CREATE : NU_DESTROY)
 SQA.product_rule(::NonUnitaryAlgebra, a::Op, b::Op) =
@@ -105,6 +99,7 @@ abstract type AbstractEvenSpace <: HilbertSpace end
 struct ForeignRuleAlgebra <: OpAlgebra end
 const FR_KIND = OpKind(ForeignRuleAlgebra, 0)
 const ForeignRuleAlgebras = Union{BuiltinAlgebras, ForeignRuleAlgebra}
+SQA.generator_basis(::ForeignRuleAlgebra, o::Op) = [SQA.set_acts_on(o, 1)]
 SQA.product_rule(::ForeignRuleAlgebra, ::Op, ::Op) =
     SQA.contract(Op{FermionAlgebras}(F_DESTROY, :leak, 1))
 
@@ -425,6 +420,10 @@ SQA.numeric_operator(::HermitianAlgebra, ::Op, dim::Int) =
         f1, f2 = FDestroy(h_pair, :a, 1), FDestroy(h_pair, :b, 2)
         @test fundamental_operators(h_pair; names = [:a, :b]) == [f1, f2]
         @test Set(operator_name.(find_operators(h_pair, 1))) == Set([:a, :b])
+        moments = find_operators(h_pair, 2)
+        @test length(moments) == 6
+        pair = f1 * f2
+        @test count(in((pair, -pair, pair', -pair')), moments) == 1
 
         h_mix = FockSpace(:cavity) ⊗ FermionSpace(:f)
         am = Destroy(h_mix, :a, 1)
@@ -466,23 +465,27 @@ SQA.numeric_operator(::HermitianAlgebra, ::Op, dim::Int) =
         hm = MajoranaSpace(:m)
         γ1 = Majorana(hm, :γ1)
         γ2 = Majorana(hm, :γ2)
+        @test_throws "odd fermion parity" UnitaryTransform(γ1, θ)
         Umaj = UnitaryTransform(im * g * γ1 * γ2 / 2, θ)
         @test iszero(simplify(conjugate(γ1, Umaj) - (cos(g * θ) * γ1 + sin(g * θ) * γ2)))
         @test iszero(simplify(conjugate(conjugate(γ1, Umaj), inv(Umaj)) - γ1))
 
-        # Two-mode fermionic hopping (cross-site odd commutator Leibniz terms)
         Uhop = UnitaryTransform(c' * d + d' * c, θ)
         @test iszero(simplify(conjugate(c, Uhop) - (cos(θ) * c - im * sin(θ) * d)))
         @test iszero(simplify(conjugate(conjugate(c, Uhop), inv(Uhop)) - c))
 
-        # Non-skew-Hermitian flow on a custom algebra is rejected rather than producing a wrong inverse
-        nu = NUDestroy(NonUnitarySpace(:nu), :u)
-        @test_throws ArgumentError UnitaryTransform(nu * nu + nu' * nu', θ)
+        misplaced = Op{ForeignRuleAlgebras}(FR_KIND, :u, 2)
+        @test_throws "same site" UnitaryTransform(misplaced, θ)
+
+        nu = Op{Union{BuiltinAlgebras, NonUnitaryAlgebra}}(NU_DESTROY, :u, 1)
+        @test_throws "not skew-Hermitian" UnitaryTransform(nu * nu + nu' * nu', θ)
     end
 
-    @testset "public API visibility" begin
-        @test Base.ispublic(SecondQuantizedAlgebra, :sorted_arguments)
-        @test Base.ispublic(SecondQuantizedAlgebra, :generator_basis)
+    if isdefined(Base, :ispublic)
+        @testset "public API visibility" begin
+            @test Base.ispublic(SecondQuantizedAlgebra, :sorted_arguments)
+            @test Base.ispublic(SecondQuantizedAlgebra, :generator_basis)
+        end
     end
 
     @testset "presentation" begin

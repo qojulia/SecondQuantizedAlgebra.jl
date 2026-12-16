@@ -29,8 +29,11 @@ function closed_adjoint_basis(G::QAdd{A}) where {A}
         isempty(term.ne) || unitary_error(
             "`UnitaryTransform(G, θ)` does not support constrained generator terms",
         )
+        term_is_odd(term.ops) && unitary_error(
+            "`UnitaryTransform(G, θ)` cannot represent terms with odd fermion parity on uncovered sites",
+        )
         for operator in term.ops
-            push!(get!(by_site, site_key(operator), Op{A}[]), operator)
+            push!(get!(Vector{Op{A}}, by_site, site_key(operator)), operator)
         end
     end
     isempty(by_site) && unitary_error(
@@ -38,7 +41,7 @@ function closed_adjoint_basis(G::QAdd{A}) where {A}
     )
 
     raw = Op{A}[]
-    for operators in values(by_site)
+    for (site, operators) in by_site
         first_operator = first(operators)
         local_basis = if is_phase_space(first_operator)
             phase_space_site_basis(operators)
@@ -48,12 +51,13 @@ function closed_adjoint_basis(G::QAdd{A}) where {A}
         isempty(local_basis) && unitary_error(
             "no finite exact generator basis is registered for `$first_operator`",
         )
+        all(o -> site_key(o) == site, local_basis) || unitary_error(
+            "`generator_basis` must return operators on the same site as `$first_operator`",
+        )
         append!(raw, local_basis)
     end
 
-    leading = operator_affine_structure(first(raw))
-    shared = all(o -> operator_affine_structure(o) === leading, raw)
-    return canonical_block_basis(shared ? leading : AFFINE_NONE, raw)
+    return canonical_block_basis(common_affine_structure(raw), raw)
 end
 
 function add_adjoint_entry!(
@@ -80,19 +84,35 @@ function affine_commutator_data(G::QAdd{A}, basis::Vector{Op{A}}) where {A}
     end
     all_rows = collect(1:n)
     indexed = any(generator -> has_index(generator.index), basis)
-    has_odd_basis = any(op_is_odd, basis)
+    term_rows = Int[]
     no_rows = Int[]
     linear = fill(CNUM_ZERO, n, n)
     shift = fill(CNUM_ZERO, n)
     residuals = Dict{Int, QAdd{A}}()
-    for (term, coefficient) in G, (position, factor) in enumerate(term.ops)
-        rows = (indexed || has_index(factor.index) || (has_odd_basis && op_is_odd(factor))) ?
-            all_rows : get(site_rows, site_key(factor), no_rows)
-        for row in rows, (inner, scale) in commutator(factor, basis[row])
-            ops = vcat(view(term.ops, 1:(position - 1)), inner.ops, view(term.ops, (position + 1):length(term.ops)))
-            weight = coefficient * scale
-            add_adjoint_entry!(linear, shift, row, locations, ops, weight) ||
-                (residuals[row] = get(residuals, row, zero_qadd(A)) + weight * prod(ops))
+    for (term, coefficient) in G
+        # An even term commutes with other sites, though its individual odd factors need not.
+        if !indexed && any(op_is_odd, term.ops)
+            empty!(term_rows)
+            for factor in term.ops
+                append!(term_rows, get(site_rows, site_key(factor), no_rows))
+            end
+            unique!(term_rows)
+        end
+        for (position, factor) in enumerate(term.ops)
+            rows = if indexed || has_index(factor.index)
+                all_rows
+            elseif op_is_odd(factor)
+                site = site_key(factor)
+                Iterators.filter(row -> op_is_odd(basis[row]) || site_key(basis[row]) == site, term_rows)
+            else
+                get(site_rows, site_key(factor), no_rows)
+            end
+            for row in rows, (inner, scale) in commutator(factor, basis[row])
+                ops = vcat(view(term.ops, 1:(position - 1)), inner.ops, view(term.ops, (position + 1):length(term.ops)))
+                weight = coefficient * scale
+                add_adjoint_entry!(linear, shift, row, locations, ops, weight) ||
+                    (residuals[row] = get(residuals, row, zero_qadd(A)) + weight * prod(ops))
+            end
         end
     end
     for row in sort!(collect(keys(residuals)))
@@ -256,8 +276,10 @@ end
 
 function is_skew_hermitian(flow::Matrix{CNum})
     n = size(flow, 1)
-    for j in 1:n, i in 1:n
-        coefficient_equal(flow[i, j], -conj(flow[j, i])) || return false
+    for j in 1:n, i in 1:j
+        iszero(flow[i, j]) && iszero(flow[j, i]) && continue
+        residual = flow[i, j] + conj(flow[j, i])
+        iszero(residual) || iszero(simplify(residual)) || return false
     end
     return true
 end
@@ -338,7 +360,7 @@ function generator_structure_parts(G::QAdd{A}) where {A}
         isempty(term.ops) && continue
         structure = operator_affine_structure(first(term.ops))
         structure === AFFINE_NONE && return QAdd{A}[G]
-        for operator in term.ops
+        for operator in Iterators.drop(term.ops, 1)
             operator_affine_structure(operator) === structure || return QAdd{A}[G]
         end
         terms = get!(groups, structure, QTermDict{A}())
