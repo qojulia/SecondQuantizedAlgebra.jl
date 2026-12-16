@@ -6,16 +6,17 @@ using TermInterface: TermInterface
 
 import QuantumInterface
 import QuantumInterface: expect, basis, dagger
-using QuantumInterface: AbstractOperator, StateVector, Basis, CompositeBasis
+using QuantumInterface: AbstractOperator, StateVector, Basis
 import TensorCore: ⊗, tensor
 
 using Combinatorics: combinations, with_replacement_combinations
 using Latexify: Latexify, latexify, @latexrecipe
 using LaTeXStrings: LaTeXString
-using LinearAlgebra: LinearAlgebra, istriu, istril
+using LinearAlgebra: LinearAlgebra, dot, istriu, istril
 using PrecompileTools: @setup_workload, @compile_workload
 using Primes: isprime
 using SciMLPublic: @public
+using SparseArrays: SparseMatrixCSC, nnz, nonzeros, nzrange, rowvals, sparse, spzeros
 import MutableArithmetics as MA
 
 include("types.jl")
@@ -83,6 +84,7 @@ include("superoperators/harmonics.jl")
 include("average.jl")
 
 include("numeric/backend.jl")
+include("numeric/matrix.jl")
 include("numeric/coeff.jl")
 include("numeric/core.jl")
 include("numeric/indexed.jl")
@@ -185,11 +187,12 @@ export FockSpace, ProductSpace,
     hamiltonian, channels, jump, partner, scope,
     independent_basis, support_basis, GKSLFormError,
     to_numeric_master,
-    NumericBackend, EagerOperator, numeric_backend, implicit_dimensions,
-    numeric_operator, numeric_basis, numeric_subbasis, numeric_embed,
-    numeric_identity, numeric_num_subsystems, numeric_zero, numeric_add_term!,
-    numeric_assemble, numeric_assemble_td, numeric_materialize, numeric_function, numeric_expect,
-    numeric_superoperator, numeric_superoperator_td, numeric_matrix, numeric_scaled_td
+    NumericBackend, ForwardKron, ReverseKron,
+    numeric_backend, numeric_basis, implicit_dimensions,
+    numeric_subbases, numeric_dim, numeric_kron_order,
+    numeric_wrap, numeric_wrap_superoperator, numeric_matrix,
+    numeric_operator, numeric_lazy, numeric_time_dependent, numeric_scaled_td,
+    numeric_expect
 
 include("precompile.jl")
 

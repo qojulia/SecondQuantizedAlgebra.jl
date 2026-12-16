@@ -1,54 +1,5 @@
 const SandwichTerm{A} = Tuple{ComplexF64, Vector{Op{A}}, Vector{Op{A}}}
 
-"""
-    numeric_superoperator(be, basis, terms::Vector{<:Tuple{ComplexF64, Any, Any}})
-
-Build the backend's eager superoperator `Σ c * sprepost(L, R)` on `basis` from the terms
-`(c, L, R)`. Both sides are already matrices, as returned by [`numeric_matrix`](@ref), so
-the backend only combines and wraps them.
-"""
-function numeric_superoperator end
-
-"""
-    numeric_superoperator_td(be, basis, td_terms)
-
-Time-dependent counterpart of [`numeric_superoperator`](@ref).
-
-Each entry of `td_terms` is `(c, L, R)`, where `c` is `Union{ComplexF64, Function}` and `L`,
-`R` are matrices as returned by [`numeric_matrix`](@ref). Backends that do not support
-time-dependent superoperators inherit the default error.
-"""
-numeric_superoperator_td(::NumericBackend, basis, td_terms) = throw(
-    ArgumentError(
-        "time-dependent superoperators are not supported by this backend; " *
-            "implement `numeric_superoperator_td` or use `QuantumToolboxBackend()`",
-    ),
-)
-
-"""
-    numeric_scaled_td(be, op, f)
-
-Wrap the static backend operator `op` with the time-dependent scalar coefficient `f`, a
-`t -> value` or `(p, t) -> value` closure. Only backends with time-dependent collapse
-operators implement it.
-"""
-function numeric_scaled_td end
-
-numeric_scaled_td(::NumericBackend, op, f) = throw(
-    ArgumentError(
-        "time-dependent collapse operators need the QuantumToolbox backend; " *
-            "QuantumOpticsBase supports only static solver inputs",
-    ),
-)
-
-"""
-    numeric_matrix(be, op) -> AbstractMatrix
-
-The matrix of an eager backend operator, used for the Hermiticity check of
-[`to_numeric_master`](@ref).
-"""
-function numeric_matrix end
-
 const NumericMap = Union{SuperOperator, Lindbladian{<:QAdd}}
 const FormalMap = Union{SuperExpr, Lindbladian{<:QExpr}}
 
@@ -73,41 +24,62 @@ const FormalMap = Union{SuperExpr, Lindbladian{<:QExpr}}
     ),
 )
 
+@noinline td_superoperator_unsupported_error(be::NumericBackend) = throw(
+    ArgumentError(
+        "time-dependent superoperators are not supported by $(typeof(be)); " *
+            "use `QuantumToolboxBackend()` or implement `numeric_time_dependent` for superoperators",
+    ),
+)
+
+@noinline td_collapse_unsupported_error(be::NumericBackend) = throw(
+    ArgumentError(
+        "time-dependent collapse operators are not supported by $(typeof(be)); " *
+            "implement `numeric_scaled_td` or use `QuantumToolboxBackend()`",
+    ),
+)
+
 const SideKey{A} = Tuple{Vector{Op{A}}, Vector{Int}}
-side_key(ops::Vector{Op{A}}, ctx::NumericContext) where {A} = (ops, Int[resolve_slot(o, ctx.sites) for o in ops])
+const EMPTY_SLOTS = Int[]
+side_key(ops::Vector{Op{A}}, ctx::NumericContext) where {A} =
+    isempty(ctx.sites) ? (ops, EMPTY_SLOTS) : (ops, Int[resolve_slot(o, ctx.sites) for o in ops])
 
-"""
-    side_matrix(ops, ctx, cache::Dict{SideKey, M}) -> M
-
-The matrix of the operator product `ops` in the backend of `ctx`, converted to the cache's
-matrix type `M` and cached by [`side_key`](@ref).
-"""
-function side_matrix(ops::Vector{Op{A}}, ctx::NumericContext, cache::Dict{SideKey{A}, M}) where {A, M}
+function side_matrix(
+        ops::Vector{Op{A}}, ctx::NumericContext, dims,
+        cache::Dict{SideKey{A}, SparseMat},
+        leaf_cache::Dict{Tuple{Op{A}, Int}, SparseMat},
+    ) where {A}
     return get!(cache, side_key(ops, ctx)) do
-        op = static_operator(OpTerm{A}[(1.0 + 0.0im, ops)], ctx, EagerOperator())
-        convert(M, numeric_matrix(ctx.backend, op))
+        term_sparse_matrix(contract_local_factors(ops, ctx, leaf_cache), ctx.backend, dims)
     end
 end
 
-side_cache(::Type{A}, ctx::C) where {A, C <: NumericContext} =
-    Dict{SideKey{A}, Base.promote_op(numeric_matrix, typeof(ctx.backend), Base.promote_op(static_operator, Vector{OpTerm{A}}, C, EagerOperator))}()
-
-function sandwich_matrices(terms::Vector{SandwichTerm{A}}, ctx::NumericContext) where {A}
-    cache = side_cache(A, ctx)
-    return [(c, side_matrix(l, ctx, cache), side_matrix(r, ctx, cache)) for (c, l, r) in terms if !iszero(c)]
+function eager_superoperator(terms::Vector{SandwichTerm{A}}, ctx::NumericContext) where {A}
+    dims = subbasis_dims(ctx.backend, ctx.basis)
+    n = prod_range(dims, 1, length(dims))
+    cache = Dict{SideKey{A}, SparseMat}()
+    leaf_cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
+    if length(terms) == 1
+        c, l, r = terms[1]
+        iszero(c) && return numeric_wrap_superoperator(ctx.backend, ctx.basis, spzeros(ComplexF64, n^2, n^2))
+        left = side_matrix(l, ctx, dims, cache, leaf_cache)
+        right = side_matrix(r, ctx, dims, cache, leaf_cache)
+        m = kron(transpose(right), left)
+        return numeric_wrap_superoperator(ctx.backend, ctx.basis, isone(c) ? m : c * m)
+    end
+    rows, cols, vals = Int[], Int[], ComplexF64[]
+    for (c, l, r) in terms
+        iszero(c) && continue
+        left = side_matrix(l, ctx, dims, cache, leaf_cache)
+        right = side_matrix(r, ctx, dims, cache, leaf_cache)
+        append_scaled!(rows, cols, vals, c, kron(transpose(right), left))
+    end
+    return numeric_wrap_superoperator(ctx.backend, ctx.basis, sparse(rows, cols, vals, n^2, n^2))
 end
-
-eager_superoperator(terms::Vector{<:SandwichTerm}, ctx::NumericContext) =
-    numeric_superoperator(ctx.backend, ctx.basis, sandwich_matrices(terms, ctx))
 
 sandwich_terms(S::SuperOperator{A}) where {A} =
     SandwichTerm{A}[(to_complex(c), t.left, t.right) for (t, c) in S.arguments]
 
 apply_parameter(S::SuperOperator, r::SubstitutionRules) = substitute_with(S, r)
-
-materialize_map(m, ::EagerOperator) = m
-materialize_map(m, ::typeof(identity)) = m
-materialize_map(m, op_type) = op_type(m)
 
 function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::AbstractDict) where {A}
     terms = SandwichTerm{A}[]
@@ -119,17 +91,17 @@ end
 
 function to_numeric_translated(S::SuperOperator, ctx::NumericContext, parameter, time_parameter, op_type)
     S_ = apply_parameter(S, parameter)
+    isempty(ctx.sites) || validate_sites(ctx.backend, ctx.basis, ctx.sites)
     if !isempty(S_.indices)
         isempty(ctx.sites) && indexed_map_error()
         isempty(time_parameter) || throw(
             ArgumentError("time-dependent indexed superoperators are not supported"),
         )
-        validate_sites(ctx.backend, ctx.basis, ctx.sites)
         terms = unrolled_sandwiches(S_, ctx.sites, parameter.scalars)
-        return materialize_map(eager_superoperator(terms, ctx), op_type)
+        return apply_op_type(ctx.backend, eager_superoperator(terms, ctx), op_type)
     end
     if isempty(time_parameter)
-        return materialize_map(eager_superoperator(sandwich_terms(S_), ctx), op_type)
+        return apply_op_type(ctx.backend, eager_superoperator(sandwich_terms(S_), ctx), op_type)
     end
     check_td_op_type(op_type)
     return to_numeric_td(S_, ctx, time_parameter)
@@ -141,52 +113,29 @@ to_numeric_translated(::FormalMap, ::NumericContext, parameter, time_parameter, 
     formal_map_numeric_error()
 
 function to_numeric_td(S::SuperOperator{A}, ctx::NumericContext, time_parameter) where {A}
-    cache = side_cache(A, ctx)
+    dims = subbasis_dims(ctx.backend, ctx.basis)
+    cache = Dict{SideKey{A}, SparseMat}()
+    leaf_cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
     basevars, valuefuncs, p_aware = time_basis(time_parameter)
-    M = valtype(cache)
-    td_terms = Tuple{TDCoeff, M, M}[]
+    coeffs = TDCoeff[]
+    mats = SparseMat[]
+    sizehint!(coeffs, length(S.arguments))
+    sizehint!(mats, length(S.arguments))
     for (t, c) in S.arguments
-        coef = td_coeff(to_num(c), basevars, valuefuncs, p_aware)
-        push!(td_terms, (coef, side_matrix(t.left, ctx, cache), side_matrix(t.right, ctx, cache)))
+        push!(coeffs, td_coeff(to_num(c), basevars, valuefuncs, p_aware))
+        left = side_matrix(t.left, ctx, dims, cache, leaf_cache)
+        right = side_matrix(t.right, ctx, dims, cache, leaf_cache)
+        push!(mats, kron(transpose(right), left))
     end
-    return numeric_superoperator_td(ctx.backend, ctx.basis, td_terms)
-end
-
-function to_numeric(
-        S::Union{NumericMap, FormalMap}, b::Basis;
-        parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
-        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
-        sites::AbstractDict = EMPTY_SITES,
-    )
-    return to_numeric_kw(QuantumOpticsBackend(), S, b; parameter, time_parameter, operators, adjoint_ops, op_type, sites)
-end
-
-to_numeric(S::NumericMap, b::Basis, d::AbstractDict{<:QSym}) =
-    to_numeric_translated(S, NumericContext(QuantumOpticsBackend(), b, d), SubstitutionRules(), NO_TIME_PARAMETER, EagerOperator())
-to_numeric(::FormalMap, ::Basis, ::AbstractDict{<:QSym}) = formal_map_numeric_error()
-to_numeric(S::Union{NumericMap, FormalMap}, state::QuantumState, d::AbstractDict{<:QSym}) =
-    to_numeric(S, numeric_basis(state), d)
-
-function to_numeric_indexed(
-        be::NumericBackend, basis, S::SuperOperator,
-        sites::AbstractDict{Int, Vector{Int}},
-        d::AbstractDict{<:QSym}, scalar_subs::AbstractDict,
-    )
-    validate_sites(be, basis, sites)
-    ctx = NumericContext(be, basis, d, Dict{Int, Vector{Int}}(sites))
-    return eager_superoperator(unrolled_sandwiches(S, ctx.sites, scalar_subs), ctx)
-end
-
-to_numeric_indexed(
-    be::NumericBackend, basis, L::Lindbladian{<:QAdd}, sites::AbstractDict{Int, Vector{Int}},
-    d::AbstractDict{<:QSym}, scalar_subs::AbstractDict,
-) = to_numeric_indexed(be, basis, SuperOperator(L), sites, d, scalar_subs)
-
-function to_numeric(
-        S::NumericMap, b::Basis, sites::AbstractDict{Int, Vector{Int}},
-        d::AbstractDict{<:QSym} = NO_SUBS, scalar_subs::AbstractDict = NO_SCALAR_SUBS,
-    )
-    return to_numeric_indexed(QuantumOpticsBackend(), b, S, sites, d, scalar_subs)
+    if isempty(coeffs)
+        n = prod_range(dims, 1, length(dims))
+        push!(coeffs, 0.0im)
+        push!(mats, sparse_identity(n^2))
+    end
+    ops = [numeric_wrap_superoperator(ctx.backend, ctx.basis, m) for m in mats]
+    res = numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
+    res === nothing && td_superoperator_unsupported_error(ctx.backend)
+    return res
 end
 
 numeric_average_impl(::Union{NumericMap, FormalMap}, ::Any, ::AbstractDict{<:QSym}) = map_average_error()
@@ -201,22 +150,26 @@ master-equation solver.
 
 Returns `(hamiltonian = H, collapse_operators = c_ops)`, which feed QuantumOptics
 `timeevolution.master` and QuantumToolbox `mesolve` without separate rates. `backend`,
-`parameter`, `time_parameter` and `sites` work as for [`to_numeric`](@ref), and
-`scalar_subs` resolves coefficients of unrolled indices, such as `g(k)`. A single channel
-`γ 𝒟[J]` gives `√γ J`. The rate matrix of every block of correlated channels is
-diagonalized, `c_k = √λ_k Σ_m U[m, k] M_m`, where `M_m` are the operator monomials of the
-jumps.
+`parameter`, `time_parameter` and `sites` work as for [`to_numeric`](@ref), except that
+bound sums always require an explicit `sites` mapping and formal operator functions must be
+lowered with [`taylor`](@ref) first. `scalar_subs` resolves coefficients of unrolled
+indices, such as `g(k)`. A single channel `γ 𝒟[J]` gives `√γ J`. The rate matrix of every
+block of correlated channels is diagonalized, `c_k = √λ_k Σ_m U[m, k] M_m`, where `M_m` are
+the operator monomials of the jumps.
 
 The generator must be physical: the rate matrices must be Hermitian and positive
 semidefinite and `H` Hermitian, or the conversion throws. Eigenvalues with
 `|λ| ≤ tol * max|λ|` are set to zero, with `tol = √eps` by default. A time-dependent `H` is
-checked at a few sample times.
+checked at sample times (or symbolically when coefficients take `(p, t)`).
 
-With a `time_parameter`, which needs QuantumToolbox, `H` becomes a `QobjEvo`, and a single
-channel with a rate `γ(t)` gives the collapse operator `√γ(t) J`; the rate must stay real
-and nonnegative during the solve. A correlated block with time-dependent rates throws,
-since the eigenvectors of `Γ(t)` move with `t`; `to_numeric(L, h, dims; time_parameter)`
-gives the full generator instead.
+With a `time_parameter`, `H` becomes the backend's time-dependent operator (a
+`TimeDependentSum` for QuantumOptics or a `QobjEvo` for QuantumToolbox). A single channel
+with a time-dependent rate `γ(t)` gives the collapse operator `√γ(t) J` (supported by
+backends implementing [`numeric_scaled_td`](@ref), such as `QuantumToolboxBackend()`); the
+rate must stay real and nonnegative during the solve. A correlated block with time-dependent
+rates throws, since the eigenvectors of `Γ(t)` move with `t`;
+`to_numeric(L, h, dims; time_parameter)` gives the full generator instead (on backends
+supporting time-dependent superoperators, such as `QuantumToolboxBackend()`).
 
 # Examples
 ```jldoctest
@@ -242,6 +195,7 @@ function to_numeric_master(
         time_parameter = NO_TIME_PARAMETER, sites::AbstractDict = EMPTY_SITES,
         scalar_subs::AbstractDict = NO_SCALAR_SUBS, tol::Real = sqrt(eps()),
     )
+    h isa ProductSpace && check_product_dims(h, dims)
     basis = numeric_basis(backend, h, dims)
     site_map = Dict{Int, Vector{Int}}(sites)
     isempty(site_map) || validate_sites(backend, basis, site_map)
@@ -273,12 +227,14 @@ function master_hamiltonian(H::QAdd{A}, ctx::NumericContext, r::CoefficientRules
     H_ = apply_parameter(H, r.parameter)
     terms = unrolled_terms(H_, ctx.sites, r.sites)
     if !isempty(tp)
-        check_td_hermitian(H_, terms, ctx, tp)
-        return to_numeric_td(terms, ctx, tp)
+        coeffs, mats, p_aware = td_terms_sparse(terms, ctx, tp)
+        check_td_hermitian(H_, coeffs, mats, p_aware)
+        wrapped = [numeric_wrap(ctx.backend, ctx.basis, m) for m in mats]
+        return wrap_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
     end
-    op = static_operator(OpTerm{C}[(to_complex(c), ops) for (c, ops) in terms], ctx, EagerOperator())
-    hermitian_matrix(numeric_matrix(ctx.backend, op)) || non_hermitian_error()
-    return op
+    mat = assemble_op_terms_sparse(OpTerm{C}[(to_complex(c), ops) for (c, ops) in terms], ctx)
+    hermitian_matrix(mat) || non_hermitian_error()
+    return numeric_wrap(ctx.backend, ctx.basis, mat)
 end
 
 const HERMITIAN_SAMPLE_TIMES = (0.0, 0.5772156649, 1.4142135624, 3.1415926536, 7.3890560989)
@@ -289,17 +245,11 @@ coefficient_at(f, t::Float64) = ComplexF64(f(t))
 hermitian_matrix(m, scale::Real) = maximum(abs, m - m'; init = 0.0) <= sqrt(eps()) * scale
 hermitian_matrix(m) = hermitian_matrix(m, max(1.0, maximum(abs, m; init = 0.0)))
 
-function check_td_hermitian(H::QAdd{A}, terms::Vector{CoeffTerm{A}}, ctx::NumericContext, tp) where {A}
-    basevars, valuefuncs, p_aware = time_basis(tp)
+function check_td_hermitian(H::QAdd, coeffs::Vector{TDCoeff}, mats::Vector{SparseMat}, p_aware::Bool)
     if p_aware
         iszero(simplify(H - adjoint(H))) || non_hermitian_error()
         return nothing
     end
-    coeffs = [td_coeff(to_num(c), basevars, valuefuncs, false) for (c, _) in terms]
-    mats = [
-        numeric_matrix(ctx.backend, static_operator(OpTerm{A}[(1.0 + 0.0im, ops)], ctx, EagerOperator()))
-            for (_, ops) in terms
-    ]
     isempty(mats) && return nothing
     for t in HERMITIAN_SAMPLE_TIMES
         m = sum(coefficient_at(coeffs[k], t) * mats[k] for k in eachindex(mats))
@@ -323,6 +273,13 @@ MonomialBasis(::Type{A}) where {A} = MonomialBasis(Dict{MonomialKey, Int}(), Vec
 
 function monomial!(basis::MonomialBasis{A}, ops::Vector{Op{A}}, ctx::NumericContext) where {A}
     slots = Int[resolve_slot(o, ctx.sites) for o in ops]
+    if issorted(slots)
+        key = MonomialKey([monomial_op_key(ops[k], slots[k]) for k in eachindex(ops)])
+        return get!(basis.index, key) do
+            push!(basis.ops, ops)
+            length(basis.ops)
+        end
+    end
     perm = sortperm(slots)
     key = MonomialKey([monomial_op_key(ops[p], slots[p]) for p in perm])
     return get!(basis.index, key) do
@@ -481,5 +438,7 @@ function td_collapse(terms::Vector{<:OpTerm}, rate::Complex{Num}, ctx::NumericCo
     f = compile_coeff(rate, basevars...)
     g = at_time((t, vals) -> collapse_amplitude(f(vals...), t), valuefuncs, p_aware)
     p_aware || foreach(g, HERMITIAN_SAMPLE_TIMES)
-    return numeric_scaled_td(ctx.backend, op, g)
+    res = numeric_scaled_td(ctx.backend, op, g)
+    res === nothing && td_collapse_unsupported_error(ctx.backend)
+    return res
 end

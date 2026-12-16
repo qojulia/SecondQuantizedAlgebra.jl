@@ -1,5 +1,5 @@
 using SecondQuantizedAlgebra
-import SecondQuantizedAlgebra: is_collective_transition, is_create, is_destroy, is_indexed_sum, is_momentum, is_pauli, is_position, is_spin, is_transition, numeric_backend, numeric_basis, numeric_embed, numeric_expect, numeric_identity, numeric_num_subsystems, numeric_operator, numeric_subbasis, optype
+import SecondQuantizedAlgebra: is_collective_transition, is_create, is_destroy, is_indexed_sum, is_momentum, is_pauli, is_position, is_spin, is_transition, numeric_backend, numeric_basis, numeric_dim, numeric_expect, numeric_kron_order, numeric_matrix, numeric_operator, numeric_subbases, numeric_wrap, optype
 using Test
 using JET
 using QuantumOpticsBase: FockBasis, ManyBodyBasis, NLevelBasis, SpinBasis, LazyKet, basisstate, bosonstates, coherentstate, dense, destroy, fockstate, nlevelstate, tensor
@@ -503,7 +503,7 @@ end
                     ("leaf per space with QuantumOpticsBackend", () -> (to_numeric(σ12, hn, 0; backend = QuantumOpticsBackend()), to_numeric(px, hp, 0; backend = QuantumOpticsBackend()), to_numeric(xx, hph, 6; backend = QuantumOpticsBackend()))),
                     ("collective transition on ManyBodyBasis", () -> to_numeric(S12, bmb)),
                     ("numeric_average(sum and product of averages)", () -> (numeric_average(average(a) + average(ad * a), ψ), numeric_average(average(a) * average(ad), ψ))),
-                    ("backend hooks", () -> (numeric_operator(QuantumOpticsBackend(), a, b), numeric_subbasis(QuantumOpticsBackend(), bjc, 1), numeric_embed(QuantumOpticsBackend(), bjc, 1, destroy(FockBasis(3))), numeric_identity(QuantumOpticsBackend(), bjc), numeric_num_subsystems(QuantumOpticsBackend(), bjc), numeric_expect(QuantumOpticsBackend(), to_numeric(ad * a, b), ψ))),
+                    ("backend hooks", () -> (numeric_kron_order(QuantumOpticsBackend()), numeric_operator(QuantumOpticsBackend(), SecondQuantizedAlgebra.FockAlgebra(), a, b), numeric_subbases(QuantumOpticsBackend(), bjc), numeric_dim(QuantumOpticsBackend(), b), numeric_wrap(QuantumOpticsBackend(), b, numeric_operator(SecondQuantizedAlgebra.FockAlgebra(), a, 8)), numeric_matrix(QuantumOpticsBackend(), to_numeric(ad * a, b)), numeric_expect(QuantumOpticsBackend(), to_numeric(ad * a, b), ψ))),
                 ],
             )
         end
@@ -540,7 +540,7 @@ end
                     ("concretize(native QobjEvo)", () -> SO.concretize(Hq.data)),
                     ("numeric_basis", () -> numeric_basis(ψq)),
                     ("Pauli / Spin / phase-space averages", () -> (numeric_average(px, ψspin), numeric_average(sx, ψspin), numeric_average(xx, ψq))),
-                    ("backend hooks", () -> (numeric_subbasis(QuantumToolboxBackend(), (4, 2), 1), numeric_embed(QuantumToolboxBackend(), (4, 2), 1, QuantumToolbox.destroy(4)), numeric_identity(QuantumToolboxBackend(), (4, 2)), numeric_num_subsystems(QuantumToolboxBackend(), [4, 2]), numeric_identity(QuantumToolboxBackend(), [4, 2]))),
+                    ("backend hooks", () -> (numeric_kron_order(QuantumToolboxBackend()), numeric_subbases(QuantumToolboxBackend(), (4, 2)), numeric_subbases(QuantumToolboxBackend(), [4, 2]), numeric_dim(QuantumToolboxBackend(), 4), numeric_matrix(QuantumToolboxBackend(), numeric_wrap(QuantumToolboxBackend(), 4, numeric_operator(SecondQuantizedAlgebra.FockAlgebra(), a, 4))))),
                 ],
             )
         end

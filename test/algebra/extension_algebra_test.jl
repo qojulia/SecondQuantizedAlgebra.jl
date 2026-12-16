@@ -8,6 +8,8 @@ import SecondQuantizedAlgebra:
     QExpr, SuperOperator, SuperExpr,
     spre, spost, sprepost, liouvillian, independent_basis, canonical_isless, channels
 import QuantumOpticsBase as QOB
+import QuantumToolbox as QTB
+using SparseArrays: sparse
 
 struct FermionAlgebra <: OpAlgebra end
 const F_DESTROY = OpKind(FermionAlgebra, 0)
@@ -107,8 +109,9 @@ end
 SQA.space_algebra(::Type{EvenSpace}) = HermitianAlgebra
 SQA.implicit_dimensions(::EvenSpace) = 2
 SQA.numeric_basis(::QuantumOpticsBackend, ::EvenSpace, _) = QOB.NLevelBasis(2)
-SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NLevelBasis) =
-    QOB.transition(b, 2, 2)
+SQA.numeric_basis(::QuantumToolboxBackend, ::EvenSpace, _) = 2
+SQA.numeric_operator(::HermitianAlgebra, ::Op, dim::Int) =
+    sparse([2], [2], [1.0 + 0.0im], dim, dim)
 
 @testset "Operator algebra defined outside the package" begin
     h = FermionSpace(:f)
@@ -345,12 +348,15 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
         he = EvenSpace(:ev)
         u = Op(EvenSpace, he, H_KIND, :u)
         @test to_numeric(u, he; backend = QuantumOpticsBackend()) == QOB.transition(QOB.NLevelBasis(2), 2, 2)
+        @test to_numeric(u, he; backend = QuantumToolboxBackend()) == QTB.projection(2, 1, 1)
         hcomp = FockSpace(:c) ⊗ EvenSpace(:ev)
         ac = Destroy(hcomp, :a, 1)
         uc = Op(EvenSpace, hcomp, H_KIND, :u)
         @test to_numeric(ac' * ac + uc, hcomp, (2, 2); backend = QuantumOpticsBackend()) ≈
             QOB.tensor(QOB.number(QOB.FockBasis(2)), one(QOB.NLevelBasis(2))) +
             QOB.tensor(one(QOB.FockBasis(2)), QOB.transition(QOB.NLevelBasis(2), 2, 2))
+        @test to_numeric(ac' * ac + uc, hcomp, (2, 2); backend = QuantumToolboxBackend()) ≈
+            QTB.tensor(QTB.num(3), QTB.qeye(2)) + QTB.tensor(QTB.qeye(3), QTB.projection(2, 1, 1))
 
         hf_comp = FockSpace(:c) ⊗ FermionSpace(:f)
         fc = FDestroy(hf_comp, :c)

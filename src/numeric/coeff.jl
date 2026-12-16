@@ -1,8 +1,11 @@
 const NO_SCALAR_SUBS = ScalarRules()
 const NO_TIME_PARAMETER = ()
-const NO_PARAMETER = ScalarRules()
+const NO_PARAMETER = ()
+const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), ScalarRules())
 
+expand_parameter(::Tuple{}) = EMPTY_SUBSTITUTION_RULES
 function expand_parameter(parameter::AbstractDict)
+    isempty(parameter) && return EMPTY_SUBSTITUTION_RULES
     A = algebra_union(pair_algebras, parameter)
     return expand_parameter(A, parameter)
 end

@@ -26,16 +26,14 @@ function to_numeric_translated(
     return formal_static_operator(q_sub, ctx, op_type, parameter)
 end
 
-function formal_td_operator(terms::Vector{Tuple{CNum, O}}, ctx::NumericContext, time_parameter) where {O}
+function formal_td_operator(terms::Vector{Tuple{CNum, SparseMat}}, ctx::NumericContext, time_parameter)
     basevars, valuefuncs, p_aware = time_basis(time_parameter)
-    td_terms = Tuple{TDCoeff, Vector{O}}[]
-    for (c, op) in terms
-        push!(td_terms, (td_coeff(to_num(c), basevars, valuefuncs, p_aware), [op]))
-    end
-    return numeric_assemble_td(ctx.backend, ctx.basis, td_terms)
+    coeffs = TDCoeff[td_coeff(to_num(c), basevars, valuefuncs, p_aware) for (c, _) in terms]
+    ops = [numeric_wrap(ctx.backend, ctx.basis, mat) for (_, mat) in terms]
+    return wrap_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
 end
 
-function formal_td_terms(q::QAdd, ctx::NumericContext, rules::SubstitutionRules)
+function formal_td_terms(q::QAdd{A}, ctx::NumericContext, rules::SubstitutionRules) where {A}
     if isempty(q.indices)
         terms = coeff_terms(q)
     else
@@ -43,60 +41,60 @@ function formal_td_terms(q::QAdd, ctx::NumericContext, rules::SubstitutionRules)
         validate_sites(ctx.backend, ctx.basis, ctx.sites)
         terms = unrolled_terms(q, ctx.sites, split_scalar_subs(rules.scalars))
     end
-    identity_op = numeric_materialize(ctx.backend, numeric_identity(ctx.backend, ctx.basis), EagerOperator())
-    result = Tuple{CNum, typeof(identity_op)}[]
+    dims = subbasis_dims(ctx.backend, ctx.basis)
+    cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
+    result = Tuple{CNum, SparseMat}[]
+    sizehint!(result, length(terms))
     for (c, ops) in terms
-        op = static_operator(single_qadd(CNUM_ONE, ops), ctx, EagerOperator())
-        push!(result, (c, op))
+        push!(result, (c, term_sparse_matrix(contract_local_factors(ops, ctx, cache), ctx.backend, dims)))
     end
-    isempty(result) && push!(result, (CNUM_ZERO, identity_op))
+    isempty(result) && push!(result, (CNUM_ZERO, sparse_identity(prod_range(dims, 1, length(dims)))))
     return result
 end
 
 function formal_td_terms(q::QExpr, ctx::NumericContext, rules::SubstitutionRules)
-    identity_op = numeric_materialize(ctx.backend, numeric_identity(ctx.backend, ctx.basis), EagerOperator())
-    result = Tuple{CNum, typeof(identity_op)}[]
+    result = Tuple{CNum, SparseMat}[]
     if q.kind == QEXPR_ADD
         for arg in q.args
             append!(result, formal_td_terms(arg, ctx, rules))
         end
-        isempty(result) && push!(result, (CNUM_ZERO, identity_op))
+        isempty(result) && push!(result, (CNUM_ZERO, sparse_identity(total_dim(ctx.backend, ctx.basis))))
     elseif q.kind == QEXPR_MUL
-        push!(result, (q.coeff, identity_op))
-        for arg in q.args
-            children = formal_td_terms(arg, ctx, rules)
-            result = [(c * d, left * right) for (c, left) in result for (d, right) in children]
+        if isempty(q.args)
+            push!(result, (q.coeff, sparse_identity(total_dim(ctx.backend, ctx.basis))))
+        else
+            first_terms = formal_td_terms(first(q.args), ctx, rules)
+            result = Tuple{CNum, SparseMat}[(q.coeff * c, mat) for (c, mat) in first_terms]
+            for arg in Iterators.drop(q.args, 1)
+                children = formal_td_terms(arg, ctx, rules)
+                result = Tuple{CNum, SparseMat}[(c * d, left * right) for (c, left) in result for (d, right) in children]
+            end
         end
     else
         # Only coefficients outside matrix functions may vary during a solve.
-        argument = formal_numeric_argument(only(q.args), ctx, rules)
-        op = numeric_materialize(ctx.backend, formal_function(q.kind, ctx, argument), EagerOperator())
-        push!(result, (q.coeff, op))
+        arg_mat = formal_numeric_argument(only(q.args), ctx, rules)
+        push!(result, (q.coeff, formal_function(q.kind, arg_mat)))
     end
     return result
 end
 
-to_numeric(q::QExpr, b::Basis, d::AbstractDict{<:QSym}) =
-    to_numeric(q, b; operators = d, adjoint_ops = false)
-
 has_numeric_sum(q::QAdd) = !isempty(q.indices)
 has_numeric_sum(q::QExpr) = any(has_numeric_sum, q.args)
 
-static_operator(q::QExpr, ctx::NumericContext, op_type) =
-    formal_static_operator(q, ctx, op_type, SubstitutionRules())
-
 function formal_numeric_argument(q::QAdd, ctx::NumericContext, rules::SubstitutionRules)
-    isempty(q.indices) && return static_operator(apply_parameter(q, rules), ctx, EagerOperator())
-    return indexed_result(q, ctx, rules.scalars, NO_TIME_PARAMETER, EagerOperator())
+    isempty(q.indices) && return assemble_op_terms_sparse(op_terms(apply_parameter(q, rules)), ctx)
+    sctx = sum_context(q, ctx, rules.scalars)
+    validate_sites(sctx.backend, sctx.basis, sctx.sites)
+    return streamed_sum_sparse_validated(q, sctx, split_scalar_subs(rules.scalars))
 end
 formal_numeric_argument(q::QExpr, ctx::NumericContext, rules::SubstitutionRules) =
-    formal_static_operator(q, ctx, EagerOperator(), rules)
+    formal_static_sparse(q, ctx, rules)
 
-function formal_static_operator(q::QExpr, ctx::NumericContext, op_type, rules::SubstitutionRules)
+function formal_static_sparse(q::QExpr, ctx::NumericContext, rules::SubstitutionRules)
     if q.kind == QEXPR_ADD || q.kind == QEXPR_MUL
         if isempty(q.args)
-            result = numeric_identity(ctx.backend, ctx.basis)
-            q.kind == QEXPR_ADD && (result = 0.0im * result)
+            n = total_dim(ctx.backend, ctx.basis)
+            result = q.kind == QEXPR_ADD ? spzeros(ComplexF64, n, n) : sparse_identity(n)
         else
             result = formal_numeric_argument(first(q.args), ctx, rules)
             for arg in Iterators.drop(q.args, 1)
@@ -105,14 +103,20 @@ function formal_static_operator(q::QExpr, ctx::NumericContext, op_type, rules::S
             end
         end
     else
-        result = formal_function(q.kind, ctx, formal_numeric_argument(only(q.args), ctx, rules))
+        result = formal_function(q.kind, formal_numeric_argument(only(q.args), ctx, rules))
     end
-    return numeric_materialize(ctx.backend, to_complex(q.coeff) * result, op_type)
+    c = to_complex(q.coeff)
+    return isone(c) ? result : c * result
 end
 
-# One branch per function so each `numeric_function` call specializes on a concrete `f`.
-function formal_function(kind::QExprKind, ctx::NumericContext, argument)
-    kind == QEXPR_SIN && return numeric_function(ctx.backend, sin, argument)
-    kind == QEXPR_COS && return numeric_function(ctx.backend, cos, argument)
-    return numeric_function(ctx.backend, expim, argument)
+function formal_static_operator(q::QExpr, ctx::NumericContext, op_type, rules::SubstitutionRules)
+    wrapped = numeric_wrap(ctx.backend, ctx.basis, formal_static_sparse(q, ctx, rules))
+    return apply_op_type(ctx.backend, wrapped, op_type)
+end
+
+function formal_function(kind::QExprKind, argument::SparseMat)
+    dense_arg = Matrix{ComplexF64}(argument)
+    kind == QEXPR_SIN && return sparse(sin(dense_arg))
+    kind == QEXPR_COS && return sparse(cos(dense_arg))
+    return sparse(numeric_expim(dense_arg))
 end

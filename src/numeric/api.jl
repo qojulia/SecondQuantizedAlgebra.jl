@@ -1,98 +1,38 @@
-const QuantumState = Union{StateVector, AbstractOperator}
-
 """
     to_numeric(op, h::HilbertSpace, dims; backend, parameter, time_parameter, operators, adjoint_ops, op_type, default_time_dependence, sites)
     to_numeric(op, h::HilbertSpace; backend, kwargs...)
-    to_numeric(op, basis; kwargs...)
-    to_numeric(op, state; kwargs...)
+    to_numeric(op::QField, backend::QuantumToolboxBackend; kwargs...)
+    to_numeric(op, basis_or_state; kwargs...)
     to_numeric(op, basis_or_state, operators)
-    to_numeric(ops::AbstractVector, args...; kwargs...)
+    to_numeric(ops::AbstractVector, h_or_target[, dims]; kwargs...)
 
-Matrix of an operator expression on a truncated basis, for a numerical backend.
+Convert an operator expression or superoperator map to a numerical backend operator.
 
-The first form builds the basis from the symbolic space `h` and works with every backend.
-`dims` holds one entry per factor: the photon cutoff for a mode, so `5` gives six states,
-and the spin length for a spin. The backend is `QuantumOpticsBackend()` or
-`QuantumToolboxBackend()`, and may be left out when only one of the two packages is loaded.
-The other forms take a basis of the backend, or a state whose basis is used; QuantumToolbox
-also accepts its own dimension tuple, which counts states rather than photons. The third
-argument `operators` replaces operators by given matrices, as the keyword does with
-`adjoint_ops = false`. A vector of expressions gives a vector of matrices.
-
-With either `QuantumOpticsBackend()` or `QuantumToolboxBackend()`, omit `dims` when
-`h` is an `NLevelSpace`, a `PauliSpace`, or a product of these spaces. N-level counts
-come from the space, and Pauli spaces have two states.
-The complete supplied space determines the layout, including factors absent from `op`.
-Fock and phase spaces require an explicit cutoff, and spin spaces a spin length.
-
-For a bound sum over a single symbolic subsystem, a range of `N` sites is mapped
-onto all `N` factors of the numeric basis. Ambiguous layouts require an explicit
-`sites` mapping. Eager static sums accumulate one summand at a time; lazy and
-native time-dependent results may retain multiple operators.
+`h` and `dims` build the basis on any backend (photon cutoff `N` for `FockSpace`/`PhaseSpace`,
+spin length `s` for `SpinSpace`; omit `dims` for `NLevelSpace`, `PauliSpace`, and their
+products). Passing a backend basis or state selects the backend automatically; the positional
+`operators` form uses `adjoint_ops = false`. Formal operator functions (`sin`, `cos`, `expim`)
+are evaluated directly as matrix functions on static arguments, with optional time-dependent
+outer prefactors. [`SuperOperator`](@ref) and [`Lindbladian`](@ref) maps convert to
+superoperators (indexed maps require explicit `sites` and must be static).
 
 Keywords:
 
-- `default_time_dependence = true`: with QuantumToolbox, unspecified scalar parameters
-  become callbacks `p[x](t)`. Set to `false` for numeric dictionary entries `p[x]`.
-  Explicit `parameter` and `time_parameter` mappings take precedence. This keyword
-  is accepted by both Hilbert-space forms and has no effect with QuantumOptics.
-- `parameter`: values of the symbolic parameters. A coefficient that does not reduce to a
-  number throws an `ArgumentError` with QuantumOptics. QuantumToolbox automatically
-  looks up unspecified scalar parameters in `p`, following `default_time_dependence`.
-- `time_parameter`: values that depend on time, as functions `t -> value` or numbers; the
-  time variable itself is given as `t => identity`. A non-empty `time_parameter` makes the
-  result time dependent, a `TimeDependentSum` for QuantumOptics and a `QobjEvo` for
-  QuantumToolbox. With QuantumToolbox, a function `(p, t) -> value` of the solver parameters
-  `p` makes the `QobjEvo` differentiable in `p`, for optimal control, and may be mixed with
-  the other entries.
-- `operators`: matrices on the full basis to use for given operators in place of the
-  standard ones.
-- `adjoint_ops = true`: also replace the adjoint of each operator in `operators` by the
-  adjoint matrix.
-- `op_type`: the default gives a sparse matrix. `identity` keeps the backend's lazy
-  representation, which saves memory on large product spaces, and another function, such as
-  `dense` or `QuantumToolbox.to_dense`, is applied to the result. A time-dependent result is
-  always the backend's time-dependent operator, so only the default and `identity` are
-  accepted.
-- `sites`: dictionary mapping a symbolic subsystem slot (`Int`) to the numeric basis slots
-  (`Vector{Int}`) used when unrolling bound [`Σ`](@ref) sums.
-
-Static formal operator functions are evaluated directly on the chosen finite basis.
-Their complete arguments are materialized before the matrix function is applied.
-Parameters inside matrix-function arguments must be replaced by static values via
-`parameter` before evaluation. Scalar coefficients outside matrix functions may use
-`time_parameter`, as in `x * cos(A)`: `cos(A)` is evaluated once and its coefficient
-is updated during the solve. Outer sums, ordered products, scalar prefactors,
-and nested functions are preserved without an implicit symbolic Taylor expansion.
-The finite basis is a numerical truncation; increasing a bosonic cutoff can change
-the result. Use [`taylor`](@ref) for a symbolic polynomial approximation.
-Polynomial sums inside formal arguments are accumulated before applying the function.
-Positional operator dictionaries also support formal expressions, with
-`adjoint_ops = false` as for polynomial expressions. [`average`](@ref), [`numeric_average`](@ref), `expect`, and
-formal superoperator conversion still require explicit polynomial lowering.
+- `backend`: [`QuantumOpticsBackend`](@ref)`()`, [`QuantumToolboxBackend`](@ref)`()`, or a
+  custom [`NumericBackend`](@ref) (optional when one bundled backend is loaded).
+- `parameter`: static scalar or operator substitutions.
+- `time_parameter`: time-dependent coefficients (`t -> value`, `(p, t) -> value` where
+  supported, or numbers; pass `t => identity` for time itself).
+- `default_time_dependence = true`: controls automatic solver-parameter callbacks on
+  [`QuantumToolboxBackend`](@ref) (ignored elsewhere).
+- `operators`: dictionary mapping operators to full-basis replacement matrices.
+- `adjoint_ops = true`: also substitute the adjoint of each key in `operators`.
+- `op_type`: sparse eager operator by default, `identity` for the backend's lazy form, or a
+  conversion function (such as `dense`) applied to the eager result.
+- `sites`: maps each symbolic subsystem slot (`Int`) to its numeric slots (`Vector{Int}`)
+  for bound [`Σ`](@ref) sums (inferred automatically for unambiguous single-space sums).
 
 # Examples
-
-Finite spaces support the same shorthand with both backends:
-
-```julia
-import QuantumOpticsBase
-import QuantumToolbox
-
-atom = NLevelSpace(:atom, 2)
-P = Transition(atom, :P, 2, 2)
-for backend in (QuantumOpticsBackend(), QuantumToolboxBackend())
-    @assert to_numeric(P, atom; backend) ≈ to_numeric(P, atom, 2; backend)
-end
-
-@variables λ
-Hp = to_numeric(λ * cos(P), atom;
-    backend = QuantumToolboxBackend(), default_time_dependence = false)
-Hp(Dict(λ => 0.5), 0.7) # numeric p[λ]; the default instead uses p[λ](t)
-```
-
-Spaces needing a truncation use explicit dimensions:
-
 ```jldoctest
 julia> using QuantumOpticsBase
 
@@ -108,44 +48,12 @@ julia> size(Hn)
 (12, 12)
 ```
 
-See also [`numeric_average`](@ref), [`QuantumOpticsBackend`](@ref), [`QuantumToolboxBackend`](@ref).
+See also [`to_numeric_master`](@ref), [`numeric_average`](@ref), [`QuantumOpticsBackend`](@ref), [`QuantumToolboxBackend`](@ref).
 """
 function to_numeric end
 
 to_numeric(op, h::HilbertSpace; backend::NumericBackend = default_backend(), kwargs...) =
     to_numeric(op, h, implicit_dimensions(h); backend, kwargs...)
-
-to_numeric(ops::AbstractVector, h::HilbertSpace; backend::NumericBackend = default_backend(), kwargs...) =
-    to_numeric(ops, h, implicit_dimensions(h); backend, kwargs...)
-
-to_numeric(op::Op, b::Basis, d::AbstractDict{<:QSym} = NO_SUBS) =
-    numeric_materialize(QuantumOpticsBackend(), numeric_leaf(op, NumericContext(QuantumOpticsBackend(), b, d)), EagerOperator())
-to_numeric(op::Op, b::CompositeBasis, d::AbstractDict{<:QSym} = NO_SUBS) =
-    static_operator(to_qadd(op), NumericContext(QuantumOpticsBackend(), b, d), EagerOperator())
-
-to_numeric(q::QAdd, b::Basis, d::AbstractDict{<:QSym} = NO_SUBS) =
-    static_operator(q, NumericContext(QuantumOpticsBackend(), b, d), EagerOperator())
-
-to_numeric(x::Number, b::Basis, ::AbstractDict{<:QSym} = NO_SUBS) =
-    numeric_materialize(QuantumOpticsBackend(), to_complex(x) * numeric_identity(QuantumOpticsBackend(), b), EagerOperator())
-
-function to_numeric(
-        op::QField, b::Basis;
-        parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
-        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
-        sites::AbstractDict = EMPTY_SITES,
-    )
-    return to_numeric_kw(QuantumOpticsBackend(), op, b; parameter, time_parameter, operators, adjoint_ops, op_type, sites)
-end
-
-function to_numeric(
-        x::Union{Number, SymbolicUtils.BasicSymbolic}, b::Basis;
-        parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
-        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
-        sites::AbstractDict = EMPTY_SITES,
-    )
-    return to_numeric_kw(QuantumOpticsBackend(), x, b; parameter, time_parameter, operators, adjoint_ops, op_type, sites)
-end
 
 function to_numeric(
         op, h::H, dims;
@@ -155,6 +63,15 @@ function to_numeric(
         default_time_dependence::Bool = true,
         sites::AbstractDict = EMPTY_SITES,
     ) where {H <: HilbertSpace, B <: NumericBackend}
+    if op isa AbstractVector
+        return [
+            to_numeric(
+                x, h, dims; backend, parameter, time_parameter, operators, adjoint_ops, op_type,
+                default_time_dependence, sites,
+            ) for x in op
+        ]
+    end
+    h isa ProductSpace && check_product_dims(h, dims)
     b = numeric_basis(backend, h, dims)
     return to_numeric_kw(
         backend, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
@@ -162,15 +79,19 @@ function to_numeric(
     )
 end
 
-to_numeric(ops::AbstractVector{T}, h::H, dims; backend::B = default_backend(), kwargs...) where {T, H <: HilbertSpace, B <: NumericBackend} =
-    [to_numeric(op, h, dims; backend, kwargs...) for op in ops]
-
-@noinline unsupported_numeric_target_error(fn::Symbol, target) = throw(
-    ArgumentError(
-        "$fn: unsupported target of type $(typeof(target)); " *
-            "pass a loaded backend basis or state, or `(h::HilbertSpace, dims; backend)`",
-    ),
-)
+# Zero-kwarg fast paths for QuantumInterface bases (resolves backend via `numeric_backend`).
+function to_numeric(op::Op, b::Basis)
+    be = numeric_backend(b)
+    return numeric_wrap(be, b, single_op_sparse(op, NumericContext(be, b, NO_SUBS)))
+end
+function to_numeric(q::QAdd, b::Basis)
+    be = numeric_backend(b)
+    auto_time_parameters(be) && return to_numeric_kw(
+        be, q, b; parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
+        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
+    )
+    return static_operator(q, NumericContext(be, b, NO_SUBS), EagerOperator())
+end
 
 function to_numeric(
         op, target;
@@ -179,18 +100,183 @@ function to_numeric(
         default_time_dependence::Bool = true,
         sites::AbstractDict = EMPTY_SITES,
     )
+    if op isa AbstractVector
+        return [
+            to_numeric(
+                x, target; parameter, time_parameter, operators, adjoint_ops, op_type,
+                default_time_dependence, sites,
+            ) for x in op
+        ]
+    end
     be = numeric_backend(target)
-    be === nothing && unsupported_numeric_target_error(:to_numeric, target)
     b = numeric_basis(target)
     return to_numeric_kw(
         be, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
         default_time_dependence, sites,
     )
 end
-to_numeric(ops::AbstractVector, target; kwargs...) = [to_numeric(op, target; kwargs...) for op in ops]
 
-to_numeric(op::QField, state::QuantumState, d::AbstractDict{<:QSym}) =
-    to_numeric(op, numeric_basis(state), d)
+function to_numeric(op, target, d::AbstractDict{<:QSym})
+    be = numeric_backend(target)
+    b = numeric_basis(target)
+    return to_numeric_kw(
+        be, op, b; parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
+        operators = d, adjoint_ops = false, op_type = EagerOperator(),
+    )
+end
+
+"""
+    to_numeric(expr, target, sites::AbstractDict{Int, Vector{Int}}; parameter, time_parameter, operators, op_type, default_time_dependence)
+    to_numeric(expr, target, sites::AbstractDict{Int, Vector{Int}}[, operators[, parameter]]; kwargs...)
+
+Matrix of an expression or map with sums over indices, on a basis with one factor per site.
+
+Each sum is written out over the sites. `sites` maps the position of each subsystem in the
+symbolic space to the positions of its copies in `target`; a subsystem without an index has a
+single copy. Pairs of indices that must differ skip their coinciding sites. `parameter`
+gives the values of all parameters. A site-dependent parameter ``g_i`` is keyed by site, with
+the value of ``g_1`` under `substitute(g, Dict(index_sym(i) => 1))`. `operators` maps
+operators to full-basis matrices with `adjoint_ops = false` (adjoints are not inferred
+automatically). Pass `sites` as a keyword argument (`to_numeric(expr, h, dims; sites)`) when
+converting from a `HilbertSpace`.
+
+# Examples
+```jldoctest
+julia> using QuantumOpticsBase
+
+julia> h = FockSpace(:cavity) ⊗ NLevelSpace(:atom, 2);
+
+julia> a = Destroy(h, :a, 1); i = Index(h, :i, 2, 2);
+
+julia> σ(k, l) = IndexedOperator(Transition(h, :σ, k, l, 2), i);
+
+julia> g = IndexedVariable(:g, i); H = Σ(g * (a' * σ(1, 2) + a * σ(2, 1)), i);
+
+julia> b = FockBasis(3) ⊗ NLevelBasis(2) ⊗ NLevelBasis(2);
+
+julia> gs = Dict(substitute(g, Dict(index_sym(i) => k)) => 0.1k for k in 1:2);
+
+julia> size(to_numeric(H, b, Dict(1 => [1], 2 => [2, 3]); parameter = gs))
+(16, 16)
+```
+
+See also [`Σ`](@ref), [`index_sym`](@ref).
+"""
+function to_numeric(
+        op, target,
+        sites::AbstractDict{Int, Vector{Int}},
+        d::AbstractDict{<:QSym} = NO_SUBS,
+        scalar_subs::AbstractDict = NO_SCALAR_SUBS;
+        operators::AbstractDict{<:QSym} = d,
+        parameter::AbstractDict = scalar_subs,
+        time_parameter = NO_TIME_PARAMETER, op_type = EagerOperator(),
+        default_time_dependence::Bool = true,
+    )
+    be = numeric_backend(target)
+    b = numeric_basis(target)
+    return to_numeric_kw(
+        be, op, b; parameter, time_parameter, operators, adjoint_ops = false, op_type,
+        default_time_dependence, sites,
+    )
+end
+
+# Disambiguate `(Any, HilbertSpace, Any)` against positional operator/sites dicts.
+to_numeric(op, ::HilbertSpace, ::AbstractDict{<:QSym}; kwargs...) = throw(
+    ArgumentError("pass dimensions before `operators`, or use `to_numeric(op, h, dims; operators = ...)`"),
+)
+to_numeric(op, ::HilbertSpace, ::AbstractDict{Int, Vector{Int}}; kwargs...) = throw(
+    ArgumentError("pass dimensions before `sites`, or use `to_numeric(op, h, dims; sites = ...)`"),
+)
+
+function inferred_site_count(index::Index, rules::SubstitutionRules)
+    value = try
+        to_complex(apply_parameter(index_range(index), rules))
+    catch err
+        err isa ArgumentError || rethrow()
+        throw(ArgumentError("dimension inference needs static integer index ranges; supply `parameter` or explicit dimensions"))
+    end
+    if !iszero(imag(value)) || !isinteger(real(value)) || !(0 < real(value) <= typemax(Int))
+        throw(ArgumentError("dimension inference needs positive integer index ranges; supply explicit dimensions"))
+    end
+    return Int(real(value))
+end
+
+function inferred_layout!(
+        dimensions::Dict{Int, Int}, counts::Dict{Int, Int}, unindexed::Set{Int},
+        q::QAdd, rules::SubstitutionRules,
+    )
+    for index in q.indices
+        slot = Int(index.space_index)
+        count = inferred_site_count(index, rules)
+        get(counts, slot, count) == count || throw(ArgumentError("conflicting indexed ranges; supply explicit dimensions and sites"))
+        counts[slot] = count
+    end
+    for op in get_operators(q)
+        slot = Int(op.space_index)
+        dimension = if is_transition(op)
+            Int(op.nlev)
+        elseif is_pauli(op)
+            2
+        else
+            throw(ArgumentError("cannot infer the dimension of `$op`; supply an explicit basis, bosonic cutoff, or spin length"))
+        end
+        get(dimensions, slot, dimension) == dimension || throw(ArgumentError("conflicting subsystem dimensions; supply an explicit basis"))
+        dimensions[slot] = dimension
+        if has_index(op.index)
+            if iszero(index_slot(op.index)) && !(op.index in q.indices)
+                throw(ArgumentError("cannot infer a layout for a free index; bind it with Σ or supply explicit dimensions and sites"))
+            end
+            count = inferred_site_count(op.index, rules)
+            get(counts, slot, count) == count || throw(ArgumentError("conflicting indexed ranges; supply explicit dimensions and sites"))
+            counts[slot] = count
+            index_slot(op.index) <= count || throw(ArgumentError("indexed site exceeds its range"))
+        else
+            push!(unindexed, slot)
+        end
+    end
+    return nothing
+end
+
+function inferred_layout!(
+        dimensions::Dict{Int, Int}, counts::Dict{Int, Int}, unindexed::Set{Int},
+        q::QExpr, rules::SubstitutionRules,
+    )
+    for arg in q.args
+        inferred_layout!(dimensions, counts, unindexed, arg, rules)
+    end
+    return nothing
+end
+
+function inferred_layout(op::QField, rules::SubstitutionRules)
+    dimensions, counts, unindexed = Dict{Int, Int}(), Dict{Int, Int}(), Set{Int}()
+    q = op isa QSym ? to_qadd(op) : op
+    inferred_layout!(dimensions, counts, unindexed, q, rules)
+    isempty(dimensions) && throw(ArgumentError("no operator dimensions remain to infer; supply an explicit basis"))
+    slots = sort!(collect(keys(dimensions)))
+    slots == collect(1:last(slots)) || throw(ArgumentError("missing subsystem dimensions; supply an explicit basis"))
+    dims, sites = Int[], Dict{Int, Vector{Int}}()
+    for slot in slots
+        count = get(counts, slot, 1)
+        slot in unindexed && count > 1 && throw(ArgumentError("ambiguous indexed and unindexed subsystem; supply explicit dimensions and sites"))
+        sites[slot] = collect((length(dims) + 1):(length(dims) + count))
+        append!(dims, fill(dimensions[slot], count))
+    end
+    return (length(dims) == 1 ? only(dims) : Tuple(dims)), sites
+end
+
+function to_numeric(
+        op::QField, backend::QuantumToolboxBackend;
+        parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
+        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
+        default_time_dependence::Bool = true,
+    )
+    rules = expand_parameter(parameter)
+    dims, sites = inferred_layout(op, rules)
+    return to_numeric_kw(
+        backend, op, dims; parameter, time_parameter, operators, adjoint_ops, op_type,
+        default_time_dependence, sites,
+    )
+end
 
 """
     numeric_average(x, state[, operators])
@@ -224,6 +310,8 @@ function numeric_average end
 
 numeric_average(op, state, d::AbstractDict{<:QSym} = NO_SUBS) =
     numeric_average_impl(op, state, d)
+numeric_average(op, state::AbstractVector{<:Number}, d::AbstractDict{<:QSym} = NO_SUBS) =
+    numeric_average_impl(op, state, d)
 function numeric_average(op, states::AbstractVector, d::AbstractDict{<:QSym} = NO_SUBS)
     isempty(states) && throw(ArgumentError("numeric_average: states vector is empty"))
     return numeric_average_vec(op, states, d)
@@ -231,8 +319,8 @@ end
 
 function state_context(state, d::AbstractDict{<:QSym})
     be = numeric_backend(state)
-    be === nothing && unsupported_numeric_target_error(:numeric_average, state)
-    return NumericContext(be, numeric_basis(state), d)
+    b = numeric_basis(state)
+    return NumericContext(be, b, numeric_operator_dict(be, b, d, false))
 end
 
 function numeric_average_impl(op::QField, state, d::AbstractDict{<:QSym})

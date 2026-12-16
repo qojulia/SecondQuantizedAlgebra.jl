@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Op`, `QAdd`, `QExpr`, `SuperOperator` and the other expression types carry the union of their operator algebras as a type parameter, `Op{BuiltinAlgebras}` for built-in operators. Dispatch on `Lindbladian{QAdd}` or `Vector{Op}` becomes `Lindbladian{<:QAdd}` or `Vector{<:Op}`.
 - `OpKind` is a struct with a 24-bit algebra id and a role byte instead of an `@enum`; the `OP_*` constants keep their names.
 - Quadrature operators (`Position` and `Momentum`) on provably distinct indices now sort by index rather than staying in input order, and same-kind quadratures on one site sort by name.
+- The numeric backend interface is now matrix-first: core owns built-in sparse leaf matrices, Kronecker embedding, sparse assembly, streaming indexed sums, formal matrix functions, and superoperator assembly, replacing the previous per-backend assembly, embedding, materialization, and superoperator hooks (`numeric_assemble`, `numeric_embed`, `numeric_materialize`, `numeric_superoperator`, etc.) and making `EagerOperator` internal. Custom backends only need `numeric_basis` and `numeric_subbases` (plus optional wrapper and time-dependence hooks), and external `OpAlgebra`s implement backend-agnostic 3-argument `numeric_operator(alg, op, dim)`; see "Adding a numeric backend" in the developer manual.
 
 ## [v0.15.0]
 

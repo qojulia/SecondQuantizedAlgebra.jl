@@ -144,43 +144,18 @@ QuantumToolboxBackend
 
 ### Bases and levels
 
-For an `NLevelSpace`, a `PauliSpace`, or a product of these, dimensions can be omitted
-with either `QuantumOpticsBackend()` or `QuantumToolboxBackend()`. The N-level state
-count comes from the space, and a Pauli space has two states.
+Finite spaces built from [`NLevelSpace`](@ref) and [`PauliSpace`](@ref) need no truncation dimensions, and retaining the full Hilbert space preserves spectator factors absent from the expression.
 
-```julia
-import QuantumOpticsBase
-import QuantumToolbox
-
+```@example avg
+import QuantumToolbox as QTB
 atom = NLevelSpace(:atom, 2)
-P = Transition(atom, :P, 2, 2)
-Poptics = to_numeric(P, atom; backend = QuantumOpticsBackend())
-Ptoolbox = to_numeric(P, atom; backend = QuantumToolboxBackend())
-# Equivalent explicit-dimension forms:
-Poptics = to_numeric(P, atom, 2; backend = QuantumOpticsBackend())
-Ptoolbox = to_numeric(P, atom, 2; backend = QuantumToolboxBackend())
-
 hfinite = atom ⊗ PauliSpace(:qubit)
 Pfinite = Transition(hfinite, :P, 2, 2, 1)
-for be in (QuantumOpticsBackend(), QuantumToolboxBackend())
-    @assert to_numeric(Pfinite, hfinite; backend = be) ≈
-        to_numeric(Pfinite, hfinite, (2, 2); backend = be)
-end
-
-@variables λ
-Hp = to_numeric(λ * cos(P), atom;
-    backend = QuantumToolboxBackend(), default_time_dependence = false)
-Hp(Dict(λ => 0.5), 0.7)
+size(to_numeric(Pfinite, hfinite; backend = QuantumOpticsBackend())),
+size(to_numeric(Pfinite, hfinite; backend = QuantumToolboxBackend()))
 ```
 
-Both Hilbert-space forms accept `default_time_dependence`. This keyword affects only
-QuantumToolbox: the default `true` uses `p[λ](t)`, and `false` uses `p[λ]`.
-QuantumOptics continues to use explicit `parameter` and `time_parameter` mappings;
-`default_time_dependence` has no effect on that backend. The supplied Hilbert space
-retains every tensor factor, including spectator subsystems absent from the expression.
-Fock and phase spaces still need a cutoff, and spin spaces need a spin length.
-
-A basis of the backend can be passed in place of the space and its truncation, and then also fixes the backend. Symbolic level names map to basis indices in the order of the levels of the [`NLevelSpace`](@ref), so ``g`` is the first basis state and ``e`` the second.
+When working directly with backend bases, pass the basis in place of `(h, dims)`. Symbolic level names follow the level order of the [`NLevelSpace`](@ref), so ``g`` maps to state 1 and ``e`` to state 2.
 
 ```@example avg
 bf = FockBasis(10)
@@ -189,31 +164,25 @@ b = bf ⊗ bn
 to_numeric(σ(:g, :e), b) == embed(b, 2, transition(bn, 1, 2))
 ```
 
-QuantumToolbox also accepts `to_numeric(expr, QuantumToolboxBackend())` without explicit dimensions for unambiguous systems of N-level or Pauli operators. Level counts come from the operators, and bound index ranges determine the number of copies of each subsystem. The ranges must be positive integers known at conversion time; symbolic counts can be fixed through `parameter`.
+With QuantumToolbox, unambiguous finite systems of N-level or Pauli operators (including bound index sums with integer ranges) can also be converted without supplying a Hilbert space; pass a Hilbert space or explicit dimensions when spectator subsystems or ambiguous layouts are present.
 
-```julia
-import QuantumToolbox
-
-atom = NLevelSpace(:atom, 2)
+```@example avg
 P = Transition(atom, :P, 2, 2)
-i = Index(atom, :i, 3, atom)
-S = Σ(IndexedOperator(P, i), i)
-Sn = to_numeric(cos(S), QuantumToolboxBackend())
-size(Sn) # (8, 8): three two-level sites
+i_atom = Index(atom, :i, 3, atom)
+S_atom = Σ(IndexedOperator(P, i_atom), i_atom)
+size(to_numeric(cos(S_atom), QuantumToolboxBackend()))
 ```
-
-The QuantumToolbox backend-only shorthand infers only the subsystems represented in the expression. Supply a Hilbert space to retain finite spectator subsystems, or an explicit basis or dimensions to resolve an ambiguous layout, and an explicit `sites` mapping when needed. Bosonic and phase-space operators still require a cutoff, and spin operators require a spin length, through the existing space-and-dimensions form.
 
 ### Time-dependent parameters
 
-Parameters that change in time go into `time_parameter`, as functions of time. The result is then the backend's time-dependent operator, a `TimeDependentSum` for QuantumOptics.
+Parameters that change in time go into `time_parameter` as functions of time, producing a `TimeDependentSum` on QuantumOptics or a `QobjEvo` on QuantumToolbox.
 
 ```@example avg
 Ht = to_numeric(H, h, (10, 2); backend, parameter = Dict(Δ => 0.5, g => 0.1), time_parameter = Dict(η => t -> 0.2 * sin(t)))
 Ht isa TimeDependentSum
 ```
 
-An explicit time dependence of the coefficients, such as a phase from a rotating frame, needs the time variable itself, given as `t => identity`. A constant may stand in `time_parameter` next to it.
+An explicit time dependence in coefficients, such as a phase from a rotating frame, needs `t => identity`, and constants may appear alongside it.
 
 ```@example avg
 Hd = η * (expim(Δ * t) * a + expim(-Δ * t) * a')
@@ -222,21 +191,16 @@ to_numeric(Hd, h, (10, 2); backend, parameter = Dict(Δ => 0.5), time_parameter 
 
 ### QuantumToolbox solver parameters
 
-With QuantumToolbox, scalar parameters left unspecified by `parameter` or `time_parameter` automatically become symbolic keys in the solver's parameter dictionary `p`, and the result is a native `QobjEvo`. The default `default_time_dependence = true` generates callbacks of the form `p[η](t)`; set it to `false` to use numeric values through `p[η]` instead. Explicit parameter mappings take precedence.
+On QuantumToolbox, leaving parameters out of `parameter` defers them to the solver's `params` dictionary `p` inside a native `QobjEvo`, as time-dependent callbacks `p[x](t)` or static entries `p[x]` when `default_time_dependence = false`.
 
-```julia
-import QuantumToolbox
-
-Ht = to_numeric(H, h, (10, 2); backend = QuantumToolboxBackend(), parameter = Dict(Δ => 0.5, g => 0.1))
-Ht(Dict(η => t -> 0.2 * sin(t)), 0.5)
-
-Hp = to_numeric(H, h, (10, 2); backend = QuantumToolboxBackend(), default_time_dependence = false)
-Hp(Dict(Δ => 0.5, g => 0.1, η => 0.2), 0.5)
+```@example avg
+Ht_qtb = to_numeric(H, h, (10, 2); backend = QuantumToolboxBackend(), parameter = Dict(Δ => 0.5, g => 0.1))
+Hp_qtb = to_numeric(H, h, (10, 2); backend = QuantumToolboxBackend(), default_time_dependence = false)
+size(Ht_qtb(Dict(η => t -> 0.2 * sin(t)), 0.5)),
+size(Hp_qtb(Dict(Δ => 0.5, g => 0.1, η => 0.2), 0.5))
 ```
 
-The same dictionary can be passed to a QuantumToolbox solver through its `params` keyword. Scalar prefactors of static matrix functions, such as `x * cos(S)`, also support these callbacks; parameters inside matrix-function arguments still require static values via `parameter`.
-
-Conversion uses QuantumToolbox's standard `QobjEvo` constructors and SciMLOperators representation. Coefficients are ordinary `(p, t)` callbacks, with the same evaluation and solver behavior as a hand-built `QobjEvo`. Evaluating `Ht(p, t)` materializes an operator and allocates its result.
+Outer prefactors of static matrix functions (such as `η * cos(P)`) support the same callbacks, while parameters inside matrix-function arguments still require static values via `parameter`.
 
 ### Custom operators and lazy output
 
@@ -248,7 +212,7 @@ a_displaced = embed(b, 1, destroy(bf)) + α * identityoperator(b)
 to_numeric(a' * a, b; operators = Dict(a => a_displaced)) ≈ to_numeric((a' + α) * (a + α), b)
 ```
 
-The default result is a sparse matrix. On a large product space, `op_type = identity` keeps the backend's lazy sum of tensor products and never forms the full matrix.
+The default result is a sparse matrix. With QuantumOptics on a large product space, `op_type = identity` keeps a `LazySum` of tensor products and never forms the full matrix.
 
 ```@example avg
 to_numeric(H, b; parameter, op_type = identity) isa LazySum
@@ -267,7 +231,7 @@ size(Hn)
 ```
 
 ```@docs
-to_numeric(::QAdd, ::Basis, ::AbstractDict{Int, Vector{Int}})
+to_numeric(::Any, ::Any, ::AbstractDict{Int, Vector{Int}})
 ```
 
 ## Expectation values
@@ -279,7 +243,7 @@ to_numeric(::QAdd, ::Basis, ::AbstractDict{Int, Vector{Int}})
 numeric_average(substitute(da, parameter), ψ)
 ```
 
-A vector of states, such as the output of a time evolution, gives a vector of values. `expect` is the same for operator expressions, under the name used by QuantumOptics.jl and QuantumToolbox.jl.
+A vector of states, such as the output of a time evolution, gives a vector of values. [`expect`](@ref expect(::QField, ::Any)) is the same for operator expressions, under the name used by QuantumOptics.jl and QuantumToolbox.jl.
 
 ```@example avg
 ψs = [coherentstate(bf, β) ⊗ nlevelstate(bn, 1) for β in (0.1, 0.5)]
