@@ -202,9 +202,10 @@ function numeric_operator_dict(be::NumericBackend, basis, operators::AbstractDic
     sizehint!(out, adjoint_ops ? 2 * length(operators) : length(operators))
     for (k, v) in operators
         op = operator_key(k)
-        m = to_sparse_complex(numeric_matrix(be, v))
-        size(m) == (n, n) || sub_size_error(op, size(m), n)
-        out[op] = m
+        source = numeric_matrix(be, v)
+        size(source) == (n, n) || sub_size_error(op, size(source), n)
+        m = to_sparse_complex(source)
+        out[op] = m === source ? copy(m) : m
         if adjoint_ops
             adj = Base.adjoint(op)
             haskey(operators, adj) || (out[adj] = copy(adjoint(m)))

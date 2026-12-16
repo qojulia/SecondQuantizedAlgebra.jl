@@ -109,6 +109,15 @@ function resolve_slot(op::QSym, sites::AbstractDict{Int, Vector{Int}})
     return unresolved_slot_error(op, si, length(slots))
 end
 
+function static_index_range(index::Index, rules::SubstitutionRules)
+    try
+        return to_complex(apply_parameter(index_range(index), rules))
+    catch err
+        err isa ArgumentError || rethrow()
+        return nothing
+    end
+end
+
 @noinline infer_sites_error() = throw(
     ArgumentError("cannot infer summed sites; supply an explicit sites mapping"),
 )
@@ -118,7 +127,7 @@ function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_
     !isempty(ctx.sites) && return ctx
     n = subbasis_count(ctx.backend, ctx.basis)
     rules = expand_parameter(parameter)
-    all(i -> i.space_index == 1 && to_complex(apply_parameter(index_range(i), rules)) == n, q.indices) &&
+    all(i -> i.space_index == 1 && static_index_range(i, rules) == n, q.indices) &&
         all(t -> all(op -> op.space_index == 1, t.ops), keys(q.arguments)) || infer_sites_error()
     return NumericContext(ctx.backend, ctx.basis, ctx.op_subs, Dict(1 => collect(1:n)))
 end
