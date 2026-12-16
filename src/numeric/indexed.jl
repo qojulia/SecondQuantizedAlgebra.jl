@@ -120,67 +120,57 @@ function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_
     return NumericContext(ctx.backend, ctx.basis, ctx.op_subs, Dict(1 => collect(1:n)))
 end
 
+function checked_sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_SCALAR_SUBS)
+    ctx = sum_context(q, ctx, parameter)
+    validate_sites(ctx.backend, ctx.basis, ctx.sites)
+    return ctx
+end
+
+function add_triplets(acc::SparseMat, rows::Vector{Int}, cols::Vector{Int}, vals::Vector{ComplexF64})
+    batch = sparse(rows, cols, vals, size(acc)...)
+    return nnz(acc) == 0 ? batch : acc + batch
+end
+
 """
-    streamed_sum_sparse_validated(q, ctx, rules) -> SparseMat
+    streamed_sum_sparse(q, ctx, rules) -> SparseMat
 
 Sparse matrix of an indexed sum, written out term by term. Triplets are flushed into the
 accumulator in bounded batches, which caps memory without a sparse addition per term.
 """
-function streamed_sum_sparse_validated(q::QAdd, ctx::NumericContext, rules::SplitScalarRules)
+function streamed_sum_sparse(q::QAdd, ctx::NumericContext, rules::SplitScalarRules)
     dims = subbasis_dims(ctx.backend, ctx.basis)
-    N = prod_range(dims, 1, length(dims))
+    N = prod(dims)
     flush_limit = max(4 * N, 65536)
     acc = Ref{SparseMat}(spzeros(ComplexF64, N, N))
     rows, cols, vals = Int[], Int[], ComplexF64[]
     foreach_unrolled(q, ctx.sites, rules) do term, coefficient, substitution
         c = to_complex(coefficient)
         iszero(c) && return nothing
-        factors = contract_local_factors(relabel(term.ops, substitution), ctx)
-        append_scaled!(rows, cols, vals, c, term_sparse_matrix(factors, ctx.backend, dims))
+        m = op_product_matrix(relabel(term.ops, substitution), ctx, dims, NoLeafCache())
+        append_scaled!(rows, cols, vals, c, m)
         if length(vals) >= flush_limit
-            acc[] = acc[] + sparse(rows, cols, vals, N, N)
+            acc[] = add_triplets(acc[], rows, cols, vals)
             empty!(rows)
             empty!(cols)
             empty!(vals)
         end
         return nothing
     end
-    isempty(vals) && return acc[]
-    return nnz(acc[]) == 0 ? sparse(rows, cols, vals, N, N) : acc[] + sparse(rows, cols, vals, N, N)
+    return isempty(vals) ? acc[] : add_triplets(acc[], rows, cols, vals)
 end
 
-function streamed_sum_sparse(
-        q::QAdd, ctx::NumericContext,
-        rules::SplitScalarRules = split_scalar_subs(NO_SCALAR_SUBS),
-    )
-    ctx = sum_context(q, ctx)
-    validate_sites(ctx.backend, ctx.basis, ctx.sites)
-    return streamed_sum_sparse_validated(q, ctx, rules)
-end
-
-function streamed_sum_validated(q::QAdd{A}, ctx::NumericContext, op_type, rules::SplitScalarRules) where {A}
+function streamed_sum(q::QAdd{A}, ctx::NumericContext, op_type, rules::SplitScalarRules) where {A}
     if op_type === identity
         terms = OpTerm{A}[(to_complex(c), ops) for (c, ops) in unrolled_terms(q, ctx.sites, rules)]
         return static_operator(terms, ctx, op_type)
     end
-    mat = streamed_sum_sparse_validated(q, ctx, rules)
-    return apply_op_type(ctx.backend, numeric_wrap(ctx.backend, ctx.basis, mat), op_type)
-end
-
-function streamed_sum(
-        q::QAdd, ctx::NumericContext, op_type,
-        rules::SplitScalarRules = split_scalar_subs(NO_SCALAR_SUBS),
-    )
-    ctx = sum_context(q, ctx)
-    validate_sites(ctx.backend, ctx.basis, ctx.sites)
-    return streamed_sum_validated(q, ctx, op_type, rules)
+    return eager_operator(streamed_sum_sparse(q, ctx, rules), ctx, op_type)
 end
 
 function indexed_result(q::QAdd, ctx::NumericContext, parameter::AbstractDict, tp, op_type)
-    ctx = sum_context(q, ctx, parameter)
-    validate_sites(ctx.backend, ctx.basis, ctx.sites)
+    ctx = checked_sum_context(q, ctx, parameter)
     rules = split_scalar_subs(parameter)
-    isempty(tp) && return streamed_sum_validated(q, ctx, op_type, rules)
+    isempty(tp) && return streamed_sum(q, ctx, op_type, rules)
     check_td_op_type(op_type)
     return to_numeric_td(unrolled_terms(q, ctx.sites, rules), ctx, tp)
 end

@@ -5,55 +5,35 @@
     ),
 )
 
+apply_parameter(q::QExpr, r::SubstitutionRules) = substitute_with(q, r)
+
 to_numeric_lazy(::QExpr, ::NumericContext) = qexpr_numeric_error()
 
 function to_numeric_translated(
         q::QExpr, ctx::NumericContext, parameter, time_parameter, op_type,
     )
-    q_sub = substitute_with(q, parameter)
     if !isempty(time_parameter)
         check_td_op_type(op_type)
-        terms = formal_td_terms(q_sub, ctx, parameter)
-        return formal_td_operator(terms, ctx, time_parameter)
+        return to_numeric_td(formal_td_terms(q, ctx, parameter), ctx, time_parameter)
     end
-    vars = get_variables(q_sub)
-    (has_numeric_sum(q_sub) || isempty(vars)) || throw(
+    vars = get_variables(q)
+    (has_numeric_sum(q) || isempty(vars)) || throw(
         ArgumentError(
             "numeric conversion requires static QExpr with no free parameters; " *
                 "supply values for $(join(vars, ", ")) via `parameter`.",
         )
     )
-    return formal_static_operator(q_sub, ctx, op_type, parameter)
+    return eager_operator(formal_static_sparse(q, ctx, parameter), ctx, op_type)
 end
 
-function formal_td_operator(terms::Vector{Tuple{CNum, SparseMat}}, ctx::NumericContext, time_parameter)
-    basevars, valuefuncs, p_aware = time_basis(time_parameter)
-    coeffs = TDCoeff[td_coeff(to_num(c), basevars, valuefuncs, p_aware) for (c, _) in terms]
-    ops = [numeric_wrap(ctx.backend, ctx.basis, mat) for (_, mat) in terms]
-    return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
-end
-
-function formal_td_terms(q::QAdd{A}, ctx::NumericContext, rules::SubstitutionRules) where {A}
-    if isempty(q.indices)
-        terms = coeff_terms(q)
-    else
-        ctx = sum_context(q, ctx, rules.scalars)
-        validate_sites(ctx.backend, ctx.basis, ctx.sites)
-        terms = unrolled_terms(q, ctx.sites, split_scalar_subs(rules.scalars))
-    end
-    dims = subbasis_dims(ctx.backend, ctx.basis)
-    cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
-    result = Tuple{CNum, SparseMat}[]
-    sizehint!(result, length(terms))
-    for (c, ops) in terms
-        push!(result, (c, term_sparse_matrix(contract_local_factors(ops, ctx, cache), ctx.backend, dims)))
-    end
-    isempty(result) && push!(result, (CNUM_ZERO, sparse_identity(prod_range(dims, 1, length(dims)))))
-    return result
+function formal_td_terms(q::QAdd, ctx::NumericContext, rules::SubstitutionRules)
+    isempty(q.indices) && return sparse_coeff_terms(coeff_terms(q), ctx)
+    sctx = checked_sum_context(q, ctx, rules.scalars)
+    return sparse_coeff_terms(unrolled_terms(q, sctx.sites, split_scalar_subs(rules.scalars)), sctx)
 end
 
 function formal_td_terms(q::QExpr, ctx::NumericContext, rules::SubstitutionRules)
-    result = Tuple{CNum, SparseMat}[]
+    result = SparseCoeffTerm[]
     if q.kind == QEXPR_ADD
         for arg in q.args
             append!(result, formal_td_terms(arg, ctx, rules))
@@ -64,10 +44,10 @@ function formal_td_terms(q::QExpr, ctx::NumericContext, rules::SubstitutionRules
             push!(result, (q.coeff, sparse_identity(total_dim(ctx.backend, ctx.basis))))
         else
             first_terms = formal_td_terms(first(q.args), ctx, rules)
-            result = Tuple{CNum, SparseMat}[(q.coeff * c, mat) for (c, mat) in first_terms]
+            result = SparseCoeffTerm[(q.coeff * c, mat) for (c, mat) in first_terms]
             for arg in Iterators.drop(q.args, 1)
                 children = formal_td_terms(arg, ctx, rules)
-                result = Tuple{CNum, SparseMat}[(c * d, left * right) for (c, left) in result for (d, right) in children]
+                result = SparseCoeffTerm[(c * d, left * right) for (c, left) in result for (d, right) in children]
             end
         end
     else
@@ -81,10 +61,9 @@ has_numeric_sum(q::QAdd) = !isempty(q.indices)
 has_numeric_sum(q::QExpr) = any(has_numeric_sum, q.args)
 
 function formal_numeric_argument(q::QAdd, ctx::NumericContext, rules::SubstitutionRules)
-    isempty(q.indices) && return assemble_op_terms_sparse(op_terms(apply_parameter(q, rules)), ctx)
-    sctx = sum_context(q, ctx, rules.scalars)
-    validate_sites(sctx.backend, sctx.basis, sctx.sites)
-    return streamed_sum_sparse_validated(q, sctx, split_scalar_subs(rules.scalars))
+    isempty(q.indices) && return assemble_op_terms_sparse(op_terms(q), ctx)
+    sctx = checked_sum_context(q, ctx, rules.scalars)
+    return streamed_sum_sparse(q, sctx, split_scalar_subs(rules.scalars))
 end
 formal_numeric_argument(q::QExpr, ctx::NumericContext, rules::SubstitutionRules) =
     formal_static_sparse(q, ctx, rules)
@@ -108,14 +87,21 @@ function formal_static_sparse(q::QExpr, ctx::NumericContext, rules::Substitution
     return isone(c) ? result : c * result
 end
 
-function formal_static_operator(q::QExpr, ctx::NumericContext, op_type, rules::SubstitutionRules)
-    wrapped = numeric_wrap(ctx.backend, ctx.basis, formal_static_sparse(q, ctx, rules))
-    return apply_op_type(ctx.backend, wrapped, op_type)
-end
-
 function formal_function(kind::QExprKind, argument::SparseMat)
     dense_arg = Matrix{ComplexF64}(argument)
     kind == QEXPR_SIN && return sparse(sin(dense_arg))
     kind == QEXPR_COS && return sparse(cos(dense_arg))
     return sparse(numeric_expim(dense_arg))
+end
+
+"""
+    numeric_expim(matrix) -> Matrix{ComplexF64}
+
+`exp(im * matrix)`. A matrix that is Hermitian up to round-off (backward-error scale `n * eps`)
+is replaced by the nearest Hermitian one, so the dropped anti-Hermitian part never exceeds
+round-off.
+"""
+function numeric_expim(matrix::Matrix{ComplexF64})
+    isapprox(matrix, matrix'; rtol = size(matrix, 1) * eps()) || return exp(im * matrix)
+    return cis(LinearAlgebra.Hermitian((matrix + matrix') / 2))
 end

@@ -63,14 +63,6 @@ function to_numeric(
         default_time_dependence::Bool = true,
         sites::AbstractDict = EMPTY_SITES,
     ) where {H <: HilbertSpace, B <: NumericBackend}
-    if op isa AbstractVector
-        return [
-            to_numeric(
-                x, h, dims; backend, parameter, time_parameter, operators, adjoint_ops, op_type,
-                default_time_dependence, sites,
-            ) for x in op
-        ]
-    end
     h isa ProductSpace && check_product_dims(h, dims)
     b = numeric_basis(backend, h, dims)
     return to_numeric_kw(
@@ -81,15 +73,12 @@ end
 
 function to_numeric(op::Op, b::Basis)
     be = numeric_backend(b)
-    return numeric_wrap(be, b, single_op_sparse(op, NumericContext(be, b, NO_SUBS)))
+    return static_operator(op, NumericContext(be, numeric_basis(b)), EagerOperator())
 end
 function to_numeric(q::QAdd, b::Basis)
     be = numeric_backend(b)
-    auto_time_parameters(be) && return to_numeric_kw(
-        be, q, b; parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
-        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
-    )
-    return static_operator(q, NumericContext(be, b, NO_SUBS), EagerOperator())
+    auto_time_parameters(be) && return to_numeric_kw(be, q, numeric_basis(b))
+    return static_operator(q, NumericContext(be, numeric_basis(b)), EagerOperator())
 end
 
 function to_numeric(
@@ -99,14 +88,6 @@ function to_numeric(
         default_time_dependence::Bool = true,
         sites::AbstractDict = EMPTY_SITES,
     )
-    if op isa AbstractVector
-        return [
-            to_numeric(
-                x, target; parameter, time_parameter, operators, adjoint_ops, op_type,
-                default_time_dependence, sites,
-            ) for x in op
-        ]
-    end
     be = numeric_backend(target)
     b = numeric_basis(target)
     return to_numeric_kw(
@@ -118,10 +99,7 @@ end
 function to_numeric(op, target, d::AbstractDict{<:QSym})
     be = numeric_backend(target)
     b = numeric_basis(target)
-    return to_numeric_kw(
-        be, op, b; parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
-        operators = d, adjoint_ops = false, op_type = EagerOperator(),
-    )
+    return to_numeric_kw(be, op, b; operators = d, adjoint_ops = false)
 end
 
 """
@@ -199,6 +177,12 @@ function inferred_site_count(index::Index, rules::SubstitutionRules)
     return Int(real(value))
 end
 
+function record_site_count!(counts::Dict{Int, Int}, slot::Int, count::Int)
+    get!(counts, slot, count) == count ||
+        throw(ArgumentError("conflicting indexed ranges; supply explicit dimensions and sites"))
+    return counts
+end
+
 function inferred_layout!(
         dimensions::Dict{Int, Int}, counts::Dict{Int, Int}, unindexed::Set{Int},
         q::QAdd, rules::SubstitutionRules,
@@ -206,8 +190,7 @@ function inferred_layout!(
     for index in q.indices
         slot = Int(index.space_index)
         count = inferred_site_count(index, rules)
-        get(counts, slot, count) == count || throw(ArgumentError("conflicting indexed ranges; supply explicit dimensions and sites"))
-        counts[slot] = count
+        record_site_count!(counts, slot, count)
     end
     for op in get_operators(q)
         slot = Int(op.space_index)
@@ -225,8 +208,7 @@ function inferred_layout!(
                 throw(ArgumentError("cannot infer a layout for a free index; bind it with Σ or supply explicit dimensions and sites"))
             end
             count = inferred_site_count(op.index, rules)
-            get(counts, slot, count) == count || throw(ArgumentError("conflicting indexed ranges; supply explicit dimensions and sites"))
-            counts[slot] = count
+            record_site_count!(counts, slot, count)
             index_slot(op.index) <= count || throw(ArgumentError("indexed site exceeds its range"))
         else
             push!(unindexed, slot)

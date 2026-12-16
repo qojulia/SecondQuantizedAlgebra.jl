@@ -3,20 +3,9 @@ const NumericFactor = Tuple{Int, SparseMat}
 const LazyTerm = Tuple{ComplexF64, Vector{NumericFactor}}
 
 @inline to_sparse_complex(m::SparseMat) = m
-@inline to_sparse_complex(m::AbstractMatrix) = SparseMat(sparse(m))
+@inline to_sparse_complex(m::AbstractMatrix) = SparseMat(m)
 
-function sparse_identity(n::Int, val::ComplexF64 = 1.0 + 0.0im)
-    iszero(val) && return spzeros(ComplexF64, n, n)
-    colptr = Vector{Int}(undef, n + 1)
-    rowval = Vector{Int}(undef, n)
-    nzval = fill(val, n)
-    @inbounds for j in 1:n
-        colptr[j] = j
-        rowval[j] = j
-    end
-    @inbounds colptr[n + 1] = n + 1
-    return SparseMatrixCSC(n, n, colptr, rowval, nzval)
-end
+sparse_identity(n::Int, val::ComplexF64 = 1.0 + 0.0im) = sparse(val * LinearAlgebra.I, n, n)
 
 function append_scaled!(
         rows::Vector{Int}, cols::Vector{Int}, vals::Vector{ComplexF64},
@@ -53,7 +42,12 @@ end
     ArgumentError("no `numeric_operator` method defined for $(typeof(alg)) and kind $(op.kind)"),
 )
 
-function sparse_offdiag(dim::Int, up_fn::F1, dn_fn::F2) where {F1, F2}
+"""
+    sparse_offdiag(dim, up_fn) -> SparseMat
+
+Hermitian tridiagonal matrix with zero diagonal and `up_fn(k)` at `(k, k + 1)`.
+"""
+function sparse_offdiag(dim::Int, up_fn::F) where {F}
     dim == 1 && return spzeros(ComplexF64, 1, 1)
     m = 2 * (dim - 1)
     colptr = Vector{Int}(undef, dim + 1)
@@ -62,14 +56,14 @@ function sparse_offdiag(dim::Int, up_fn::F1, dn_fn::F2) where {F1, F2}
     @inbounds begin
         colptr[1] = 1
         rowval[1] = 2
-        nzval[1] = dn_fn(1)
+        nzval[1] = conj(up_fn(1))
         pos = 2
         for j in 2:(dim - 1)
             colptr[j] = pos
             rowval[pos] = j - 1
             nzval[pos] = up_fn(j - 1)
             rowval[pos + 1] = j + 1
-            nzval[pos + 1] = dn_fn(j)
+            nzval[pos + 1] = conj(up_fn(j))
             pos += 2
         end
         colptr[dim] = pos
@@ -112,11 +106,10 @@ end
 
 function numeric_operator(::PhaseSpaceAlgebra, op::Op, dim::Int)
     dim >= 1 || dim_error("PhaseSpace", dim)
-    s = Float64(1 / sqrt(2))
-    if op.kind === OP_POSITION
-        return sparse_offdiag(dim, k -> ComplexF64(s * sqrt(Float64(k))), k -> ComplexF64(s * sqrt(Float64(k))))
-    end
-    return sparse_offdiag(dim, k -> ComplexF64(0.0, -s * sqrt(Float64(k))), k -> ComplexF64(0.0, s * sqrt(Float64(k))))
+    s = 1 / sqrt(2)
+    amplitude(k) = s * sqrt(Float64(k))
+    op.kind === OP_POSITION && return sparse_offdiag(dim, ComplexF64 ∘ amplitude)
+    return sparse_offdiag(dim, k -> ComplexF64(0.0, -amplitude(k)))
 end
 
 function numeric_operator(::TransitionAlgebra, op::Op, dim::Int)
@@ -163,18 +156,9 @@ function numeric_operator(::SpinAlgebra, op::Op, dim::Int)
         @inbounds colptr[dim + 1] = pos
         return SparseMatrixCSC(dim, dim, colptr, rowval, nzval)
     end
-    if op.l1 == 1
-        return sparse_offdiag(
-            dim,
-            k -> ComplexF64(0.5 * sqrt(Float64(k * (dim - k)))),
-            k -> ComplexF64(0.5 * sqrt(Float64(k * (dim - k)))),
-        )
-    end
-    return sparse_offdiag(
-        dim,
-        k -> ComplexF64(0.0, -0.5 * sqrt(Float64(k * (dim - k)))),
-        k -> ComplexF64(0.0, 0.5 * sqrt(Float64(k * (dim - k)))),
-    )
+    amplitude(k) = 0.5 * sqrt(Float64(k * (dim - k)))
+    op.l1 == 1 && return sparse_offdiag(dim, ComplexF64 ∘ amplitude)
+    return sparse_offdiag(dim, k -> ComplexF64(0.0, -amplitude(k)))
 end
 
 numeric_operator(::CollectiveAlgebra, ::Op, dim::Int) = collective_dim_error(dim)
@@ -186,15 +170,7 @@ numeric_operator(alg::OpAlgebra, op::Op, ::Int) = missing_numeric_op_error(alg, 
 @inline extract_subbasis_dims(be::NumericBackend, subs::Tuple) = map(s -> numeric_dim(be, s), subs)
 @inline extract_subbasis_dims(be::NumericBackend, subs) = Int[numeric_dim(be, s) for s in subs]
 
-@inline total_dim(be::NumericBackend, basis) = total_dim_subs(be, numeric_subbases(be, basis))
-@inline total_dim_subs(be::NumericBackend, subs::Tuple) = prod_range(extract_subbasis_dims(be, subs), 1, length(subs))
-@inline function total_dim_subs(be::NumericBackend, subs)
-    n = 1
-    for s in subs
-        n *= numeric_dim(be, s)
-    end
-    return n
-end
+total_dim(be::NumericBackend, basis) = prod(subbasis_dims(be, basis))
 
 @noinline invalid_slot_error(n::Int, slot::Int) = throw(
     ArgumentError("numeric basis has $n subsystem$(n == 1 ? "" : "s"), not slot $slot"),
@@ -263,15 +239,11 @@ function embed_identity(left::Int, m::SparseMat, right::Int)
 end
 
 function embed_sparse(::ForwardKron, dims, slot::Int, m::SparseMat)
-    n = length(dims)
-    n == 1 && return m
-    return embed_identity(prod_range(dims, 1, slot - 1), m, prod_range(dims, slot + 1, n))
+    return embed_identity(prod_range(dims, 1, slot - 1), m, prod_range(dims, slot + 1, length(dims)))
 end
 
 function embed_sparse(::ReverseKron, dims, slot::Int, m::SparseMat)
-    n = length(dims)
-    n == 1 && return m
-    return embed_identity(prod_range(dims, slot + 1, n), m, prod_range(dims, 1, slot - 1))
+    return embed_identity(prod_range(dims, slot + 1, length(dims)), m, prod_range(dims, 1, slot - 1))
 end
 
 function factor_position(factors::Vector{NumericFactor}, slot::Int)
@@ -320,40 +292,47 @@ function all_distinct_local(factors::Vector{NumericFactor})
     return true
 end
 
+@inline function embed_factor(order::O, dims, factor::NumericFactor) where {O <: Union{ForwardKron, ReverseKron}}
+    slot, m = factor
+    return slot == 0 ? m : embed_sparse(order, dims, slot, m)
+end
+
 function term_sparse_matrix(factors::Vector{NumericFactor}, be::NumericBackend, dims)
-    isempty(factors) && return sparse_identity(prod_range(dims, 1, length(dims)))
-    if length(factors) == 1
-        slot, m = factors[1]
-        return slot == 0 ? m : embed_sparse(numeric_kron_order(be), dims, slot, m)
-    end
+    isempty(factors) && return sparse_identity(prod(dims))
     order = numeric_kron_order(be)
-    if all_distinct_local(factors)
-        return kron_distinct_slots(order, dims, factors)
-    end
-    slot1, m1 = factors[1]
-    acc = slot1 == 0 ? m1 : embed_sparse(order, dims, slot1, m1)
+    length(factors) > 1 && all_distinct_local(factors) && return kron_distinct_slots(order, dims, factors)
+    acc = embed_factor(order, dims, factors[1])
     for k in 2:length(factors)
-        sk, mk = factors[k]
-        acc = acc * (sk == 0 ? mk : embed_sparse(order, dims, sk, mk))
+        acc = acc * embed_factor(order, dims, factors[k])
     end
     return acc
 end
 
-function assemble_sparse(be::NumericBackend, basis, terms::Vector{LazyTerm})
-    dims = subbasis_dims(be, basis)
-    N = prod_range(dims, 1, length(dims))
-    isempty(terms) && return spzeros(ComplexF64, N, N)
+"""
+    weighted_sum(term_matrix, terms, n) -> SparseMat
+
+Sum of `c * term_matrix(term)` over `terms`, where `c = first(term)` and every matrix is
+`n × n`. Terms with a zero coefficient are never built, and a single term skips the triplets.
+"""
+function weighted_sum(term_matrix::F, terms::Vector, n::Int) where {F}
+    isempty(terms) && return spzeros(ComplexF64, n, n)
     if length(terms) == 1
-        c, factors = terms[1]
-        iszero(c) && return spzeros(ComplexF64, N, N)
-        isempty(factors) && return sparse_identity(N, c)
-        m = term_sparse_matrix(factors, be, dims)
+        term = only(terms)
+        c = first(term)
+        iszero(c) && return spzeros(ComplexF64, n, n)
+        m = term_matrix(term)
         return isone(c) ? m : c * m
     end
     rows, cols, vals = Int[], Int[], ComplexF64[]
-    for (c, factors) in terms
+    for term in terms
+        c = first(term)
         iszero(c) && continue
-        append_scaled!(rows, cols, vals, c, term_sparse_matrix(factors, be, dims))
+        append_scaled!(rows, cols, vals, c, term_matrix(term))
     end
-    return sparse(rows, cols, vals, N, N)
+    return sparse(rows, cols, vals, n, n)
+end
+
+function assemble_sparse(be::NumericBackend, basis, terms::Vector{LazyTerm})
+    dims = subbasis_dims(be, basis)
+    return weighted_sum(((_, factors),) -> term_sparse_matrix(factors, be, dims), terms, prod(dims))
 end

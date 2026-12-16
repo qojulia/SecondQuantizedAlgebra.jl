@@ -296,8 +296,8 @@ numeric_backend(target) = unsupported_numeric_target_error(target)
     numeric_expect(be::NumericBackend, numop, state)
 
 Expectation value of `numop` in `state` (a `ComplexF64`), or a `Vector{ComplexF64}` when
-`state` is a vector of states. `numop` is produced by [`numeric_lazy`](@ref) if implemented,
-otherwise by [`numeric_wrap`](@ref).
+`state` is a vector of states. `numop` is produced by [`numeric_lazy`](@ref), which defaults to
+[`numeric_wrap`](@ref).
 
 Defaults to `QuantumInterface.expect` for `AbstractOperator`/`StateVector`, `dot(ψ, M, ψ)`
 for raw matrix and numeric-vector pairs, and elementwise evaluation for vectors of states.
@@ -362,11 +362,4 @@ function default_backend()
                 "to enable `to_numeric`/`numeric_average`.",
         ),
     )
-end
-
-function numeric_expim(matrix::Matrix{ComplexF64})
-    # Accept only round-off asymmetry (backward-error scale n·eps) and use the nearest
-    # Hermitian matrix, so the dropped anti-Hermitian part never exceeds round-off.
-    isapprox(matrix, matrix'; rtol = size(matrix, 1) * eps()) || return exp(im * matrix)
-    return cis(LinearAlgebra.Hermitian((matrix + matrix') / 2))
 end

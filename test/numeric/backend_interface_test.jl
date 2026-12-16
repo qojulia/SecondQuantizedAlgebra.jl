@@ -1,7 +1,5 @@
 using SecondQuantizedAlgebra
-import SecondQuantizedAlgebra: numeric_backend, numeric_basis, numeric_expect,
-    numeric_kron_order, numeric_matrix, numeric_scaled_td, numeric_subbases,
-    numeric_time_dependent, numeric_wrap, numeric_wrap_superoperator,
+import SecondQuantizedAlgebra: numeric_backend, numeric_basis, numeric_subbases,
     ReverseKron, to_numeric_master
 import QuantumInterface: Basis
 import QuantumToolbox as QTB
@@ -82,11 +80,21 @@ end
 Base.length(b::CustomQIBasis) = only(b.shape)
 SecondQuantizedAlgebra.numeric_backend(::CustomQIBasis) = MockNumericBackend()
 SecondQuantizedAlgebra.numeric_basis(b::CustomQIBasis) = MockBasis(b.shape)
-SecondQuantizedAlgebra.numeric_subbases(::MockNumericBackend, b::CustomQIBasis) = b.shape
-SecondQuantizedAlgebra.numeric_wrap(::MockNumericBackend, ::CustomQIBasis, data::SparseMatrixCSC{ComplexF64, Int}) =
-    MockEagerOperator(Matrix(data))
+
+struct WrongLeafBackend <: SecondQuantizedAlgebra.NumericBackend end
+SecondQuantizedAlgebra.numeric_basis(::WrongLeafBackend, ::FockSpace, cutoff) = (Int(cutoff) + 1,)
+SecondQuantizedAlgebra.numeric_subbases(::WrongLeafBackend, dims::Tuple{Vararg{Int}}) = dims
+SecondQuantizedAlgebra.numeric_operator(
+    ::WrongLeafBackend, ::SecondQuantizedAlgebra.FockAlgebra, ::SecondQuantizedAlgebra.Op, dim::Int,
+) = ones(ComplexF64, dim + 1, dim)
 
 @testset "Numeric backend interface" begin
+    @testset "wrong-sized local matrices are rejected" begin
+        a = Destroy(FockSpace(:c), :a)
+        @test_throws DimensionMismatch to_numeric(a, FockSpace(:c), 2; backend = WrongLeafBackend())
+        @test_throws DimensionMismatch to_numeric(a' * a + a, FockSpace(:c), 2; backend = WrongLeafBackend())
+    end
+
     @testset "third-party wrapped backend contract" begin
         h = FockSpace(:mock)
         @qnumbers a::Destroy(h)

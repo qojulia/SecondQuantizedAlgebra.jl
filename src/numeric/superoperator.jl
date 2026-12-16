@@ -35,37 +35,71 @@ function side_matrix(
         leaf_cache::Dict{Tuple{Op{A}, Int}, SparseMat},
     ) where {A}
     return get!(cache, side_key(ops, ctx)) do
-        term_sparse_matrix(contract_local_factors(ops, ctx, leaf_cache), ctx.backend, dims)
+        op_product_matrix(ops, ctx, dims, leaf_cache)
     end
 end
 
+function sandwich_matrix(
+        left::Vector{Op{A}}, right::Vector{Op{A}}, ctx::NumericContext, dims,
+        cache::Dict{SideKey{A}, SparseMat},
+        leaf_cache::Dict{Tuple{Op{A}, Int}, SparseMat},
+    ) where {A}
+    l = side_matrix(left, ctx, dims, cache, leaf_cache)
+    r = side_matrix(right, ctx, dims, cache, leaf_cache)
+    return kron(transpose(r), l)
+end
+
+function append_scaled_sandwich!(
+        rows::Vector{Int}, cols::Vector{Int}, vals::Vector{ComplexF64},
+        c::ComplexF64, left::SparseMat, right::SparseMat,
+    )
+    n = size(left, 1)
+    rvl, nzl = rowvals(left), nonzeros(left)
+    rvr, nzr = rowvals(right), nonzeros(right)
+    for jr in axes(right, 2), kr in nzrange(right, jr)
+        row0, col0, cr = (jr - 1) * n, (rvr[kr] - 1) * n, c * nzr[kr]
+        for jl in axes(left, 2), kl in nzrange(left, jl)
+            push!(rows, row0 + rvl[kl])
+            push!(cols, col0 + jl)
+            push!(vals, cr * nzl[kl])
+        end
+    end
+    return rows
+end
+
+"""
+    eager_superoperator(terms, ctx)
+
+Superoperator `Σ c * (Rᵀ ⊗ L)`. A single term is a plain Kronecker product; several are written
+straight into the triplets, without building each product.
+"""
 function eager_superoperator(terms::Vector{SandwichTerm{A}}, ctx::NumericContext) where {A}
     dims = subbasis_dims(ctx.backend, ctx.basis)
-    n = prod_range(dims, 1, length(dims))
+    n = prod(dims)^2
     cache = Dict{SideKey{A}, SparseMat}()
     leaf_cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
     if length(terms) == 1
-        c, l, r = terms[1]
-        iszero(c) && return numeric_wrap_superoperator(ctx.backend, ctx.basis, spzeros(ComplexF64, n^2, n^2))
-        left = side_matrix(l, ctx, dims, cache, leaf_cache)
-        right = side_matrix(r, ctx, dims, cache, leaf_cache)
-        m = kron(transpose(right), left)
-        return numeric_wrap_superoperator(ctx.backend, ctx.basis, isone(c) ? m : c * m)
+        m = weighted_sum(terms, n) do (_, left, right)
+            sandwich_matrix(left, right, ctx, dims, cache, leaf_cache)
+        end
+        return numeric_wrap_superoperator(ctx.backend, ctx.basis, m)
     end
     rows, cols, vals = Int[], Int[], ComplexF64[]
-    for (c, l, r) in terms
+    for (c, left, right) in terms
         iszero(c) && continue
-        left = side_matrix(l, ctx, dims, cache, leaf_cache)
-        right = side_matrix(r, ctx, dims, cache, leaf_cache)
-        append_scaled!(rows, cols, vals, c, kron(transpose(right), left))
+        l = side_matrix(left, ctx, dims, cache, leaf_cache)
+        r = side_matrix(right, ctx, dims, cache, leaf_cache)
+        append_scaled_sandwich!(rows, cols, vals, c, l, r)
     end
-    return numeric_wrap_superoperator(ctx.backend, ctx.basis, sparse(rows, cols, vals, n^2, n^2))
+    return numeric_wrap_superoperator(ctx.backend, ctx.basis, sparse(rows, cols, vals, n, n))
 end
 
 sandwich_terms(S::SuperOperator{A}) where {A} =
     SandwichTerm{A}[(to_complex(c), t.left, t.right) for (t, c) in S.arguments]
 
 apply_parameter(S::SuperOperator, r::SubstitutionRules) = substitute_with(S, r)
+apply_parameter(L::Lindbladian{<:QAdd}, r::SubstitutionRules) = apply_parameter(SuperOperator(L), r)
+apply_parameter(X::FormalMap, ::SubstitutionRules) = X
 
 function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::AbstractDict) where {A}
     terms = SandwichTerm{A}[]
@@ -76,25 +110,22 @@ function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}},
 end
 
 function to_numeric_translated(S::SuperOperator, ctx::NumericContext, parameter, time_parameter, op_type)
-    S_ = apply_parameter(S, parameter)
     isempty(ctx.sites) || validate_sites(ctx.backend, ctx.basis, ctx.sites)
-    if !isempty(S_.indices)
+    if !isempty(S.indices)
         isempty(ctx.sites) && indexed_map_error()
         isempty(time_parameter) || throw(
             ArgumentError("time-dependent indexed superoperators are not supported"),
         )
-        terms = unrolled_sandwiches(S_, ctx.sites, parameter.scalars)
+        terms = unrolled_sandwiches(S, ctx.sites, parameter.scalars)
         return apply_op_type(ctx.backend, eager_superoperator(terms, ctx), op_type)
     end
     if isempty(time_parameter)
-        return apply_op_type(ctx.backend, eager_superoperator(sandwich_terms(S_), ctx), op_type)
+        return apply_op_type(ctx.backend, eager_superoperator(sandwich_terms(S), ctx), op_type)
     end
     check_td_op_type(op_type)
-    return to_numeric_td(S_, ctx, time_parameter)
+    return to_numeric_td(S, ctx, time_parameter)
 end
 
-to_numeric_translated(L::Lindbladian{<:QAdd}, ctx::NumericContext, parameter, time_parameter, op_type) =
-    to_numeric_translated(SuperOperator(L), ctx, parameter, time_parameter, op_type)
 to_numeric_translated(::FormalMap, ::NumericContext, parameter, time_parameter, op_type) =
     formal_map_numeric_error()
 
@@ -109,14 +140,11 @@ function to_numeric_td(S::SuperOperator{A}, ctx::NumericContext, time_parameter)
     sizehint!(mats, length(S.arguments))
     for (t, c) in S.arguments
         push!(coeffs, td_coeff(to_num(c), basevars, valuefuncs, p_aware))
-        left = side_matrix(t.left, ctx, dims, cache, leaf_cache)
-        right = side_matrix(t.right, ctx, dims, cache, leaf_cache)
-        push!(mats, kron(transpose(right), left))
+        push!(mats, sandwich_matrix(t.left, t.right, ctx, dims, cache, leaf_cache))
     end
     if isempty(coeffs)
-        n = prod_range(dims, 1, length(dims))
         push!(coeffs, 0.0im)
-        push!(mats, sparse_identity(n^2))
+        push!(mats, sparse_identity(prod(dims)^2))
     end
     ops = [numeric_wrap_superoperator(ctx.backend, ctx.basis, m) for m in mats]
     return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
@@ -181,7 +209,7 @@ function to_numeric_master(
     )
     h isa ProductSpace && check_product_dims(h, dims)
     basis = numeric_basis(backend, h, dims)
-    site_map = Dict{Int, Vector{Int}}(sites)
+    site_map = numeric_sites(sites)
     isempty(site_map) || validate_sites(backend, basis, site_map)
     rules = expand_parameter(parameter)
     tp = normalize_time_parameter(time_parameter)
@@ -196,11 +224,11 @@ to_numeric_master(::Lindbladian{<:QExpr}, h::HilbertSpace, dims; kwargs...) = fo
 
 struct CoefficientRules{A}
     parameter::SubstitutionRules{A}
-    sites::SplitScalarRules
+    scalars::SplitScalarRules
 end
 
 resolve_coefficient(c::CNum, sub_coef::Dict{Index, Index}, r::CoefficientRules) =
-    apply_scalar_subs(change_index(c, sub_coef), r.sites)
+    apply_scalar_subs(change_index(c, sub_coef), r.scalars)
 
 @noinline non_hermitian_error() = throw(
     ArgumentError("`to_numeric_master` requires a Hermitian Hamiltonian"),
@@ -209,12 +237,11 @@ resolve_coefficient(c::CNum, sub_coef::Dict{Index, Index}, r::CoefficientRules) 
 function master_hamiltonian(H::QAdd{A}, ctx::NumericContext, r::CoefficientRules{B}, tp) where {A, B}
     C = Union{A, B}
     H_ = apply_parameter(H, r.parameter)
-    terms = unrolled_terms(H_, ctx.sites, r.sites)
+    terms = unrolled_terms(H_, ctx.sites, r.scalars)
     if !isempty(tp)
-        coeffs, mats, p_aware = td_terms_sparse(terms, ctx, tp)
+        coeffs, mats, p_aware = time_coefficients(sparse_coeff_terms(terms, ctx), tp)
         check_td_hermitian(H_, coeffs, mats, p_aware)
-        wrapped = [numeric_wrap(ctx.backend, ctx.basis, m) for m in mats]
-        return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
+        return time_dependent_operator(coeffs, mats, ctx)
     end
     mat = assemble_op_terms_sparse(OpTerm{C}[(to_complex(c), ops) for (c, ops) in terms], ctx)
     hermitian_matrix(mat) || non_hermitian_error()
@@ -226,15 +253,17 @@ const HERMITIAN_SAMPLE_TIMES = (0.0, 0.5772156649, 1.4142135624, 3.1415926536, 7
 coefficient_at(c::ComplexF64, ::Float64) = c
 coefficient_at(f, t::Float64) = ComplexF64(f(t))
 
-hermitian_matrix(m, scale::Real) = maximum(abs, m - m'; init = 0.0) <= sqrt(eps()) * scale
-hermitian_matrix(m) = hermitian_matrix(m, max(1.0, maximum(abs, m; init = 0.0)))
+max_magnitude(m::SparseMat) = maximum(abs, nonzeros(m); init = 0.0)
+max_magnitude(m::Matrix{ComplexF64}) = maximum(abs, m; init = 0.0)
+
+hermitian_matrix(m, scale::Real) = max_magnitude(m - m') <= sqrt(eps()) * scale
+hermitian_matrix(m) = hermitian_matrix(m, max(1.0, max_magnitude(m)))
 
 function check_td_hermitian(H::QAdd, coeffs::Vector{TDCoeff}, mats::Vector{SparseMat}, p_aware::Bool)
     if p_aware
         iszero(simplify(H - adjoint(H))) || non_hermitian_error()
         return nothing
     end
-    isempty(mats) && return nothing
     for t in HERMITIAN_SAMPLE_TIMES
         m = sum(coefficient_at(coeffs[k], t) * mats[k] for k in eachindex(mats))
         hermitian_matrix(m) || non_hermitian_error()
@@ -257,17 +286,15 @@ MonomialBasis(::Type{A}) where {A} = MonomialBasis(Dict{MonomialKey, Int}(), Vec
 
 function monomial!(basis::MonomialBasis{A}, ops::Vector{Op{A}}, ctx::NumericContext) where {A}
     slots = Int[resolve_slot(o, ctx.sites) for o in ops]
-    if issorted(slots)
-        key = MonomialKey([monomial_op_key(ops[k], slots[k]) for k in eachindex(ops)])
-        return get!(basis.index, key) do
-            push!(basis.ops, ops)
-            length(basis.ops)
-        end
-    end
+    issorted(slots) && return monomial_index!(basis, ops, slots)
     perm = sortperm(slots)
-    key = MonomialKey([monomial_op_key(ops[p], slots[p]) for p in perm])
+    return monomial_index!(basis, ops[perm], slots[perm])
+end
+
+function monomial_index!(basis::MonomialBasis{A}, ops::Vector{Op{A}}, slots::Vector{Int}) where {A}
+    key = MonomialKey([monomial_op_key(o, slot) for (o, slot) in zip(ops, slots)])
     return get!(basis.index, key) do
-        push!(basis.ops, ops[perm])
+        push!(basis.ops, ops)
         length(basis.ops)
     end
 end
@@ -328,7 +355,7 @@ function master_collapse_operators(
         partner = is_diagonal(ch) ? jump : apply_parameter(ch.partner, r.parameter)
         for_each_assignment(ch.scope, ch.ne, ctx.sites) do sub_op, sub_coef
             rate = apply_parameter(to_num(change_index(γ, sub_coef)), r.parameter)
-            rate = to_num(apply_scalar_subs(to_cnum(rate), r.sites))
+            rate = to_num(apply_scalar_subs(to_cnum(rate), r.scalars))
             u = unrolled_jump(jump, sub_op, sub_coef, r, basis, ctx)
             if !coeff_is_const(rate)
                 isempty(tp) && symbolic_rate_error()

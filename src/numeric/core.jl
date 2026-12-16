@@ -33,11 +33,18 @@ NumericContext(be::NumericBackend, basis, op_subs::AbstractDict = NO_SUBS) =
     ),
 )
 
+@noinline leaf_size_error(op::Op, sz::Tuple{Int, Int}, n::Int) = throw(
+    DimensionMismatch("`numeric_operator` for `$op` returned size $sz, expected ($n, $n) for its subsystem"),
+)
+
 function local_leaf_matrix(op::Op, slot::Int, ctx::NumericContext)
     op_is_odd(op) && odd_numeric_error(op)
     return with_subbasis(ctx.backend, ctx.basis, slot) do subbasis
         with_algebra(algebras(op), op.kind) do alg
-            to_sparse_complex(numeric_operator(ctx.backend, alg, op, subbasis))
+            m = to_sparse_complex(numeric_operator(ctx.backend, alg, op, subbasis))
+            n = numeric_dim(ctx.backend, subbasis)
+            size(m) == (n, n) || leaf_size_error(op, size(m), n)
+            m
         end
     end
 end
@@ -87,6 +94,9 @@ function contract_local_factors(ops::Vector{Op{A}}, ctx::NumericContext, cache =
     return factors
 end
 
+op_product_matrix(ops::Vector{<:Op}, ctx::NumericContext, dims, cache) =
+    term_sparse_matrix(contract_local_factors(ops, ctx, cache), ctx.backend, dims)
+
 const OpTerm{A} = Tuple{ComplexF64, Vector{Op{A}}}
 
 op_terms(q::QAdd{A}) where {A} = OpTerm{A}[(to_complex(c), term.ops) for (term, c) in q.arguments]
@@ -104,66 +114,43 @@ function single_op_factor(op::Op, ctx::NumericContext)
     return (slot, local_leaf_matrix(op, slot, ctx))
 end
 
-function single_op_sparse_dims(op::Op, ctx::NumericContext, dims)
-    is_substituted(ctx, op) && return ctx.op_subs[op]
-    slot = resolve_slot(op, ctx.sites)
-    m = local_leaf_matrix(op, slot, ctx)
-    return embed_sparse(numeric_kron_order(ctx.backend), dims, slot, m)
+function single_op_sparse(op::Op, ctx::NumericContext)
+    dims = subbasis_dims(ctx.backend, ctx.basis)
+    return embed_factor(numeric_kron_order(ctx.backend), dims, single_op_factor(op, ctx))
 end
-
-single_op_sparse(op::Op, ctx::NumericContext) =
-    single_op_sparse_dims(op, ctx, subbasis_dims(ctx.backend, ctx.basis))
 
 function assemble_op_terms_sparse(terms::Vector{OpTerm{A}}, ctx::NumericContext) where {A}
     dims = subbasis_dims(ctx.backend, ctx.basis)
-    N = prod_range(dims, 1, length(dims))
-    isempty(terms) && return spzeros(ComplexF64, N, N)
-    if length(terms) == 1
-        c, ops = terms[1]
-        iszero(c) && return spzeros(ComplexF64, N, N)
-        isempty(ops) && return sparse_identity(N, c)
-        if length(ops) == 1
-            m = single_op_sparse_dims(ops[1], ctx, dims)
-            return isone(c) ? m : c * m
-        end
-        cache = length(ops) <= 2 ? NoLeafCache() : Dict{Tuple{Op{A}, Int}, SparseMat}()
-        m = term_sparse_matrix(contract_local_factors(ops, ctx, cache), ctx.backend, dims)
-        return isone(c) ? m : c * m
+    n = prod(dims)
+    if length(terms) == 1 && length(last(only(terms))) <= 2
+        return weighted_sum(((_, ops),) -> op_product_matrix(ops, ctx, dims, NoLeafCache()), terms, n)
     end
     cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
-    rows, cols, vals = Int[], Int[], ComplexF64[]
-    for (c, ops) in terms
-        iszero(c) && continue
-        factors = contract_local_factors(ops, ctx, cache)
-        append_scaled!(rows, cols, vals, c, term_sparse_matrix(factors, ctx.backend, dims))
-    end
-    return sparse(rows, cols, vals, N, N)
+    return weighted_sum(((_, ops),) -> op_product_matrix(ops, ctx, dims, cache), terms, n)
 end
 
-materialize_lazy(lterms::Vector{LazyTerm}, ctx::NumericContext) =
-    numeric_lazy(ctx.backend, ctx.basis, lterms)
+eager_operator(m::SparseMat, ctx::NumericContext, op_type) =
+    apply_op_type(ctx.backend, numeric_wrap(ctx.backend, ctx.basis, m), op_type)
 
 function static_operator(terms::Vector{OpTerm{A}}, ctx::NumericContext, op_type) where {A}
-    op_type === identity && return materialize_lazy(lazy_terms(terms, ctx), ctx)
-    op = numeric_wrap(ctx.backend, ctx.basis, assemble_op_terms_sparse(terms, ctx))
-    return apply_op_type(ctx.backend, op, op_type)
+    op_type === identity && return numeric_lazy(ctx.backend, ctx.basis, lazy_terms(terms, ctx))
+    return eager_operator(assemble_op_terms_sparse(terms, ctx), ctx, op_type)
 end
 
 function static_operator(op::Op, ctx::NumericContext, op_type)
-    op_type === identity && return materialize_lazy(LazyTerm[(1.0 + 0.0im, NumericFactor[single_op_factor(op, ctx)])], ctx)
-    wrapped = numeric_wrap(ctx.backend, ctx.basis, single_op_sparse(op, ctx))
-    return apply_op_type(ctx.backend, wrapped, op_type)
+    op_type === identity && return to_numeric_lazy(op, ctx)
+    return eager_operator(single_op_sparse(op, ctx), ctx, op_type)
 end
 
 function static_operator(q::QAdd, ctx::NumericContext, op_type)
     isempty(q.indices) && return static_operator(op_terms(q), ctx, op_type)
-    return streamed_sum(q, ctx, op_type)
+    return streamed_sum(q, checked_sum_context(q, ctx), op_type, EMPTY_SPLIT_SCALAR_RULES)
 end
 
 to_numeric_lazy(op::Op, ctx::NumericContext) =
-    materialize_lazy(LazyTerm[(1.0 + 0.0im, NumericFactor[single_op_factor(op, ctx)])], ctx)
+    numeric_lazy(ctx.backend, ctx.basis, LazyTerm[(1.0 + 0.0im, NumericFactor[single_op_factor(op, ctx)])])
 to_numeric_lazy(q::QAdd, ctx::NumericContext) =
-    materialize_lazy(lazy_terms(op_terms(q), ctx), ctx)
+    numeric_lazy(ctx.backend, ctx.basis, lazy_terms(op_terms(q), ctx))
 
 const TDCoeff = Union{ComplexF64, Function}
 
@@ -177,32 +164,35 @@ function td_coeff(c::Complex{Num}, basevars::Vector{Num}, @nospecialize(valuefun
     return at_time((t, vals) -> pref(vals...), valuefuncs, p_aware)
 end
 
-function td_terms_sparse(terms::Vector{CoeffTerm{A}}, ctx::NumericContext, time_parameter) where {A}
-    basevars, valuefuncs, p_aware = time_basis(time_parameter)
-    cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
+const SparseCoeffTerm = Tuple{CNum, SparseMat}
+
+function sparse_coeff_terms(terms::Vector{CoeffTerm{A}}, ctx::NumericContext) where {A}
     dims = subbasis_dims(ctx.backend, ctx.basis)
-    coeffs = TDCoeff[]
-    mats = SparseMat[]
-    sizehint!(coeffs, length(terms))
-    sizehint!(mats, length(terms))
-    for (c_, ops) in terms
-        push!(coeffs, td_coeff(to_num(c_), basevars, valuefuncs, p_aware))
-        push!(mats, term_sparse_matrix(contract_local_factors(ops, ctx, cache), ctx.backend, dims))
-    end
-    if isempty(coeffs)
-        push!(coeffs, 0.0im)
-        push!(mats, sparse_identity(prod_range(dims, 1, length(dims))))
-    end
-    return coeffs, mats, p_aware
+    cache = Dict{Tuple{Op{A}, Int}, SparseMat}()
+    out = SparseCoeffTerm[(c, op_product_matrix(ops, ctx, dims, cache)) for (c, ops) in terms]
+    isempty(out) && push!(out, (CNUM_ZERO, sparse_identity(prod(dims))))
+    return out
+end
+
+function time_coefficients(terms::Vector{SparseCoeffTerm}, time_parameter)
+    basevars, valuefuncs, p_aware = time_basis(time_parameter)
+    coeffs = TDCoeff[td_coeff(to_num(c), basevars, valuefuncs, p_aware) for (c, _) in terms]
+    return coeffs, SparseMat[m for (_, m) in terms], p_aware
 end
 
 to_numeric_td(q::QAdd, ctx::NumericContext, time_parameter) =
     to_numeric_td(coeff_terms(q), ctx, time_parameter)
+to_numeric_td(terms::Vector{<:CoeffTerm}, ctx::NumericContext, time_parameter) =
+    to_numeric_td(sparse_coeff_terms(terms, ctx), ctx, time_parameter)
 
-function to_numeric_td(terms::Vector{CoeffTerm{A}}, ctx::NumericContext, time_parameter) where {A}
-    coeffs, mats, _ = td_terms_sparse(terms, ctx, time_parameter)
-    wrapped = [numeric_wrap(ctx.backend, ctx.basis, m) for m in mats]
-    return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, wrapped)
+function to_numeric_td(terms::Vector{SparseCoeffTerm}, ctx::NumericContext, time_parameter)
+    coeffs, mats, _ = time_coefficients(terms, time_parameter)
+    return time_dependent_operator(coeffs, mats, ctx)
+end
+
+function time_dependent_operator(coeffs::Vector{TDCoeff}, mats::Vector{SparseMat}, ctx::NumericContext)
+    ops = [numeric_wrap(ctx.backend, ctx.basis, m) for m in mats]
+    return numeric_time_dependent(ctx.backend, ctx.basis, coeffs, ops)
 end
 
 numeric_operator_dict(::NumericBackend, ::Any, operators::Dict{QSym, Union{}}, ::Bool) = operators
@@ -218,7 +208,7 @@ function numeric_operator_dict(be::NumericBackend, basis, operators::AbstractDic
         out[op] = m
         if adjoint_ops
             adj = Base.adjoint(op)
-            haskey(operators, adj) || (out[adj] = SparseMat(copy(adjoint(m))))
+            haskey(operators, adj) || (out[adj] = copy(adjoint(m)))
         end
     end
     return out
@@ -228,11 +218,13 @@ operator_key(k::Op) = k
 @noinline operator_key(k) = throw(ArgumentError("operator substitution key `$k` is not a QSym"))
 
 function parameter_variables!(variables::Vector{Num}, c::CNum)
+    is_native(c) && return variables
     append!(variables, Num.(coefficient_variables(to_num(c))))
     return variables
 end
 
 function parameter_variables!(variables::Vector{Num}, q::QAdd, ctx::NumericContext, rules::SubstitutionRules)
+    all(is_native, values(q.arguments)) && return variables
     if isempty(q.indices)
         for c in values(q.arguments)
             parameter_variables!(variables, c)
@@ -256,22 +248,15 @@ function parameter_variables!(variables::Vector{Num}, q::QExpr, ctx::NumericCont
     return variables
 end
 
+numeric_time_parameters(op, ::NumericContext, ::SubstitutionRules, tp, ::Bool) = tp
 numeric_time_parameters(
-    ::Op, ::NumericContext, ::SubstitutionRules, tp, ::Bool, ::Tuple{},
-) = tp
+    x::Union{Number, SymbolicUtils.BasicSymbolic}, ctx::NumericContext, rules::SubstitutionRules, tp, default_time_dependence::Bool,
+) = numeric_time_parameters(scalar_qadd(x), ctx, rules, tp, default_time_dependence)
 
 function numeric_time_parameters(
-        op, ctx::NumericContext, rules::SubstitutionRules, tp, default_time_dependence::Bool,
-        raw_parameter,
+        q::Union{QAdd, QExpr}, ctx::NumericContext, rules::SubstitutionRules, tp, default_time_dependence::Bool,
     )
     auto_time_parameters(ctx.backend) || return tp
-    op isa Op && isempty(rules.ops) && return tp
-    (op isa QField || op isa Number || op isa SymbolicUtils.BasicSymbolic) || return tp
-    q = if op isa QField
-        substitute_with(op isa QSym ? to_qadd(op) : op, rules)
-    else
-        single_qadd(to_cnum(as_cnum(apply_parameter(op, rules))), no_ops(BuiltinAlgebras))
-    end
     vars = parameter_variables!(Num[], q, ctx, rules)
     isempty(vars) && return tp
     result = isempty(tp) ? Dict{Num, Any}() : copy(tp)
@@ -285,19 +270,41 @@ function numeric_time_parameters(
     return result
 end
 
+numeric_sites(sites::AbstractDict) =
+    sites === EMPTY_SITES ? EMPTY_SITES : Dict{Int, Vector{Int}}(sites)
+
 function to_numeric_kw(
-        be::NumericBackend, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
+        be::NumericBackend, op, b; parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
+        operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
         default_time_dependence::Bool = true, sites::AbstractDict = EMPTY_SITES,
     )
     rules = expand_parameter(parameter)
     tp = normalize_time_parameter(time_parameter)
-    ops = numeric_operator_dict(be, b, operators, adjoint_ops)
-    site_map = sites === EMPTY_SITES ? EMPTY_SITES : Dict{Int, Vector{Int}}(sites)
-    ctx = NumericContext(be, b, ops, site_map)
-    tp = numeric_time_parameters(op, ctx, rules, tp, default_time_dependence, parameter)
-    return to_numeric_translated(op, ctx, rules, tp, op_type)
+    ctx = NumericContext(be, b, numeric_operator_dict(be, b, operators, adjoint_ops), numeric_sites(sites))
+    return convert_numeric(op, ctx, parameter, rules, tp, op_type, default_time_dependence)
 end
 
+convert_numeric(
+    ops::AbstractVector, ctx::NumericContext, parameter, rules::SubstitutionRules, tp, op_type, default_time_dependence::Bool,
+) = [convert_numeric(op, ctx, parameter, rules, tp, op_type, default_time_dependence) for op in ops]
+function convert_numeric(
+        op, ctx::NumericContext, parameter, rules::SubstitutionRules, tp, op_type, default_time_dependence::Bool,
+    )
+    op_ = apply_parameter(op, parameter, rules)
+    tp_ = numeric_time_parameters(op_, ctx, rules, tp, default_time_dependence)
+    return to_numeric_translated(op_, ctx, rules, tp_, op_type)
+end
+
+"""
+    apply_parameter(op, parameter, rules)
+
+`op` with the expanded `rules` of `parameter` applied. A single operator without parameters
+keeps its type, so its conversion stays inferable.
+"""
+apply_parameter(op::Op, ::Tuple{}, ::SubstitutionRules) = op
+apply_parameter(op, parameter, rules::SubstitutionRules) = apply_parameter(op, rules)
+
+apply_parameter(op::Op, r::SubstitutionRules) = isempty(r.ops) ? op : substitute_with(to_qadd(op), r)
 apply_parameter(q::QAdd, r::SubstitutionRules) = substitute_with(q, r)
 
 apply_parameter(x::Complex{Num}, r::SubstitutionRules) =
@@ -311,39 +318,38 @@ apply_parameter(x::SymbolicUtils.BasicSymbolic, r::SubstitutionRules) =
     isempty(r.scalars) ? x : SymbolicUtils.substitute(x, r.scalars)
 
 function to_numeric_translated(op::Op, ctx::NumericContext, parameter, time_parameter, op_type)
-    isempty(parameter.ops) && isempty(time_parameter) && return static_operator(op, ctx, op_type)
+    isempty(time_parameter) && return static_operator(op, ctx, op_type)
     return to_numeric_translated(to_qadd(op), ctx, parameter, time_parameter, op_type)
 end
 
 function to_numeric_translated(op::QAdd, ctx::NumericContext, parameter, time_parameter, op_type)
-    op_ = apply_parameter(op, parameter)
-    !isempty(op_.indices) && return indexed_result(op_, ctx, parameter.scalars, time_parameter, op_type)
-    isempty(time_parameter) && return static_operator(op_, ctx, op_type)
+    !isempty(op.indices) && return indexed_result(op, ctx, parameter.scalars, time_parameter, op_type)
+    isempty(time_parameter) && return static_operator(op, ctx, op_type)
     check_td_op_type(op_type)
-    return to_numeric_td(op_, ctx, time_parameter)
+    return to_numeric_td(op, ctx, time_parameter)
 end
+
+scalar_qadd(x) = single_qadd(to_cnum(as_cnum(x)), no_ops(BuiltinAlgebras))
 
 function to_numeric_translated(
         arg::Union{Number, SymbolicUtils.BasicSymbolic}, ctx::NumericContext, parameter, time_parameter, op_type,
     )
-    arg_sub = apply_parameter(arg, parameter)
-    c = as_cnum(arg_sub)
+    c = as_cnum(arg)
     if isempty(time_parameter)
-        coeff_is_const(c) || symbolic_scalar_error(arg_sub)
+        coeff_is_const(c) || symbolic_scalar_error(arg)
         val = to_complex(c)
         if op_type === identity
-            return materialize_lazy(LazyTerm[(val, NumericFactor[])], ctx)
+            return numeric_lazy(ctx.backend, ctx.basis, LazyTerm[(val, NumericFactor[])])
         end
-        mat = sparse_identity(total_dim(ctx.backend, ctx.basis), val)
-        return apply_op_type(ctx.backend, numeric_wrap(ctx.backend, ctx.basis, mat), op_type)
+        return eager_operator(sparse_identity(total_dim(ctx.backend, ctx.basis), val), ctx, op_type)
     end
     check_td_op_type(op_type)
-    return to_numeric_td(single_qadd(to_cnum(c), no_ops(BuiltinAlgebras)), ctx, time_parameter)
+    return to_numeric_td(scalar_qadd(c), ctx, time_parameter)
 end
 
-@noinline symbolic_scalar_error(arg_sub) = throw(
+@noinline symbolic_scalar_error(arg) = throw(
     ArgumentError(
-        "cannot translate symbolic scalar `$arg_sub` without a value: supply it via " *
+        "cannot translate symbolic scalar `$arg` without a value: supply it via " *
             "`parameter` or `time_parameter`.",
     ),
 )

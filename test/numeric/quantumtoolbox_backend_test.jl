@@ -231,7 +231,7 @@ end
 
     @testset "time-dependent with constant term" begin
         # A TD assembly mixing a constant term (`Δ*a'a`) with a genuinely time-dependent
-        # term (`f*a`) exercises both `td_scalar` branches.
+        # term (`f*a`) exercises both `td_coeff` branches.
         h = FockSpace(:f)
         @qnumbers a::Destroy(h)
         @variables Δ f
