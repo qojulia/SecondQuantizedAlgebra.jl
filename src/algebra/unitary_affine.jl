@@ -21,7 +21,8 @@ function operator_affine_structure(o::Op)
     is_phase_space(o) && return AFFINE_SYMPLECTIC_PHASE_SPACE
     (is_pauli(o) || is_spin(o)) && return AFFINE_ORTHOGONAL
     is_transition(o) && return AFFINE_UNITARY_LINEAR
-    return AFFINE_NONE
+    isempty(site_generators(o)) && return AFFINE_NONE
+    return AFFINE_UNITARY_LINEAR
 end
 
 function infer_affine_structure(basis::Vector{<:Op})

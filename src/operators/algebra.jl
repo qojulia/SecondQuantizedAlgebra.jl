@@ -131,6 +131,20 @@ See also [`show_rule`](@ref).
 """
 latex_rule(::OpAlgebra, ::Op, name::String, suffix::String) = "$(name)$(suffix)"
 
+"""
+    generator_basis(alg::OpAlgebra, o::Op) -> Vector{Op}
+
+Closed set of elementary operators on the same site as `o` for exact [`UnitaryTransform`](@ref)
+and [`RotatingFrame`](@ref) actions. Defaults to an empty vector.
+
+Return all site operators that close under `[G, ⋅]` with the Hermitian generators of `alg`
+(for example `[c, c']` for a fermion mode). The adjoint flow `i [G, ⋅]` must be
+skew-Hermitian in this basis so its exponential is unitary.
+
+See also [`OpAlgebra`](@ref), [`UnitaryTransform`](@ref).
+"""
+generator_basis(::OpAlgebra, o::Op) = Op{algebras(o)}[]
+
 algebra_members(::Type{T}) where {T} = T
 
 @inline function has_algebra_id(::Type{U}, id::UInt32) where {U}

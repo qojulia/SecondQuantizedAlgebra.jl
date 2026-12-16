@@ -80,12 +80,14 @@ function affine_commutator_data(G::QAdd{A}, basis::Vector{Op{A}}) where {A}
     end
     all_rows = collect(1:n)
     indexed = any(generator -> has_index(generator.index), basis)
+    has_odd_basis = any(op_is_odd, basis)
     no_rows = Int[]
     linear = fill(CNUM_ZERO, n, n)
     shift = fill(CNUM_ZERO, n)
     residuals = Dict{Int, QAdd{A}}()
     for (term, coefficient) in G, (position, factor) in enumerate(term.ops)
-        rows = (indexed || has_index(factor.index)) ? all_rows : get(site_rows, site_key(factor), no_rows)
+        rows = (indexed || has_index(factor.index) || (has_odd_basis && op_is_odd(factor))) ?
+            all_rows : get(site_rows, site_key(factor), no_rows)
         for row in rows, (inner, scale) in commutator(factor, basis[row])
             ops = vcat(view(term.ops, 1:(position - 1)), inner.ops, view(term.ops, (position + 1):length(term.ops)))
             weight = coefficient * scale
@@ -252,6 +254,14 @@ function exact_two_by_two_flow(upper::CNum, lower::CNum, θ::Real, relations::Ve
     )
 end
 
+function is_skew_hermitian(flow::Matrix{CNum})
+    n = size(flow, 1)
+    for j in 1:n, i in 1:n
+        coefficient_equal(flow[i, j], -conj(flow[j, i])) || return false
+    end
+    return true
+end
+
 function exact_closed_adjoint_action(
         basis::Vector{Op{A}}, linear::Matrix{CNum}, shift::Vector{CNum}, θ::Real,
     ) where {A}
@@ -275,6 +285,13 @@ function exact_closed_adjoint_action(
         parameter = to_cnum(θ)
         offsets = CNum[parameter * value for value in affine_flow]
         return AffineAction(basis, identity_linear(n), offsets)
+    end
+
+    if operator_affine_structure(first(basis)) === AFFINE_UNITARY_LINEAR && !is_skew_hermitian(flow)
+        unitary_error(
+            "the adjoint flow in the supplied generator basis is not skew-Hermitian; " *
+                "its inverse cannot be computed by adjoint",
+        )
     end
 
     result = fill(CNUM_ZERO, n, n)

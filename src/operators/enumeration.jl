@@ -7,7 +7,10 @@ A bosonic mode contributes its annihilation operator; a finite-level system its 
 ``\\sigma^{ij}`` with ``i < j`` and its projectors except the ground state; a
 [`CollectiveNLevelSpace`](@ref) all of its collective transitions; Pauli and spin systems
 their three components; and a pair of quadratures position and momentum. On a product space the sets of the factors are joined.
-`names` sets the operator names, one per factor; otherwise they are generated.
+`names` sets the operator names, one per factor; otherwise they are generated. A custom
+[`HilbertSpace`](@ref) supports `fundamental_operators` and [`find_operators`](@ref) by
+defining `fundamental_operators(h::MySpace; names = Symbol[])` returning its single-space
+operators; [`ProductSpace`](@ref) assigns subsystem slots automatically.
 
 # Examples
 ```jldoctest
@@ -25,44 +28,48 @@ julia> fundamental_operators(h; names = [:b, :s])
 
 See also [`find_operators`](@ref), [`unique_up_to_adjoint`](@ref).
 """
-fundamental_operators(h::FockSpace, si::Int = 1; names::AbstractVector = Symbol[]) =
-    Op{BuiltinAlgebras}[Destroy(factor_name(names, si, :a), si)]
+fundamental_operators(h::FockSpace; names::AbstractVector = Symbol[]) =
+    Op{BuiltinAlgebras}[Destroy(factor_name(names, :a), 1)]
 
-function fundamental_operators(h::NLevelSpace, si::Int = 1; names::AbstractVector = Symbol[])
-    name = factor_name(names, si, :σ)
+function fundamental_operators(h::NLevelSpace; names::AbstractVector = Symbol[])
+    name = factor_name(names, :σ)
     ops = Op{BuiltinAlgebras}[]
     for i in 1:(h.n)
         for j in i:(h.n)
             (i == j) && i == h.ground_state && continue
-            push!(ops, Transition(name, i, j, si, NO_INDEX, h.ground_state, h.n))
+            push!(ops, Transition(name, i, j, 1, NO_INDEX, h.ground_state, h.n))
         end
     end
     return ops
 end
 
-function fundamental_operators(h::CollectiveNLevelSpace, si::Int = 1; names::AbstractVector = Symbol[])
-    name = factor_name(names, si, :S)
-    return Op{BuiltinAlgebras}[CollectiveTransition(name, i, j, si) for i in 1:h.n for j in 1:h.n]
+function fundamental_operators(h::CollectiveNLevelSpace; names::AbstractVector = Symbol[])
+    name = factor_name(names, :S)
+    return Op{BuiltinAlgebras}[CollectiveTransition(name, i, j, 1) for i in 1:h.n for j in 1:h.n]
 end
 
-fundamental_operators(h::PauliSpace, si::Int = 1; names::AbstractVector = Symbol[]) =
-    Op{BuiltinAlgebras}[Pauli(factor_name(names, si, :σ), axis, si) for axis in 1:3]
+fundamental_operators(h::PauliSpace; names::AbstractVector = Symbol[]) =
+    Op{BuiltinAlgebras}[Pauli(factor_name(names, :σ), axis, 1) for axis in 1:3]
 
-fundamental_operators(h::SpinSpace, si::Int = 1; names::AbstractVector = Symbol[]) =
-    Op{BuiltinAlgebras}[Spin(factor_name(names, si, :S), axis, si) for axis in 1:3]
+fundamental_operators(h::SpinSpace; names::AbstractVector = Symbol[]) =
+    Op{BuiltinAlgebras}[Spin(factor_name(names, :S), axis, 1) for axis in 1:3]
 
-function fundamental_operators(h::PhaseSpace, si::Int = 1; names::AbstractVector = Symbol[])
-    x, p = isempty(names) ? (:x, :p) : phase_space_names(names[si])
-    return Op{BuiltinAlgebras}[Position(x, si), Momentum(p, si)]
+function fundamental_operators(h::PhaseSpace; names::AbstractVector = Symbol[])
+    x, p = isempty(names) ? (:x, :p) : phase_space_names(only(names))
+    return Op{BuiltinAlgebras}[Position(x, 1), Momentum(p, 1)]
 end
 
 phase_space_names(n::Union{Tuple, AbstractVector}) = (n[1], n[2])
 phase_space_names(n) = throw(ArgumentError("a PhaseSpace names entry must be a (position, momentum) pair, got $n"))
 
 function fundamental_operators(h::ProductSpace; names::AbstractVector = Symbol[])
-    ops = Op{space_algebras(typeof(h))}[]
+    A = space_algebras(typeof(h))
+    ops = Op{A}[]
     for (i, space) in enumerate(h.spaces)
-        append!(ops, fundamental_operators(space, i; names))
+        sub_names = isempty(names) ? view(names, 1:0) : view(names, i:i)
+        for op in fundamental_operators(space; names = sub_names)
+            push!(ops, convert(Op{A}, set_acts_on(op, i)))
+        end
     end
     return ops
 end
@@ -156,4 +163,4 @@ default_names(::HilbertSpace) = Symbol[]
 default_names(h::ProductSpace) =
     allunique(map(typeof, h.spaces)) ? Symbol[] : Symbol.(('a':'z')[1:length(h.spaces)])
 
-factor_name(names::AbstractVector, si::Int, default::Symbol) = isempty(names) ? default : names[si]
+factor_name(names::AbstractVector, default::Symbol) = isempty(names) ? default : only(names)

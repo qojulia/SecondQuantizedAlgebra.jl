@@ -111,23 +111,22 @@ function collect_fock_modes(::Type{A}, modes, what::AbstractString) where {A}
     return lowering_modes
 end
 
+function generator_basis(::FockAlgebra, o::Op)
+    d = lowering(o)
+    return Op{algebras(o)}[d, adjoint(d)]
+end
+generator_basis(::Union{PauliAlgebra, SpinAlgebra}, o::Op) =
+    Op{algebras(o)}[with_levels(o, axis, 0) for axis in 1:3]
+function generator_basis(::TransitionAlgebra, o::Op)
+    n = Int(o.nlev)
+    return Op{algebras(o)}[with_levels(o, i, j) for i in 1:n for j in 1:n]
+end
+
 function site_generators(o::Op{A}) where {A}
-    if is_fock(o)
-        d = lowering(o)
-        return Op{A}[d, adjoint(d)]
-    elseif is_pauli(o) || is_spin(o)
-        return Op{A}[
-            with_levels(o, axis, 0)
-                for axis in 1:3
-        ]
-    elseif is_transition(o)
-        n = Int(o.nlev)
-        return Op{A}[
-            with_levels(o, i, j)
-                for i in 1:n for j in 1:n
-        ]
+    return with_algebra(A, o.kind) do alg
+        raw = generator_basis(alg, o)
+        raw isa Vector{Op{A}} ? raw : Op{A}[convert(Op{A}, g) for g in raw]
     end
-    return Op{A}[]
 end
 
 function validate_complete(generators::Vector{<:Op})

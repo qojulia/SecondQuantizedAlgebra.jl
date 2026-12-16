@@ -101,7 +101,7 @@ c * c', d * c, c * c
 
 `Op(FermionSpace, h, F_DESTROY, name, aon)` handles both a single `FermionSpace` and a [`ProductSpace`](@ref) (inferring the subsystem slot when `aon == 0` and only one `FermionSpace` factor is present), so `FDestroy` works with `@qnumbers` out of the box.
 
-A built-in operator carries `BuiltinAlgebras`, which every union contains, so it combines with a fermion and the result carries the larger union. An average stores its operator without the type, so reading back an operator of an added algebra costs one runtime dispatch, and the first expression with a new union compiles the pipeline for it. Numeric conversion of odd operators needs a Jordan-Wigner string and is not provided; for even added algebras, specialize the backend-agnostic 3-argument [`numeric_operator`](@ref)`(alg, op, dim)` (which works automatically on every backend once a basis is built), [`numeric_basis`](@ref)`(be, ::MySpace, dims)` for each target backend when converting from a custom `HilbertSpace`, and [`implicit_dimensions`](@ref) for finite-dimensional spaces.
+A built-in operator carries `BuiltinAlgebras`, which every union contains, so it combines with a fermion and the result carries the larger union. An average stores its operator without the type, so reading back an operator of an added algebra costs one runtime dispatch, and the first expression with a new union compiles the pipeline for it. To opt a custom `HilbertSpace` into [`fundamental_operators`](@ref) and [`find_operators`](@ref), define `fundamental_operators(h::MySpace; names = Symbol[])` returning its single-space operators (`ProductSpace` assigns subsystem slots automatically). To support [`UnitaryTransform`](@ref) and [`RotatingFrame`](@ref), define [`generator_basis`](@ref)`(alg, o)` returning the closed set of site operators whose adjoint flow is skew-Hermitian. Numeric conversion of odd operators needs a Jordan-Wigner string and is not provided; for even added algebras, specialize the backend-agnostic 3-argument [`numeric_operator`](@ref)`(alg, op, dim)` (which works automatically on every backend once a basis is built), [`numeric_basis`](@ref)`(be, ::MySpace, dims)` for each target backend when converting from a custom `HilbertSpace`, and [`implicit_dimensions`](@ref) for finite-dimensional spaces.
 
 !!! note "Algebra ids"
     The ids `0x000000` to `0x0000ff` are reserved for the built-in algebras. External algebras receive a deterministic 24-bit id automatically; combining two algebras with the same id in one expression throws an `ArgumentError`, and [`algebra_id`](@ref) may be overridden if a collision ever occurs.
@@ -123,6 +123,7 @@ is_odd
 named_sites
 show_rule
 latex_rule
+generator_basis
 with_kind
 with_levels
 op_levels
