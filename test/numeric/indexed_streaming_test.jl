@@ -1,6 +1,5 @@
 import SecondQuantizedAlgebra as SQA
 import QuantumOpticsBase as QOB
-import QuantumToolbox as QTB
 using Test: @test, @testset, @test_throws
 using Symbolics: @variables
 
@@ -44,24 +43,33 @@ using Symbolics: @variables
 end
 
 struct StreamingProbe <: SQA.NumericBackend end
-mutable struct StreamingCounter
-    assignments::Int
+struct ProbeSubBasis
+    dim::Int
+    calls::Base.RefValue{Int}
 end
-SQA.numeric_num_subsystems(::StreamingProbe, n::Int) = n
-SQA.numeric_zero(::StreamingProbe, ::Int) = StreamingCounter(0)
-SQA.numeric_materialize(::StreamingProbe, counter::StreamingCounter, ::SQA.EagerOperator) = counter
-function SQA.numeric_add_term!(counter::StreamingCounter, coefficient::ComplexF64, ops::Vector{<:SQA.Op}, ctx::SQA.NumericContext{StreamingProbe})
-    @test coefficient == 1
-    @test all(op -> SQA.index_slot(op.index) > 0, ops)
-    counter.assignments += 1
-    return counter
+struct ProbeBasis
+    subs::Vector{ProbeSubBasis}
+end
+SQA.numeric_subbases(::StreamingProbe, b::ProbeBasis) = b.subs
+SQA.numeric_dim(::StreamingProbe, s::ProbeSubBasis) = s.dim
+function SQA.numeric_operator(::StreamingProbe, alg::SQA.OpAlgebra, op::SQA.Op, s::ProbeSubBasis)
+    s.calls[] += 1
+    return SQA.numeric_operator(alg, op, s.dim)
 end
 
 @testset "Indexed assignment accumulation" begin
-    h = SQA.NLevelSpace(:probe_atom, 2)
-    i = SQA.Index(h, :i, 3, h)
-    P = SQA.IndexedOperator(SQA.Transition(h, :σ, 2, 2), i)
-    ctx = SQA.NumericContext(StreamingProbe(), 3)
-    result = SQA.static_operator(SQA.Σ(P, i), ctx, SQA.EagerOperator())
-    @test result.assignments == 3
+    # Verify uncached streaming: `a'` on slot 1 is re-evaluated for each of the 3 site assignments
+    # (3 calls on slot 1 instead of 1 cached call) alongside 1 call per site on slots 2..4.
+    h = SQA.tensor(SQA.FockSpace(:c), SQA.NLevelSpace(:probe_atom, 2))
+    a = SQA.Destroy(h, :a, 1)
+    i = SQA.Index(h, :i, 3, 2)
+    P = SQA.IndexedOperator(SQA.Transition(h, :σ, 2, 2, 2), i)
+    cavity_calls = Ref(0)
+    atom_calls = Ref(0)
+    b = ProbeBasis([ProbeSubBasis(2, cavity_calls), (ProbeSubBasis(2, atom_calls) for _ in 1:3)...])
+    ctx = SQA.NumericContext(StreamingProbe(), b, SQA.NO_SUBS, Dict(1 => [1], 2 => [2, 3, 4]))
+    result = SQA.static_operator(SQA.Σ(a' * a * P, i), ctx, SQA.EagerOperator())
+    @test cavity_calls[] == 6
+    @test atom_calls[] == 3
+    @test sort(real.([result[k, k] for k in 1:16])) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3]
 end

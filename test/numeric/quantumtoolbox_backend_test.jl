@@ -7,7 +7,7 @@
 # convention differs across backends), with states built per-backend in slot order.
 
 using SecondQuantizedAlgebra
-import SecondQuantizedAlgebra: numeric_assemble, numeric_backend, numeric_basis, numeric_expect
+import SecondQuantizedAlgebra: numeric_backend, numeric_basis, numeric_expect, numeric_subbases
 import QuantumToolbox as QTB
 import QuantumOpticsBase as QOB
 import SciMLOperators as SO
@@ -221,7 +221,7 @@ end
 
     @testset "empty QAdd assembles to zero" begin
         # A `QAdd` that cancels to zero terms still assembles to a valid zero operator on
-        # the full space (the empty-terms branch of `numeric_assemble`).
+        # the full space (the empty-terms branch of `numeric_lazy`).
         h = FockSpace(:f)
         @qnumbers a::Destroy(h)
         z = 1 * a - 1 * a
@@ -231,7 +231,7 @@ end
 
     @testset "time-dependent with constant term" begin
         # A TD assembly mixing a constant term (`Δ*a'a`) with a genuinely time-dependent
-        # term (`f*a`) exercises both `td_scalar` branches.
+        # term (`f*a`) exercises both `td_coeff` branches.
         h = FockSpace(:f)
         @qnumbers a::Destroy(h)
         @variables Δ f
@@ -244,9 +244,15 @@ end
         @test M ≈ Href
     end
 
+    @testset "non-integer dimensions are rejected" begin
+        wrap(dims) = SecondQuantizedAlgebra.numeric_wrap(QTBB, dims, SecondQuantizedAlgebra.sparse_identity(2))
+        @test_throws ArgumentError wrap((2.0, 1.0))
+        @test_throws ArgumentError wrap([2.0, 1.0])
+    end
+
     @testset "unsupported operator role errors" begin
-        # A collective transition has no QuantumToolbox realisation: the closed operator
-        # ladder falls through to the throwing `Val` extension point.
+        # A collective transition has no single-site realisation: the 3-arg
+        # `numeric_operator(::CollectiveAlgebra, op, dim)` fallback throws.
         hc = CollectiveNLevelSpace(:atom, 3)
         S12 = CollectiveTransition(hc, :S, 1, 2)
         @test_throws ArgumentError to_numeric(S12, 3)
@@ -352,8 +358,8 @@ end
         ψ = QTB.basis(3, 0)
         @test numeric_backend(ψ) isa QuantumToolboxBackend
         @test numeric_basis(ψ) == 3
-        @test SecondQuantizedAlgebra.numeric_num_subsystems(QTBB, 3) == 1
-        @test SecondQuantizedAlgebra.numeric_num_subsystems(QTBB, [2, 3]) == 2
+        @test length(numeric_subbases(QTBB, 3)) == 1
+        @test length(numeric_subbases(QTBB, [2, 3])) == 2
 
         h = FockSpace(:a) ⊗ FockSpace(:b)
         a = Destroy(h, :a, 1)

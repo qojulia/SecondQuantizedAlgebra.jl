@@ -101,7 +101,7 @@ c * c', d * c, c * c
 
 `Op(FermionSpace, h, F_DESTROY, name, aon)` handles both a single `FermionSpace` and a [`ProductSpace`](@ref) (inferring the subsystem slot when `aon == 0` and only one `FermionSpace` factor is present), so `FDestroy` works with `@qnumbers` out of the box.
 
-A built-in operator carries `BuiltinAlgebras`, which every union contains, so it combines with a fermion and the result carries the larger union. An average stores its operator without the type, so reading back an operator of an added algebra costs one runtime dispatch, and the first expression with a new union compiles the pipeline for it. Numeric conversion of odd operators needs a Jordan-Wigner string and is not provided; for even added algebras, specialize the 4-argument [`numeric_operator`](@ref)`(be, alg, op, subbasis)` for any backend and [`implicit_dimensions`](@ref) for finite-dimensional spaces.
+A built-in operator carries `BuiltinAlgebras`, which every union contains, so it combines with a fermion and the result carries the larger union. An average stores its operator without the type, so reading back an operator of an added algebra costs one runtime dispatch, and the first expression with a new union compiles the pipeline for it. Numeric conversion of odd operators needs a Jordan-Wigner string and is not provided; for even added algebras, specialize the backend-agnostic 3-argument [`numeric_operator`](@ref)`(alg, op, dim)` (which works automatically on every backend once a basis is built), [`numeric_basis`](@ref)`(be, ::MySpace, dims)` for each target backend when converting from a custom `HilbertSpace`, and [`implicit_dimensions`](@ref) for finite-dimensional spaces.
 
 !!! note "Algebra ids"
     The ids `0x000000` to `0x0000ff` are reserved for the built-in algebras. External algebras receive a deterministic 24-bit id automatically; combining two algebras with the same id in one expression throws an `ArgumentError`, and [`algebra_id`](@ref) may be overridden if a collision ever occurs.
@@ -130,82 +130,69 @@ op_levels
 
 ## Adding a numeric backend
 
-The numeric core in `src/numeric/` converts an expression into a list of terms, each a `ComplexF64` coefficient with a list of operator factors, and hands them to a backend. A backend is a singleton subtype of [`NumericBackend`](@ref) with methods for the following functions:
+The numeric core owns canonical built-in single-site sparse matrices, local same-slot contraction, Kronecker embedding, sparse assembly, streaming eager indexed sums, formal matrix functions (`sin`, `cos`, `expim`), and sparse superoperator assembly. A backend is a singleton subtype of [`NumericBackend`](@ref) that maps Hilbert spaces to its basis representation and optionally wraps assembled `SparseMatrixCSC{ComplexF64, Int}` matrices into its own operator types.
 
-| Function | Responsibility |
-| :-- | :-- |
-| [`numeric_basis`](@ref)`(be, h, dims)` | build the full basis from a Hilbert space and truncations |
-| [`numeric_num_subsystems`](@ref)`(be, basis)` | number of tensor factors |
-| [`numeric_subbasis`](@ref)`(be, basis, slot)` | one tensor factor |
-| [`numeric_operator`](@ref)`(be, op, subbasis)` | the matrix of one operator |
-| [`numeric_embed`](@ref)`(be, basis, slot, leaf)` | a factor placed in the full space |
-| [`numeric_identity`](@ref)`(be, basis)` | the identity on the full space |
-| [`numeric_assemble`](@ref)`(be, basis, terms)` | the sum of the terms, possibly lazy |
-| [`numeric_materialize`](@ref)`(be, assembled, op_type)` | the representation returned to the user |
+| Function | Responsibility | Default |
+| :-- | :-- | :-- |
+| [`numeric_basis`](@ref)`(be, h, dims)` | build the full basis from a Hilbert space and truncations | required |
+| [`numeric_subbases`](@ref)`(be, basis)` | indexable collection (prefer a `Tuple`) of subsystem bases | required |
+| [`numeric_dim`](@ref)`(be, subbasis)` | Hilbert-space dimension of one subbasis | `Int(n)` for `Integer`, `length(b)` for `Basis` |
 
-`numeric_materialize` gives `op_type` a fixed meaning: [`EagerOperator`](@ref)`()` returns the backend's ordinary operator, `identity` returns the assembled object unchanged, and any other function is applied to it. Materialization happens once, after assembly, so a single operator, a product and a sum come out in the same representation.
+A minimal raw-matrix backend only needs `numeric_basis` and `numeric_subbases` (and inherits all 7 built-in single-site operator kinds, formal matrix functions, streaming indexed sums, superoperators, `to_numeric_master`, and the default raw-vector `numeric_expect`; add `numeric_backend` and `numeric_basis` on a state type to use `numeric_average`):
 
-A minimal backend:
-
-```julia
+```@example rawbackend
+using SecondQuantizedAlgebra
 import SecondQuantizedAlgebra as SQA
 
-struct MyBackend <: SQA.NumericBackend end
+struct RawMatrixBackend <: SQA.NumericBackend end
 
-SQA.numeric_basis(::MyBackend, h::SQA.HilbertSpace, dims) = error("build the basis")
-SQA.numeric_num_subsystems(::MyBackend, basis) = error("count subsystems")
-SQA.numeric_subbasis(::MyBackend, basis, slot::Int) = error("select a subsystem")
-SQA.numeric_operator(::MyBackend, op::SQA.Op, subbasis) = error("construct a leaf")
-SQA.numeric_embed(::MyBackend, basis, slot::Int, leaf) = error("embed a leaf")
-SQA.numeric_identity(::MyBackend, basis) = error("construct the identity")
-SQA.numeric_assemble(::MyBackend, basis, terms) = error("assemble terms")
-SQA.numeric_materialize(::MyBackend, assembled, ::SQA.EagerOperator) =
-    error("make an eager operator")
-SQA.numeric_materialize(::MyBackend, assembled, ::typeof(identity)) = assembled
+SQA.numeric_basis(::RawMatrixBackend, ::SQA.FockSpace, cutoff) = (Int(cutoff) + 1,)
+SQA.numeric_basis(::RawMatrixBackend, h::SQA.NLevelSpace, _) = (Int(h.n),)
+SQA.numeric_basis(::RawMatrixBackend, ::SQA.PauliSpace, _) = (2,)
+SQA.numeric_basis(::RawMatrixBackend, ::SQA.SpinSpace, s) = (Int(2s + 1),)
+SQA.numeric_basis(::RawMatrixBackend, ::SQA.PhaseSpace, cutoff) = (Int(cutoff) + 1,)
+SQA.numeric_basis(be::RawMatrixBackend, h::SQA.ProductSpace, dims) =
+    ntuple(i -> only(SQA.numeric_basis(be, h.spaces[i], dims[i])), length(h.spaces))
+SQA.numeric_subbases(::RawMatrixBackend, dims::Tuple{Vararg{Int}}) = dims
+
+h = FockSpace(:cavity) ⊗ PauliSpace(:qubit)
+a = Destroy(h, :a, 1)
+σx = Pauli(h, :σ, 1, 2)
+size(to_numeric(a' * a + σx, h, (2, 2); backend = RawMatrixBackend()))
 ```
 
-It is used as `to_numeric(H, h, dims; backend = MyBackend())`; only the two bundled backends are found automatically. Further features need further methods:
+It is used as `to_numeric(H, h, dims; backend = RawMatrixBackend())`; only the two bundled backends are found automatically. Optional capabilities have defaults, so backends only define what they support:
 
 | Feature | Additional methods |
 | :-- | :-- |
-| time-dependent parameters | [`numeric_assemble_td`](@ref) |
-| eager indexed sums | [`numeric_zero`](@ref), [`numeric_add_term!`](@ref)`(be, basis, acc, c, factors)` (fresh storage and in-place scaled accumulation) |
-| static formal operator functions | [`numeric_function`](@ref), with an `expim` specialization for `exp(im * op)` |
+| custom operator or superoperator wrapper type | [`numeric_wrap`](@ref), [`numeric_wrap_superoperator`](@ref), [`numeric_matrix`](@ref) |
+| tensor-product ordering (defaults to [`ForwardKron`](@ref)`()`) | [`numeric_kron_order`](@ref)`(be) = ReverseKron()` |
+| lazy representation for `op_type = identity` and `numeric_average` | [`numeric_lazy`](@ref)`(be, basis, terms)` (defaults to eager `numeric_wrap`) |
+| native time-dependent operators and superoperators | [`numeric_time_dependent`](@ref)`(be, basis, coeffs, ops)` (throws an `ArgumentError` by default) |
+| time-dependent collapse operators in `to_numeric_master` | [`numeric_scaled_td`](@ref)`(be, op, f)` (throws an `ArgumentError` by default) |
+| special subbases (e.g. `ManyBodyBasis`, offset `FockBasis`) | 4-argument [`numeric_operator`](@ref)`(be, alg, op, subbasis)` |
 | conversion with a state or basis in place of `(h, dims)` | [`numeric_backend`](@ref)`(target)`, [`numeric_basis`](@ref)`(target)` |
-| `numeric_average` and `expect` | the state methods and [`numeric_expect`](@ref) |
+| custom state types in `numeric_average` and `expect` | [`numeric_expect`](@ref)`(be, numop, state)` |
 | finite-dimensional custom spaces without `dims` | [`implicit_dimensions`](@ref)`(h)` |
-| superoperators and `to_numeric_master` | [`numeric_superoperator`](@ref), [`numeric_superoperator_td`](@ref), [`numeric_matrix`](@ref), and [`numeric_scaled_td`](@ref) for time-dependent collapse operators |
 
-The type of the assembled object must not depend on the number of terms, so a vector-backed lazy sum is used rather than a tuple. And a time-dependent coefficient that reads the solver parameters is a two-argument function `(p, t) -> value`, recognized by its arity rather than by a wrapper type. The two bundled extensions under `ext/` are complete examples.
+The type of a lazy or time-dependent object must not depend on the number of terms, so vector-backed containers are used rather than tuples. A time-dependent coefficient that reads the solver parameters is a two-argument function `(p, t) -> value`, recognized by its arity rather than by a wrapper type. Eager indexed sums stream summands in core without caching across assignments and hand the final sparse matrix to `numeric_wrap`. The two bundled extensions under `ext/` are complete examples (they also call a few package-internal helpers for convenience).
 
 ```@docs
 NumericBackend
+ForwardKron
+ReverseKron
+numeric_kron_order
 numeric_basis
 implicit_dimensions
-numeric_num_subsystems
-numeric_subbasis
-numeric_operator
-numeric_embed
-numeric_identity
-numeric_zero
-numeric_add_term!
-numeric_assemble
-numeric_assemble_td
-numeric_materialize
-numeric_function
-EagerOperator
-numeric_expect
-numeric_backend
-numeric_superoperator
-numeric_superoperator_td
+numeric_subbases
+numeric_dim
+numeric_wrap
+numeric_wrap_superoperator
 numeric_matrix
+numeric_operator
+numeric_lazy
+numeric_time_dependent
 numeric_scaled_td
+numeric_backend
+numeric_expect
 ```
-
-Eager indexed sums call `numeric_zero(backend, basis)` once, then
-`numeric_add_term!(backend, basis, accumulator, coefficient, factors)` for each allowed
-index assignment, where `factors` are already embedded on `basis` without retaining a cache
-across summands. The accumulator must own its storage and add the scaled product in place
-without mutating supplied replacements. Multiple bound indices are enumerated jointly,
-including their inequality constraints. Lazy and time-dependent representations may retain
-multiple operators; the eager streaming memory contract does not apply to them.

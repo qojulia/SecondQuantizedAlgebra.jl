@@ -1,8 +1,11 @@
 const NO_SCALAR_SUBS = ScalarRules()
 const NO_TIME_PARAMETER = ()
-const NO_PARAMETER = ScalarRules()
+const NO_PARAMETER = ()
+const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), ScalarRules())
 
+expand_parameter(::Tuple{}) = EMPTY_SUBSTITUTION_RULES
 function expand_parameter(parameter::AbstractDict)
+    isempty(parameter) && return EMPTY_SUBSTITUTION_RULES
     A = algebra_union(pair_algebras, parameter)
     return expand_parameter(A, parameter)
 end
@@ -131,7 +134,12 @@ coeff_is_const(c::Complex{Num}) =
 as_cnum(x::Complex) = Complex{Num}(Num(real(x)), Num(imag(x)))
 as_cnum(x) = Complex{Num}(Num(x), Num(false))
 
-# IndexedVariable calls lack Symbolics' dependent-variable metadata.
+"""
+    coefficient_atom(x) -> Bool
+
+Whether `x` counts as one variable. Calls of an [`IndexedVariable`](@ref) are included
+explicitly because they lack Symbolics' dependent-variable metadata.
+"""
 function coefficient_atom(x::SymbolicUtils.BasicSymbolic)
     SymbolicUtils.default_is_atomic(x) && return true
     SymbolicUtils.iscall(x) || return false
@@ -139,13 +147,8 @@ function coefficient_atom(x::SymbolicUtils.BasicSymbolic)
     return op isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(op)
 end
 
-function raw_variables(x::RawExpression)
-    vars = RawExpression[]
-    for v in Symbolics.get_variables(x; is_atomic = coefficient_atom)
-        push!(vars, v)
-    end
-    return vars
-end
+raw_variables(x::RawExpression) =
+    collect(RawExpression, Symbolics.get_variables(x; is_atomic = coefficient_atom))
 
 function coefficient_variables(c::Complex{Num})
     vars = raw_variables(SymbolicUtils.unwrap(real(c)))
@@ -193,7 +196,10 @@ struct SplitScalarRules
     has_imag::Bool
 end
 
+const EMPTY_SPLIT_SCALAR_RULES = SplitScalarRules(ScalarRules(), ScalarRules(), false)
+
 function split_scalar_subs(scalar_subs::AbstractDict)
+    isempty(scalar_subs) && return EMPTY_SPLIT_SCALAR_RULES
     sub_re = ScalarRules()
     sub_im = ScalarRules()
     has_imag = false

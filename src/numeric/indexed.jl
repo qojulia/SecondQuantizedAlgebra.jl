@@ -1,66 +1,5 @@
-"""
-    to_numeric(expr, basis, sites::Dict{Int, Vector{Int}}; parameter, operators)
-    to_numeric(expr, basis, sites::Dict{Int, Vector{Int}}[, operators[, parameter]])
-
-Matrix of an expression with sums over indices, on a basis with one factor per site.
-
-Each sum is written out over the sites. `sites` maps the position of each subsystem in the
-symbolic space to the positions of its copies in `basis`; a subsystem without an index has a
-single copy. Pairs of indices that must differ skip their coinciding sites. `parameter`
-gives the values of all parameters. A site-dependent parameter ``g_i`` is keyed by site, with
-the value of ``g_1`` under `substitute(g, Dict(index_sym(i) => 1))`. `operators` maps
-operators to matrices as for the other forms. This form is available for QuantumOpticsBase
-only.
-
-# Examples
-```jldoctest
-julia> using QuantumOpticsBase
-
-julia> h = FockSpace(:cavity) ⊗ NLevelSpace(:atom, 2);
-
-julia> a = Destroy(h, :a, 1); i = Index(h, :i, 2, 2);
-
-julia> σ(k, l) = IndexedOperator(Transition(h, :σ, k, l, 2), i);
-
-julia> g = IndexedVariable(:g, i); H = Σ(g * (a' * σ(1, 2) + a * σ(2, 1)), i);
-
-julia> b = FockBasis(3) ⊗ NLevelBasis(2) ⊗ NLevelBasis(2);
-
-julia> gs = Dict(substitute(g, Dict(index_sym(i) => k)) => 0.1k for k in 1:2);
-
-julia> size(to_numeric(H, b, Dict(1 => [1], 2 => [2, 3]); parameter = gs))
-(16, 16)
-```
-
-See also [`Σ`](@ref), [`index_sym`](@ref).
-"""
-function to_numeric(
-        q::QAdd, b::Basis,
-        sites::AbstractDict{Int, Vector{Int}},
-        d::AbstractDict{<:QSym} = NO_SUBS,
-        scalar_subs::AbstractDict = NO_SCALAR_SUBS;
-        operators::AbstractDict{<:QSym} = d,
-        parameter::AbstractDict = scalar_subs,
-        time_parameter = NO_TIME_PARAMETER, op_type = EagerOperator(),
-    )
-    ctx = NumericContext(QuantumOpticsBackend(), b, operators, Dict{Int, Vector{Int}}(sites))
-    return indexed_result(q, ctx, parameter, time_parameter, op_type)
-end
-
-function to_numeric_indexed(
-        be::NumericBackend, basis, q::QAdd,
-        sites::AbstractDict{Int, Vector{Int}},
-        d::AbstractDict{<:QSym}, scalar_subs::AbstractDict,
-    )
-    isempty(q.indices) &&
-        return to_numeric(q, basis; operators = d, adjoint_ops = false, parameter = scalar_subs)
-    validate_sites(be, basis, sites)
-    ctx = NumericContext(be, basis, d, Dict{Int, Vector{Int}}(sites))
-    return streamed_sum(q, ctx, EagerOperator(), split_scalar_subs(scalar_subs))
-end
-
 function validate_sites(be::NumericBackend, basis, sites)
-    nsubsystems = numeric_num_subsystems(be, basis)
+    nsubsystems = subbasis_count(be, basis)
     seen = Set{Int}()
     for (space, slots) in sites
         for slot in slots
@@ -87,9 +26,7 @@ function for_each_assignment(f::F, dep::Vector{Index}, ne::Vector{NonEqualPair},
         return nothing
     end
     lens = Int[length(get(sites, Int(idx.space_index), Int[])) for idx in dep]
-    any(iszero, lens) && throw(
-        ArgumentError("no sites supplied for the space of a bound summation index"),
-    )
+    any(iszero, lens) && missing_sites_error()
     sub_op = Dict{Index, Index}()
     sub_coef = Dict{Index, Index}()
     for combo in 1:prod(lens)
@@ -108,6 +45,10 @@ function for_each_assignment(f::F, dep::Vector{Index}, ne::Vector{NonEqualPair},
     end
     return nothing
 end
+
+@noinline missing_sites_error() = throw(
+    ArgumentError("no sites supplied for the space of a bound summation index"),
+)
 
 function foreach_unrolled(f::F, X::Union{QAdd, SuperOperator}, sites::Dict{Int, Vector{Int}}, s::SplitScalarRules) where {F}
     for (t, c) in X.arguments
@@ -142,78 +83,97 @@ function violates_ne(ne::Vector{NonEqualPair}, sub::Dict{Index, Index})
     return false
 end
 
+@noinline unresolved_slot_error(op::QSym, si::Int, nslots::Int) = throw(
+    ArgumentError(
+        "cannot resolve slot for operator $(op): index is not a concrete integer site, " *
+            "and sites[$si] has $nslots candidates",
+    ),
+)
+
+@noinline site_range_error(op::QSym, si::Int, v::Int, nslots::Int) = throw(
+    ArgumentError("operator $op is on site $v, but sites[$si] has $nslots"),
+)
+
 function resolve_slot(op::QSym, sites::AbstractDict{Int, Vector{Int}})
     si = Int(op.space_index)
-    slots = get(sites, si, Int[])
-    if isempty(slots)
-        return si
-    end
+    isempty(sites) && return si
+    haskey(sites, si) || return si
+    slots = sites[si]
+    isempty(slots) && return si
     if has_index(op.index)
         v = index_slot(op.index)
-        if 1 <= v <= length(slots)
-            return slots[v]
-        end
+        1 <= v <= length(slots) && return slots[v]
+        iszero(v) || site_range_error(op, si, v, length(slots))
     end
     length(slots) == 1 && return slots[1]
-    throw(
-        ArgumentError(
-            "cannot resolve slot for operator $(op): index is not a concrete integer site, " *
-                "and sites[$si] has $(length(slots)) candidates",
-        ),
-    )
+    return unresolved_slot_error(op, si, length(slots))
 end
 
-function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_PARAMETER)
+@noinline infer_sites_error() = throw(
+    ArgumentError("cannot infer summed sites; supply an explicit sites mapping"),
+)
+
+function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_SCALAR_SUBS)
     isempty(q.indices) && return ctx
     !isempty(ctx.sites) && return ctx
-    n = numeric_num_subsystems(ctx.backend, ctx.basis)
+    n = subbasis_count(ctx.backend, ctx.basis)
     rules = expand_parameter(parameter)
     all(i -> i.space_index == 1 && to_complex(apply_parameter(index_range(i), rules)) == n, q.indices) &&
-        all(t -> all(op -> op.space_index == 1, t.ops), keys(q.arguments)) || throw(
-        ArgumentError("cannot infer summed sites; supply an explicit sites mapping"),
-    )
+        all(t -> all(op -> op.space_index == 1, t.ops), keys(q.arguments)) || infer_sites_error()
     return NumericContext(ctx.backend, ctx.basis, ctx.op_subs, Dict(1 => collect(1:n)))
 end
 
-function uncached_factors(ops::Vector{Op{A}}, ctx::C) where {A, C <: NumericContext}
-    L = Base.promote_op(numeric_leaf, Op{A}, C)
-    factors = Vector{L}(undef, length(ops))
-    for (k, op) in enumerate(ops)
-        factors[k] = numeric_leaf(op, ctx)
-    end
-    return factors
-end
-
-function numeric_add_term!(result, coefficient::ComplexF64, ops::Vector{<:Op}, ctx::NumericContext)
-    return numeric_add_term!(ctx.backend, ctx.basis, result, coefficient, uncached_factors(ops, ctx))
-end
-
-function streamed_sum(
-        q::QAdd{A}, ctx::NumericContext, op_type,
-        rules::SplitScalarRules = split_scalar_subs(NO_SCALAR_SUBS),
-    ) where {A}
-    ctx = sum_context(q, ctx)
+function checked_sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_SCALAR_SUBS)
+    ctx = sum_context(q, ctx, parameter)
     validate_sites(ctx.backend, ctx.basis, ctx.sites)
+    return ctx
+end
+
+function add_triplets(acc::SparseMat, rows::Vector{Int}, cols::Vector{Int}, vals::Vector{ComplexF64})
+    batch = sparse(rows, cols, vals, size(acc)...)
+    return nnz(acc) == 0 ? batch : acc + batch
+end
+
+"""
+    streamed_sum_sparse(q, ctx, rules) -> SparseMat
+
+Sparse matrix of an indexed sum, written out term by term. Triplets are flushed into the
+accumulator in bounded batches, which caps memory without a sparse addition per term.
+"""
+function streamed_sum_sparse(q::QAdd, ctx::NumericContext, rules::SplitScalarRules)
+    dims = subbasis_dims(ctx.backend, ctx.basis)
+    N = prod(dims)
+    flush_limit = max(4 * N, 65536)
+    acc = Ref{SparseMat}(spzeros(ComplexF64, N, N))
+    rows, cols, vals = Int[], Int[], ComplexF64[]
+    foreach_unrolled(q, ctx.sites, rules) do term, coefficient, substitution
+        c = to_complex(coefficient)
+        iszero(c) && return nothing
+        m = op_product_matrix(relabel(term.ops, substitution), ctx, dims, NoLeafCache())
+        append_scaled!(rows, cols, vals, c, m)
+        if length(vals) >= flush_limit
+            acc[] = add_triplets(acc[], rows, cols, vals)
+            empty!(rows)
+            empty!(cols)
+            empty!(vals)
+        end
+        return nothing
+    end
+    return isempty(vals) ? acc[] : add_triplets(acc[], rows, cols, vals)
+end
+
+function streamed_sum(q::QAdd{A}, ctx::NumericContext, op_type, rules::SplitScalarRules) where {A}
     if op_type === identity
         terms = OpTerm{A}[(to_complex(c), ops) for (c, ops) in unrolled_terms(q, ctx.sites, rules)]
         return static_operator(terms, ctx, op_type)
     end
-    result = numeric_zero(ctx.backend, ctx.basis)
-    foreach_unrolled(q, ctx.sites, rules) do term, coefficient, substitution
-        ops = relabel(term.ops, substitution)
-        numeric_add_term!(result, to_complex(coefficient), ops, ctx)
-    end
-    return numeric_materialize(ctx.backend, result, op_type)
+    return eager_operator(streamed_sum_sparse(q, ctx, rules), ctx, op_type)
 end
 
-function indexed_result(q::QAdd, ctx::NumericContext, parameter::AbstractDict, time_parameter, op_type)
-    ctx = sum_context(q, ctx, parameter)
-    validate_sites(ctx.backend, ctx.basis, ctx.sites)
+function indexed_result(q::QAdd, ctx::NumericContext, parameter::AbstractDict, tp, op_type)
+    ctx = checked_sum_context(q, ctx, parameter)
     rules = split_scalar_subs(parameter)
-    tp = normalize_time_parameter(time_parameter)
-    if isempty(tp)
-        return streamed_sum(q, ctx, op_type, rules)
-    end
+    isempty(tp) && return streamed_sum(q, ctx, op_type, rules)
     check_td_op_type(op_type)
     return to_numeric_td(unrolled_terms(q, ctx.sites, rules), ctx, tp)
 end

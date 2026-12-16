@@ -16,8 +16,12 @@ abstract type NumericBackend end
 
 Numerical backend built on [QuantumOpticsBase.jl](https://github.com/qojulia/QuantumOpticsBase.jl).
 
-Available after `using QuantumOpticsBase`. Operators become `Operator`s on QuantumOptics
-bases, and time-dependent ones `TimeDependentSum`s, ready for the solvers of QuantumOptics.jl.
+Available after `using QuantumOpticsBase`. Operators become `Operator`s (`LazySum` of
+`LazyTensor`s with `op_type = identity`, avoiding the full matrix on large product spaces),
+superoperators become `SuperOperator`s, and time-dependent operators become
+`TimeDependentSum`s (with `t -> value` callbacks only). Unresolved symbolic parameters,
+time-dependent superoperators, and time-dependent collapse operators throw an
+`ArgumentError`.
 
 # Examples
 ```jldoctest
@@ -38,8 +42,17 @@ struct QuantumOpticsBackend <: NumericBackend end
 
 Numerical backend built on [QuantumToolbox.jl](https://github.com/qutip/QuantumToolbox.jl).
 
-Available after `using QuantumToolbox`. Operators become `QuantumObject`s, and
-time-dependent ones `QobjEvo`s, ready for the solvers of QuantumToolbox.jl.
+Available after `using QuantumToolbox`. Operators and superoperators become
+`QuantumObject`s, and time-dependent operators, superoperators, and collapse operators
+become `QobjEvo`s (accepting both `t -> value` and differentiable `(p, t) -> value`
+callbacks). Scalar parameters left unspecified by `parameter` or `time_parameter`
+automatically become solver-parameter lookups in `p`: `p[x](t)` by default, or `p[x]` with
+`default_time_dependence = false`.
+
+Also accepts raw state-count dimensions (integers, tuples, or vectors) as a `to_numeric`
+target, `to_numeric(op, QuantumToolboxBackend())` to infer finite N-level/Pauli dimensions
+and bound index ranges directly from `op`, and `op_type = SciMLOperators.concretize` to
+return the underlying sparse matrix.
 
 # Examples
 ```jldoctest
@@ -56,37 +69,56 @@ See also [`QuantumOpticsBackend`](@ref), [`to_numeric`](@ref).
 struct QuantumToolboxBackend <: NumericBackend end
 
 """
-    numeric_operator(be, op::Op, subbasis)
-    numeric_operator(be, alg::OpAlgebra, op::Op, subbasis)
+    ForwardKron()
 
-Map a single-site operator `op` to its numeric matrix on `subbasis` (the subsystem basis
-for `op`'s slot). Backends implement the 3-argument form for built-in kinds. An external
-[`OpAlgebra`](@ref) can specialize the 4-argument form for any backend without modifying
-either package; by default it forwards to the 3-argument form.
+Tensor-product ordering trait for [`numeric_kron_order`](@ref): subsystem `1` sits on the
+left (`kron(A₁, A₂)`). This is the default and matches [`QuantumToolboxBackend`](@ref).
+
+See also [`ReverseKron`](@ref), [`numeric_kron_order`](@ref).
 """
-function numeric_operator end
-numeric_operator(be::NumericBackend, ::OpAlgebra, op::Op, subbasis) =
-    numeric_operator(be, op, subbasis)
+struct ForwardKron end
 
 """
-    numeric_function(backend, f, op)
+    ReverseKron()
 
-Apply the matrix function `f` to the complete materialized operator `op`.
-The function tokens are `sin`, `cos`, and `expim`; the last means `exp(im * op)`.
-Hermitian exponential arguments can use eigendecomposition; numeric replacements
-that break Hermiticity must retain their general matrix-exponential semantics.
-Return a backend operator preserving its basis/dimensions and supporting ordered arithmetic.
+Tensor-product ordering trait for [`numeric_kron_order`](@ref): subsystem `1` sits on the
+right (`kron(A₂, A₁)`), matching [`QuantumOpticsBackend`](@ref).
+
+See also [`ForwardKron`](@ref), [`numeric_kron_order`](@ref).
 """
-function numeric_function end
+struct ReverseKron end
 
 """
-    numeric_basis(be, h::HilbertSpace, dims)
+    numeric_kron_order(be::NumericBackend) -> Union{ForwardKron, ReverseKron}
 
-Build the full numeric basis for Hilbert space `h` with user dimensions `dims` (Fock
-cutoff / spin number; ignored for spaces that carry their own level count). Returns a
-`Basis` (QuantumOptics) or integer dims (QuantumToolbox).
+Kronecker-product convention used by backend `be` when embedding subsystem matrices into a
+composite space. Defaults to [`ForwardKron`](@ref)`()`.
+
+See also [`ForwardKron`](@ref), [`ReverseKron`](@ref).
+"""
+numeric_kron_order(::NumericBackend) = ForwardKron()
+
+"""
+    numeric_basis(be::NumericBackend, h::HilbertSpace, dims)
+    numeric_basis(target)
+
+Build the numeric basis for Hilbert space `h` with dimensions `dims`, or extract the basis
+from a backend `target`.
+
+For `h`, `dims` is the photon cutoff `N` (`N + 1` states) for `FockSpace`/`PhaseSpace`, spin
+length `s` (`2s + 1` states) for `SpinSpace`, ignored for spaces that carry their own level
+count (`NLevelSpace`, `PauliSpace`), and an indexable collection matching `h.spaces` for
+`ProductSpace`.
+
+The 1-argument form is implemented together with [`numeric_backend`](@ref) for 2-argument
+[`to_numeric`](@ref) and [`numeric_average`](@ref). Defaults to `QuantumInterface.basis(target)`
+for `StateVector` and `AbstractOperator`; basis types (including `QuantumInterface.Basis`
+subtypes) define `numeric_basis(b::MyBasis) = b`.
+
+See also [`numeric_subbases`](@ref), [`numeric_backend`](@ref), [`implicit_dimensions`](@ref).
 """
 function numeric_basis end
+numeric_basis(s::Union{StateVector, AbstractOperator}) = basis(s)
 
 """
     implicit_dimensions(h::HilbertSpace)
@@ -94,6 +126,8 @@ function numeric_basis end
 Default truncation dimensions for finite-dimensional Hilbert spaces when `dims` is omitted
 in `to_numeric(op, h; backend)`. Built-in finite spaces ([`NLevelSpace`](@ref),
 [`PauliSpace`](@ref)) define it; external finite-dimensional spaces may extend it.
+
+See also [`numeric_basis`](@ref), [`to_numeric`](@ref).
 """
 implicit_dimensions(h::NLevelSpace) = h.n
 implicit_dimensions(::PauliSpace) = 2
@@ -103,102 +137,185 @@ implicit_dimensions(h::HilbertSpace) = throw(
 )
 
 """
-    numeric_subbasis(be, basis, slot::Int)
+    numeric_subbases(be::NumericBackend, basis)
 
-The subsystem basis for `slot` of a composite `basis` (the basis itself for a simple one).
-"""
-function numeric_subbasis end
+Indexable collection (prefer a `Tuple` for type stability) of the subsystem bases that make
+up `basis`. A simple basis returns a 1-element tuple `(basis,)`.
 
+See also [`numeric_dim`](@ref), [`numeric_basis`](@ref).
 """
-    numeric_embed(be, basis, slot::Int, leaf)
-
-Place the single-site numeric operator `leaf` at `slot` of `basis`, returning an operator
-on the full space (the leaf unchanged for a simple basis, a lazy/concrete tensor for a
-composite one).
-"""
-function numeric_embed end
+function numeric_subbases end
 
 """
-    numeric_identity(be, basis)
+    numeric_dim(be::NumericBackend, subbasis) -> Int
 
-The identity operator on `basis` (lazy on a composite basis).
-"""
-function numeric_identity end
+Hilbert-space dimension of a single subsystem `subbasis` returned by
+[`numeric_subbases`](@ref). Defaults to `Int(subbasis)` for `Integer` and `length(subbasis)`
+for `QuantumInterface.Basis`.
 
+See also [`numeric_subbases`](@ref), [`numeric_operator`](@ref).
 """
-    numeric_num_subsystems(be, basis) -> Int
-
-Number of tensor-product subsystems represented by `basis`. Backends use this hook to
-validate indexed-site layouts before emitting any numeric operators.
-"""
-function numeric_num_subsystems end
+numeric_dim(::NumericBackend, n::Integer) = Int(n)
+numeric_dim(::NumericBackend, b::Basis) = length(b)
 
 """
-    numeric_assemble(be, basis, terms)
+    numeric_wrap(be::NumericBackend, basis, data::SparseMatrixCSC{ComplexF64, Int})
 
-Assemble a static lazy operator from a backend-neutral `terms` list. Each entry is
-`(c::ComplexF64, factors::Vector{<leaf>})` with `factors` already embedded at their slots.
-The result uses the backend's native lazy representation.
+Wrap the assembled sparse operator matrix `data` on `basis` into the backend's eager operator
+type. Defaults to returning `data` unchanged (raw sparse matrix).
+
+See also [`numeric_matrix`](@ref), [`numeric_wrap_superoperator`](@ref).
 """
-function numeric_assemble end
-
-"""
-    numeric_assemble_td(be, basis, td_terms)
-
-Time-dependent counterpart of [`numeric_assemble`](@ref).
-
-Each coefficient is `Union{ComplexF64, Function}`: a constant, a `t -> ComplexF64`, or a
-solver-parameter-aware `(p, t) -> ComplexF64`. The result is the backend's native
-time-dependent operator.
-"""
-function numeric_assemble_td end
+numeric_wrap(::NumericBackend, basis, data::SparseMatrixCSC{ComplexF64, Int}) = data
 
 """
-    EagerOperator()
+    numeric_wrap_superoperator(be::NumericBackend, basis, data::SparseMatrixCSC{ComplexF64, Int})
 
-The default `op_type`: request the backend's ordinary eager operator.
+Wrap the assembled sparse superoperator matrix `data` (size `n² × n²`, in column-stacking
+order `vec(A * ρ * B) = (Bᵀ ⊗ A) * vec(ρ)`) on `basis` into the backend's superoperator
+type. Defaults to returning `data` unchanged.
+
+See also [`numeric_wrap`](@ref).
 """
+numeric_wrap_superoperator(::NumericBackend, basis, data::SparseMatrixCSC{ComplexF64, Int}) = data
+
+"""
+    numeric_matrix(be::NumericBackend, op) -> AbstractMatrix
+
+Extract the matrix of an eager backend operator `op` (used to extract matrices from
+user-supplied `operators` substitutions). Defaults to `op` itself for `AbstractMatrix`.
+
+See also [`numeric_wrap`](@ref).
+"""
+numeric_matrix(::NumericBackend, op::AbstractMatrix) = op
+
+"""
+    numeric_operator(alg::OpAlgebra, op::Op, dim::Int) -> AbstractMatrix
+    numeric_operator(be::NumericBackend, alg::OpAlgebra, op::Op, subbasis) -> AbstractMatrix
+
+Local matrix of a single-site operator `op` belonging to `alg`. Any `AbstractMatrix` is
+accepted (prefer `SparseMatrixCSC{ComplexF64, Int}` to avoid conversion). Odd operators
+(`is_odd(alg, op) == true`) are rejected with an `ArgumentError` before this hook is called.
+
+Built-in algebras define the 3-argument form, which works automatically on every backend. An
+external [`OpAlgebra`](@ref) normally implements only the 3-argument form; backends override
+the 4-argument form only for special subbases (such as `QuantumOpticsBase.ManyBodyBasis` or
+offset `FockBasis`) or basis-type checks. By default, the 4-argument form forwards to
+`numeric_operator(alg, op, numeric_dim(be, subbasis))`.
+
+See also [`numeric_dim`](@ref), [`numeric_subbases`](@ref), [`OpAlgebra`](@ref).
+"""
+function numeric_operator end
+numeric_operator(be::NumericBackend, alg::OpAlgebra, op::Op, subbasis) =
+    numeric_operator(alg, op, numeric_dim(be, subbasis))
+
+"""
+    numeric_lazy(be::NumericBackend, basis, terms)
+
+Optional hook returning the backend's lazy representation for `op_type = identity` and
+[`numeric_average`](@ref).
+
+`terms` is a non-empty vector of `(c::ComplexF64, factors)` entries, where `factors` is in
+left-to-right matrix-product order and each factor is
+`(slot::Int, mat::SparseMatrixCSC{ComplexF64, Int})`: `slot > 0` is a local matrix on
+subsystem `slot` (with same-slot factors between full-space replacements already
+contracted) and `slot == 0` is a full-space replacement matrix on `basis`. An empty
+`factors` vector represents the identity on `basis`. Defaults to the eager
+[`numeric_wrap`](@ref) of the assembled sum.
+
+See also [`numeric_wrap`](@ref), [`numeric_expect`](@ref).
+"""
+numeric_lazy(be::NumericBackend, basis, terms) =
+    numeric_wrap(be, basis, assemble_sparse(be, basis, terms))
+
+"""
+    numeric_time_dependent(be::NumericBackend, basis, coeffs, ops)
+
+Optional hook building a native time-dependent operator or superoperator `Σ coeffs[k] * ops[k]`
+on `basis`. `coeffs` and `ops` are non-empty vectors of equal length; each entry of `coeffs`
+is a `ComplexF64` or a closure, with all closures in a single call sharing one arity (either
+`t -> value` or `(p, t) -> value`). Each entry of `ops` is already wrapped via
+[`numeric_wrap`](@ref) or [`numeric_wrap_superoperator`](@ref); a backend supporting only
+time-dependent operators can dispatch `ops` on its operator vector type so superoperators
+fall back to the default.
+
+Defaults to throwing an `ArgumentError`.
+
+See also [`numeric_scaled_td`](@ref), [`numeric_wrap`](@ref), [`numeric_wrap_superoperator`](@ref).
+"""
+numeric_time_dependent(be::NumericBackend, basis, coeffs, ops) = td_unsupported_error(be)
+
+@noinline td_unsupported_error(be::NumericBackend) = throw(
+    ArgumentError(
+        "these time-dependent operators or superoperators are not supported by $(typeof(be)); " *
+            "implement `numeric_time_dependent` or use `QuantumToolboxBackend()`",
+    ),
+)
+
+"""
+    numeric_scaled_td(be::NumericBackend, op, f)
+
+Optional hook wrapping a static backend operator `op` with a time-dependent collapse
+amplitude `f`.
+
+`op` is already wrapped via [`numeric_wrap`](@ref), and `f` returns the real amplitude `√γ`
+(`t -> value` or `(p, t) -> value`) for time-dependent collapse operators in
+[`to_numeric_master`](@ref). Defaults to throwing an `ArgumentError`.
+
+See also [`numeric_time_dependent`](@ref), [`to_numeric_master`](@ref).
+"""
+numeric_scaled_td(be::NumericBackend, op, f) = td_collapse_unsupported_error(be)
+
+@noinline td_collapse_unsupported_error(be::NumericBackend) = throw(
+    ArgumentError(
+        "time-dependent collapse operators are not supported by $(typeof(be)); " *
+            "implement `numeric_scaled_td` or use `QuantumToolboxBackend()`",
+    ),
+)
+
+"""
+    numeric_backend(target) -> NumericBackend
+
+Return the numeric backend owning a state or basis `target`. Third-party backends implement
+this hook together with [`numeric_basis`](@ref)`(target)` for [`numeric_average`](@ref) and
+2-argument [`to_numeric`](@ref)`(op, target)`. Throws an `ArgumentError` if no loaded
+backend owns `target`.
+
+See also [`numeric_basis`](@ref), [`NumericBackend`](@ref).
+"""
+numeric_backend(target) = unsupported_numeric_target_error(target)
+
+@noinline unsupported_numeric_target_error(target) = throw(
+    ArgumentError(
+        "unsupported target of type $(typeof(target)) for `to_numeric` or `numeric_average`; " *
+            "pass a basis or state of a loaded backend, or `(h::HilbertSpace, dims; backend)`",
+    ),
+)
+
+"""
+    numeric_expect(be::NumericBackend, numop, state)
+
+Expectation value of `numop` in `state` (a `ComplexF64`), or a `Vector{ComplexF64}` when
+`state` is a vector of states. `numop` is produced by [`numeric_lazy`](@ref), which defaults to
+[`numeric_wrap`](@ref).
+
+Defaults to `QuantumInterface.expect` for `AbstractOperator`/`StateVector`, `dot(ψ, M, ψ)`
+for raw matrix and numeric-vector pairs, and elementwise evaluation for vectors of states.
+
+See also [`numeric_average`](@ref), [`numeric_lazy`](@ref), [`numeric_wrap`](@ref).
+"""
+numeric_expect(::NumericBackend, numop::AbstractOperator, state::Union{StateVector, AbstractOperator}) =
+    ComplexF64(expect(numop, state))
+numeric_expect(::NumericBackend, numop::AbstractMatrix, state::AbstractVector{<:Number}) =
+    ComplexF64(dot(state, numop, state))
+numeric_expect(be::NumericBackend, numop, states::AbstractVector) =
+    ComplexF64[numeric_expect(be, numop, s) for s in states]
+
 struct EagerOperator end
 
-"""
-    numeric_materialize(be, op, op_type)
-
-Materialize a static lazily assembled operator `op` according to `op_type`, applied exactly
-once at the public boundary. Implementations must treat [`EagerOperator`](@ref) as a request
-for their ordinary eager operator and `identity` as a request for `op` unchanged. Other callables are
-backend-defined. The eager representation need not be sparse, although both bundled
-backends choose sparse storage.
-
-This hook is not used by [`numeric_average`](@ref), which consumes the lazy assembly, or by
-time-dependent conversion, which returns the backend's native time-dependent operator.
-"""
-function numeric_materialize end
-
-"""
-    numeric_expect(be, numop, state)
-
-Expectation value `⟨state| numop |state⟩` (a `ComplexF64`), or a `Vector{ComplexF64}` when
-`state` is a vector of states.
-"""
-function numeric_expect end
-
-"""
-    numeric_backend(target) -> Union{NumericBackend, Nothing}
-
-Return the numeric backend owning a state or basis `target`, or `nothing` if `target` does
-not belong to any loaded backend. Third-party backends implement this hook for their state
-and basis types to support [`numeric_average`](@ref) and 2-argument [`to_numeric`](@ref)`(op, target)`.
-"""
-numeric_backend(::Any) = nothing
-
-"""
-    numeric_basis(target)
-
-Return the backend basis or dimensions carried by a state or basis `target`. Third-party
-backends implement this together with [`numeric_backend`](@ref) for state- and basis-based
-numeric conversion.
-"""
-numeric_basis(s::Union{StateVector, AbstractOperator}) = basis(s)
+auto_time_parameters(::NumericBackend) = false
+apply_op_type(::NumericBackend, op, ::EagerOperator) = op
+apply_op_type(::NumericBackend, op, op_type) = op_type(op)
 
 function check_product_dims(h::ProductSpace, dims)
     nspaces = length(h.spaces)
@@ -245,27 +362,4 @@ function default_backend()
                 "to enable `to_numeric`/`numeric_average`.",
         ),
     )
-end
-
-"""Create a fresh eager zero operator for streaming indexed assembly."""
-function numeric_zero end
-
-"""
-    numeric_add_term!(be::NumericBackend, basis, accumulator, coefficient::ComplexF64, factors)
-
-Accumulate `coefficient * prod(factors)` into `accumulator` in place during eager indexed-sum
-conversion, where `factors` are already embedded on `basis` and not retained across summands.
-"""
-numeric_add_term!(be::NumericBackend, basis, accumulator, coefficient::ComplexF64, factors) = throw(
-    ArgumentError(
-        "eager indexed sums are not implemented for $(typeof(be)); " *
-            "define `numeric_zero` and `numeric_add_term!(be, basis, acc, coeff, factors)`",
-    ),
-)
-
-function numeric_expim(matrix::Matrix{ComplexF64})
-    # Accept only round-off asymmetry (backward-error scale n·eps) and use the nearest
-    # Hermitian matrix, so the dropped anti-Hermitian part never exceeds round-off.
-    isapprox(matrix, matrix'; rtol = size(matrix, 1) * eps()) || return exp(im * matrix)
-    return cis(LinearAlgebra.Hermitian((matrix + matrix') / 2))
 end

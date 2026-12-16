@@ -98,7 +98,7 @@ transpose(::SuperOperator)
 
 ## Numerics
 
-[`to_numeric`](@ref) converts a generator to the backend's superoperator, with the same `parameter`, `time_parameter` and indexed `sites` arguments as for operators. The steady state of the rotating-frame Liouvillian at weak drive reproduces the vacuum-Rabi amplitude.
+[`to_numeric`](@ref) converts a generator to the backend's superoperator, with `parameter`, `time_parameter` (on backends supporting time-dependent superoperators, such as `QuantumToolboxBackend`), and explicit indexed `sites` (static maps only). The steady state of the rotating-frame Liouvillian at weak drive reproduces the vacuum-Rabi amplitude.
 
 ```@example open
 import QuantumToolbox as QT

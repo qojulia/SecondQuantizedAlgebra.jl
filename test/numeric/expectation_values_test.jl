@@ -17,6 +17,25 @@ dat(x) = dense(x).data
         @test numeric_average(a' * a, ψ) ≈ abs2(α)
     end
 
+    @testset "numeric_average: indexed sums" begin
+        h = FockSpace(:c)
+        i = Index(h, :i, 2, 1)
+        ai = IndexedOperator(Destroy(h, :a), i)
+        S = Σ(ai' * ai, i)
+        b = FockBasis(5)
+        ψ = fockstate(b, 1) ⊗ fockstate(b, 3)
+        @test numeric_average(S, ψ) ≈ 4
+        @test numeric_average(average(S), ψ) ≈ 4
+        @test expect(S, ψ) ≈ 4
+        @test numeric_average(S, [ψ, ψ]) ≈ [4, 4]
+
+        hc = FockSpace(:c) ⊗ NLevelSpace(:atom, 2)
+        k = Index(hc, :k, 2, 2)
+        σ = IndexedOperator(Transition(hc, :σ, 2, 2, 2), k)
+        ϕ = fockstate(b, 0) ⊗ nlevelstate(NLevelBasis(2), 2) ⊗ nlevelstate(NLevelBasis(2), 2)
+        @test_throws ArgumentError numeric_average(Σ(σ, k), ϕ)
+    end
+
     @testset "numeric_average: Average expressions" begin
         h = FockSpace(:fock)
         @qnumbers a::Destroy(h)

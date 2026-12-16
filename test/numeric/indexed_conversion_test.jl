@@ -202,6 +202,16 @@ end
     @test matnorm(sparse(M).data, sparse(Mex).data) < 1.0e-10
 end
 
+@testset "Indexed numeric: sites outside the layout are rejected" begin
+    h = FockSpace(:c)
+    i = Index(h, :i, 3, h)
+    a3 = IndexedOperator(Destroy(h, :a), i(3))
+    b = FockBasis(2)
+    @test_throws ArgumentError to_numeric(a3, b, Dict(1 => [1]))
+    @test_throws ArgumentError to_numeric(a3, b ⊗ b, Dict(1 => [1, 2]))
+    @test to_numeric(a3, b ⊗ b ⊗ b, Dict(1 => [1, 2, 3])) == embed(b ⊗ b ⊗ b, 3, destroy(b))
+end
+
 @testset "Indexed numeric: slot resolution edge cases" begin
     hc = FockSpace(:cavity)
     ha = NLevelSpace(:atom, 2)
