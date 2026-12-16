@@ -4,9 +4,9 @@
 
 A Julia package for symbolic manipulation of second-quantized operators used in quantum many-body theory and quantum optics. Refactored from QuantumCumulants.jl, it provides eagerly-canonicalized algebraic expressions over bosonic, spin, and N-level operators with automatic commutation relations and numeric conversion via QuantumOpticsBase.
 
-## Read ARCHITECTURE.md first
+## Developer manual
 
-**Always read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing anything under `src/` or `ext/`.** It lists the invariants a change must keep, each with its reason: eager canonical form, the pipeline order, why `σᵍᵍ` stays atomic, the naming policy (the algebra never mints `Index` objects on the user's behalf), diagonal splitting, the dead-NE rule, the `QAdd`/`QExpr` split, and the coefficient tiers. Many "obvious" changes are deliberately not made for reasons recorded there. It also has the recipe for adding an operator kind. The developer manual in `docs/src/dev/` is for packages that depend on this one and uses only public names: the workflow (`contributing.md`), and reading expressions and adding a numeric backend (`extending.md`).
+See [contributing.md](docs/src/dev/contributing.md) for the workflow and [extending.md](docs/src/dev/extending.md) for reading expressions, adding operator algebras and implementing numeric backends.
 
 ## Git policy
 
