@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `make_time_dependent` now keeps distinct averages separate even when their underlying operators share a display form (such as `σ(1, 12)` vs `σ(11, 2)` or differently ranged indices).
+- `liouvillian(H, J)` now accepts operator functions such as `cos(φ)` in the jump vector, including alongside polynomial jumps.
 
 ### Changed (breaking)
 
