@@ -17,7 +17,7 @@ function benchmark_indexing!(SUITE)
     # ---- Diagonal collapse: [Σ_i H_i, O_j] ----
     SUITE["Indexing"]["Diagonal collapse"]["[H_JC, σ_j]"] = @benchmarkable commutator(
         $H_jc, $(σ(2, 2, j))
-    ) seconds = 3
+    )
 
     # Dicke model with spins
     hd_f = FockSpace(:c)
@@ -34,19 +34,19 @@ function benchmark_indexing!(SUITE)
 
     SUITE["Indexing"]["Diagonal collapse"]["[H_Dicke, S_j]"] = @benchmarkable commutator(
         $H_dicke, $(Sz(jd))
-    ) seconds = 3
+    )
 
     # ---- Sum construction (eager diagonal split happens here) ----
     σ_ij = gi * σ(2, 1, i) * σ(1, 2, j)
     SUITE["Indexing"]["Sum construction"]["single Σ_i(σ_i*σ_j)"] = @benchmarkable Σ(
         $σ_ij, $i
-    ) seconds = 3
+    )
 
     Jij = DoubleIndexedVariable(:J, id, jd; identical = false)
     SS = Jij * Sx(id) * Sx(jd)
     SUITE["Indexing"]["Sum construction"]["double Σ_ij(J_ij*S_i*S_j)"] = @benchmarkable Σ(
         Σ($SS, $id), $jd
-    ) seconds = 3
+    )
 
     # Keep the constructed sums around for the simplify benchmarks below.
     single_sum = Σ(σ_ij, i)
@@ -55,11 +55,11 @@ function benchmark_indexing!(SUITE)
     # ---- Simplify indexed expressions ----
     SUITE["Indexing"]["Simplify"]["indexed JC H"] = @benchmarkable simplify(
         $H_jc
-    ) seconds = 3
+    ) evals = 100
 
     SUITE["Indexing"]["Simplify"]["double-sum spin-spin"] = @benchmarkable simplify(
         $double_sum
-    ) seconds = 3
+    )
 
     return nothing
 end

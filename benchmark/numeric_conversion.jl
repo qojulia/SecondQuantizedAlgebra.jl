@@ -15,14 +15,14 @@ function benchmark_numeric_conversion!(SUITE::BenchmarkGroup)
     basis = QOB.FockBasis(20) ⊗ QOB.NLevelBasis(2)
     parameter = Dict(Δ => 0.5, ω => 1.0, g => 0.1)
     group = SUITE["Numeric conversion"]["Hamiltonians"]
-    group["Static JC"] = @benchmarkable to_numeric($H, $basis; parameter = $parameter) seconds = 3 evals = 1
+    group["Static JC"] = @benchmarkable to_numeric($H, $basis; parameter = $parameter)
 
     Hd = H + η * (expim(ω * t) * a' + expim(-ω * t) * a)
     driven_parameter = merge(parameter, Dict(η => 0.2))
     time_parameter = Dict(t => identity)
     group["Time-dependent JC"] = @benchmarkable to_numeric(
         $Hd, $basis; parameter = $driven_parameter, time_parameter = $time_parameter,
-    ) seconds = 3 evals = 1
+    )
 
     i = Index(h, :i, 4, atom)
     σge_i = IndexedOperator(σge, i)
@@ -32,6 +32,6 @@ function benchmark_numeric_conversion!(SUITE::BenchmarkGroup)
     sites = Dict(1 => [1], 2 => collect(2:5))
     group["Indexed TC, 4 atoms"] = @benchmarkable to_numeric(
         $Htc, $indexed_basis, $sites; parameter = $parameter,
-    ) seconds = 3 evals = 1
+    )
     return SUITE
 end

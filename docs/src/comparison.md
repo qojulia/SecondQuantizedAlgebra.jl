@@ -73,7 +73,8 @@ Each language has a runner script in `benchmark/comparison/` that validates the 
 
 ```sh
 # Julia (SQA + QuantumAlgebra)
-julia --project=benchmark benchmark/comparison/julia_bench.jl
+julia --project=benchmark/comparison -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
+julia --project=benchmark/comparison benchmark/comparison/julia_bench.jl
 
 # Python (each needs: pip install sympy openfermion pyperf)
 python benchmark/comparison/sympy_bench.py
@@ -83,5 +84,5 @@ python benchmark/comparison/openfermion_bench.py
 wolframscript -f benchmark/comparison/sneg_bench.wls
 
 # Merge into the docs table + figure
-julia --project=benchmark benchmark/comparison/make_table.jl
+julia --project=benchmark/comparison benchmark/comparison/make_table.jl
 ```
