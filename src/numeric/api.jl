@@ -75,11 +75,6 @@ function to_numeric(op::Op, b::Basis)
     be = numeric_backend(b)
     return static_operator(op, NumericContext(be, numeric_basis(b)), EagerOperator())
 end
-function to_numeric(q::QAdd, b::Basis)
-    be = numeric_backend(b)
-    auto_time_parameters(be) && return to_numeric_kw(be, q, numeric_basis(b))
-    return static_operator(q, NumericContext(be, numeric_basis(b)), EagerOperator())
-end
 
 function to_numeric(
         op, target;
@@ -165,12 +160,8 @@ to_numeric(op, ::HilbertSpace, ::AbstractDict{Int, Vector{Int}}; kwargs...) = th
 )
 
 function inferred_site_count(index::Index, rules::SubstitutionRules)
-    value = try
-        to_complex(apply_parameter(index_range(index), rules))
-    catch err
-        err isa ArgumentError || rethrow()
-        throw(ArgumentError("dimension inference needs static integer index ranges; supply `parameter` or explicit dimensions"))
-    end
+    value = static_index_range(index, rules)
+    isnothing(value) && throw(ArgumentError("dimension inference needs static integer index ranges; supply `parameter` or explicit dimensions"))
     if !iszero(imag(value)) || !isinteger(real(value)) || !(0 < real(value) <= typemax(Int))
         throw(ArgumentError("dimension inference needs positive integer index ranges; supply explicit dimensions"))
     end

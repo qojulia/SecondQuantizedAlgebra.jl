@@ -202,6 +202,16 @@ end
     @test matnorm(sparse(M).data, sparse(Mex).data) < 1.0e-10
 end
 
+@testset "Indexed numeric: unresolved site count" begin
+    @variables N
+    h = NLevelSpace(:atom, 2)
+    i = Index(h, :i, N, h)
+    q = Σ(IndexedOperator(Transition(h, :σ, 1, 2), i), i)
+    b = NLevelBasis(2) ⊗ NLevelBasis(2)
+    @test_throws "supply an explicit sites mapping" to_numeric(q, b)
+    @test to_numeric(q, b; parameter = Dict(N => 2)) == to_numeric(q, b; sites = Dict(1 => [1, 2]))
+end
+
 @testset "Indexed numeric: sites outside the layout are rejected" begin
     h = FockSpace(:c)
     i = Index(h, :i, 3, h)

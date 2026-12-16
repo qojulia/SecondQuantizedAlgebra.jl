@@ -35,6 +35,12 @@ end
 SQA.show_rule(::FermionAlgebra, io::IO, o::Op) = optype(o) === F_CREATE && write(io, "⁺")
 SQA.latex_rule(::FermionAlgebra, o::Op, name::String, suffix::String) =
     optype(o) === F_CREATE ? "$(name)$(suffix)^{+}" : "$(name)$(suffix)"
+SQA.fundamental_operators(h::FermionSpace; names::AbstractVector = Symbol[]) =
+    [FDestroy(h, isempty(names) ? :c : only(names))]
+function SQA.generator_basis(::FermionAlgebra, o::Op)
+    d = optype(o) === F_CREATE ? adjoint(o) : o
+    return [d, adjoint(d)]
+end
 
 struct MajoranaAlgebra <: OpAlgebra end
 const MAJ_KIND = OpKind(MajoranaAlgebra, 0)
@@ -47,6 +53,19 @@ Majorana(h::HilbertSpace, name::Symbol, aon::Int = 0) =
     Op(MajoranaSpace, h, MAJ_KIND, name, aon)
 SQA.is_odd(::MajoranaAlgebra, ::Op) = true
 SQA.product_rule(::MajoranaAlgebra, ::Op, ::Op) = SQA.contract(1)
+SQA.generator_basis(::MajoranaAlgebra, o::Op) = [o]
+
+struct NonUnitaryAlgebra <: OpAlgebra end
+const NU_DESTROY = OpKind(NonUnitaryAlgebra, 0)
+const NU_CREATE = OpKind(NonUnitaryAlgebra, 1)
+SQA.adjoint_rule(::NonUnitaryAlgebra, o::Op) =
+    SQA.with_kind(o, optype(o) === NU_DESTROY ? NU_CREATE : NU_DESTROY)
+SQA.product_rule(::NonUnitaryAlgebra, a::Op, b::Op) =
+    optype(a) === NU_DESTROY && optype(b) === NU_CREATE ? SQA.commute(1) : SQA.keep()
+function SQA.generator_basis(::NonUnitaryAlgebra, o::Op)
+    d = optype(o) === NU_CREATE ? adjoint(o) : o
+    return [d, adjoint(d)]
+end
 
 odd_allocations(o) = (SQA.op_is_odd(o); @allocations SQA.op_is_odd(o))
 rule_allocations(a, b) = (SQA.eval_pair_rule(a, b); @allocations SQA.eval_pair_rule(a, b))
@@ -80,6 +99,7 @@ abstract type AbstractEvenSpace <: HilbertSpace end
 struct ForeignRuleAlgebra <: OpAlgebra end
 const FR_KIND = OpKind(ForeignRuleAlgebra, 0)
 const ForeignRuleAlgebras = Union{BuiltinAlgebras, ForeignRuleAlgebra}
+SQA.generator_basis(::ForeignRuleAlgebra, o::Op) = [SQA.set_acts_on(o, 1)]
 SQA.product_rule(::ForeignRuleAlgebra, ::Op, ::Op) =
     SQA.contract(Op{FermionAlgebras}(F_DESTROY, :leak, 1))
 
@@ -389,6 +409,83 @@ SQA.numeric_operator(::HermitianAlgebra, ::Op, dim::Int) =
         @test_throws ArgumentError Op{BuiltinAlgebras}(F_DESTROY, :w, 1)
         @test_throws ArgumentError SQA.with_kind(Destroy(FockSpace(:a), :a), F_DESTROY)
         @test_throws BoundsError SQA.with_levels(Pauli(PauliSpace(:p), :σ, 1), 5, 0) * Pauli(PauliSpace(:p), :σ, 1)
+    end
+
+    @testset "fundamental_operators and find_operators" begin
+        @test fundamental_operators(h) == [c]
+        @test fundamental_operators(h; names = [:f]) == [FDestroy(h, :f)]
+        @test Set(find_operators(h, 2)) == Set([c, c' * c])
+
+        h_pair = FermionSpace(:f1) ⊗ FermionSpace(:f2)
+        f1, f2 = FDestroy(h_pair, :a, 1), FDestroy(h_pair, :b, 2)
+        @test fundamental_operators(h_pair; names = [:a, :b]) == [f1, f2]
+        @test Set(operator_name.(find_operators(h_pair, 1))) == Set([:a, :b])
+        moments = find_operators(h_pair, 2)
+        @test length(moments) == 6
+        pair = f1 * f2
+        @test count(in((pair, -pair, pair', -pair')), moments) == 1
+
+        h_mix = FockSpace(:cavity) ⊗ FermionSpace(:f)
+        am = Destroy(h_mix, :a, 1)
+        cm = FDestroy(h_mix, :c, 2)
+        @test fundamental_operators(h_mix) == [am, cm]
+        @test fundamental_operators(h_mix; names = [:b, :f]) == [Destroy(h_mix, :b, 1), FDestroy(h_mix, :f, 2)]
+        ops2 = find_operators(h_mix, 2)
+        @test am * cm in ops2 && cm' * cm in ops2 && !(cm * cm in ops2)
+    end
+
+    @testset "generator_basis in UnitaryTransform and RotatingFrame" begin
+        @variables ω ω1 ω2 g t θ
+        Uf = RotatingFrame(ω * c' * c, t)
+        @test Uf isa UnitaryTransform{<:Any, FermionAlgebras}
+        @test iszero(simplify(transform(ω * c' * c + g * (c + c'), Uf) - (g * expim(-ω * t) * c + g * expim(ω * t) * c')))
+        @test iszero(simplify(conjugate(conjugate(c, Uf), inv(Uf)) - c))
+
+        h_mix = FockSpace(:cavity) ⊗ FermionSpace(:f)
+        am = Destroy(h_mix, :a, 1)
+        cm = FDestroy(h_mix, :c, 2)
+        Umix = RotatingFrame(ω1 * am' * am + ω2 * cm' * cm, t)
+        Hmix = ω1 * am' * am + ω2 * cm' * cm + g * (am' * cm + cm' * am)
+        @test iszero(
+            simplify(
+                transform(Hmix, Umix) -
+                    (g * expim((ω1 - ω2) * t) * am' * cm + g * expim((ω2 - ω1) * t) * am * cm'),
+            ),
+        )
+        @test iszero(simplify(conjugate(conjugate(am * cm, Umix), inv(Umix)) - am * cm))
+
+        h_tf = NLevelSpace(:atom, 2) ⊗ FermionSpace(:f)
+        σ22 = Transition(h_tf, :σ, 2, 2, 1)
+        σ12 = Transition(h_tf, :σ, 1, 2, 1)
+        cf = FDestroy(h_tf, :c, 2)
+        Utf = RotatingFrame(ω1 * σ22 + ω2 * cf' * cf, t)
+        @test iszero(simplify(conjugate(σ12 * cf', Utf) - expim((ω2 - ω1) * t) * σ12 * cf'))
+        @test iszero(simplify(conjugate(conjugate(σ12 * cf', Utf), inv(Utf)) - σ12 * cf'))
+
+        hm = MajoranaSpace(:m)
+        γ1 = Majorana(hm, :γ1)
+        γ2 = Majorana(hm, :γ2)
+        @test_throws "odd fermion parity" UnitaryTransform(γ1, θ)
+        Umaj = UnitaryTransform(im * g * γ1 * γ2 / 2, θ)
+        @test iszero(simplify(conjugate(γ1, Umaj) - (cos(g * θ) * γ1 + sin(g * θ) * γ2)))
+        @test iszero(simplify(conjugate(conjugate(γ1, Umaj), inv(Umaj)) - γ1))
+
+        Uhop = UnitaryTransform(c' * d + d' * c, θ)
+        @test iszero(simplify(conjugate(c, Uhop) - (cos(θ) * c - im * sin(θ) * d)))
+        @test iszero(simplify(conjugate(conjugate(c, Uhop), inv(Uhop)) - c))
+
+        misplaced = Op{ForeignRuleAlgebras}(FR_KIND, :u, 2)
+        @test_throws "same site" UnitaryTransform(misplaced, θ)
+
+        nu = Op{Union{BuiltinAlgebras, NonUnitaryAlgebra}}(NU_DESTROY, :u, 1)
+        @test_throws "not skew-Hermitian" UnitaryTransform(nu * nu + nu' * nu', θ)
+    end
+
+    if isdefined(Base, :ispublic)
+        @testset "public API visibility" begin
+            @test Base.ispublic(SecondQuantizedAlgebra, :sorted_arguments)
+            @test Base.ispublic(SecondQuantizedAlgebra, :generator_basis)
+        end
     end
 
     @testset "presentation" begin

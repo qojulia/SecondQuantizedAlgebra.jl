@@ -1,5 +1,6 @@
 """
     fundamental_operators(h::HilbertSpace; names = Symbol[])
+    fundamental_operators(h, si::Int; names = Symbol[])
 
 Smallest set of operators from which every operator on `h` is built by products and adjoints.
 
@@ -8,6 +9,11 @@ A bosonic mode contributes its annihilation operator; a finite-level system its 
 [`CollectiveNLevelSpace`](@ref) all of its collective transitions; Pauli and spin systems
 their three components; and a pair of quadratures position and momentum. On a product space the sets of the factors are joined.
 `names` sets the operator names, one per factor; otherwise they are generated.
+For a built-in single space, `si` selects the subsystem slot and the corresponding name.
+
+A custom [`HilbertSpace`](@ref) supports `fundamental_operators` and [`find_operators`](@ref)
+by defining `fundamental_operators(h::MySpace; names::AbstractVector = Symbol[])` to return
+its single-space operators. [`ProductSpace`](@ref) assigns subsystem slots automatically.
 
 # Examples
 ```jldoctest
@@ -60,9 +66,15 @@ phase_space_names(n::Union{Tuple, AbstractVector}) = (n[1], n[2])
 phase_space_names(n) = throw(ArgumentError("a PhaseSpace names entry must be a (position, momentum) pair, got $n"))
 
 function fundamental_operators(h::ProductSpace; names::AbstractVector = Symbol[])
-    ops = Op{space_algebras(typeof(h))}[]
+    isempty(names) || length(names) == length(h.spaces) ||
+        throw(ArgumentError("expected one name per factor, got $(length(names)) for $(length(h.spaces)) factors"))
+    A = space_algebras(typeof(h))
+    ops = Op{A}[]
     for (i, space) in enumerate(h.spaces)
-        append!(ops, fundamental_operators(space, i; names))
+        sub_names = isempty(names) ? names : view(names, i:i)
+        for op in fundamental_operators(space; names = sub_names)
+            push!(ops, set_acts_on(op, i))
+        end
     end
     return ops
 end
@@ -89,12 +101,12 @@ See also [`find_operators`](@ref), [`fundamental_operators`](@ref).
 """
 unique_up_to_adjoint(ops::AbstractVector{<:QField}) = unique_up_to_adjoint!(copy(ops))
 
-function unique_up_to_adjoint!(ops::AbstractVector{<:QField})
+function unique_up_to_adjoint!(ops::AbstractVector{<:QField}, key::F = identity) where {F}
     seen = Set{UInt}()
     j = 0
     for i in eachindex(ops)
-        h = hash(ops[i])
-        h_adj = hash(adjoint(ops[i]))
+        h = hash(key(ops[i]))
+        h_adj = hash(key(adjoint(ops[i])))
         if h ∉ seen && h_adj ∉ seen
             push!(seen, h)
             h == h_adj || push!(seen, h_adj)
@@ -112,6 +124,7 @@ end
     find_operators(h::HilbertSpace, order::Int; names = Symbol[])
 
 All distinct products of up to `order` operators on `h`, counting adjoints only once.
+Products differing only by a sign from reordering fermions represent the same moment.
 
 The products are built from [`fundamental_operators`](@ref) and their adjoints, brought into
 canonical form, and filtered with [`unique_up_to_adjoint`](@ref). They are the averages a
@@ -148,8 +161,17 @@ function find_operators(h::HilbertSpace, order::Int; names::AbstractVector = Sym
         end
     end
 
-    unique_up_to_adjoint!(all_ops)
+    unique_up_to_adjoint!(all_ops, any(op_is_odd, fund_ops) ? moment_key : identity)
     return all_ops
+end
+
+# Reversing odd factors under adjoint can change the sign of a canonical moment.
+moment_key(o::Op) = o
+function moment_key(q::QAdd)
+    length(q.arguments) == 1 || return q
+    term, c = first(q.arguments)
+    (isone(c) || isequal(c, CNUM_NEG1)) || return q
+    return length(term.ops) == 1 ? only(term.ops) : term
 end
 
 default_names(::HilbertSpace) = Symbol[]

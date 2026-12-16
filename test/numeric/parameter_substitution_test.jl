@@ -15,7 +15,9 @@ dat(x) = dense(x).data
         custom_op = 2 * destroy(b)
         d = Dict(a => custom_op)
 
-        @test to_numeric(a, b, d) == custom_op
+        result = to_numeric(a, b, d)
+        @test result == custom_op
+        @test result.data !== custom_op.data
         @test to_numeric(a', b, d) == create(b)
 
         result_mul = to_numeric(a' * a, b, d)

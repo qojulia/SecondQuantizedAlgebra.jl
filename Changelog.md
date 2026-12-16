@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Symbolic expressions render as math when shown as `text/markdown`, e.g. in Literate examples.
 - Packages can add operator algebras, fermions included, through `OpAlgebra` and its rule hooks; the built-in operators use the same hooks. See "Adding an operator algebra" in the developer manual.
+- Custom `HilbertSpace`s and `OpAlgebra`s can opt into `fundamental_operators`/`find_operators` and `UnitaryTransform`/`RotatingFrame` via `fundamental_operators(h; names)` and `generator_basis(alg, o)`.
+- `sorted_arguments` is now marked `@public`.
 
 ### Changed (breaking)
 
