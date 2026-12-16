@@ -50,10 +50,10 @@ See also [`QAdd`](@ref), [`channels`](@ref).
 """
 canonical_isless(a::Op, b::Op) = isless(order_key(a), order_key(b))
 
-const SiteKey = Tuple{Int32, Index, Int32}
+const SiteKey = Tuple{Int32, UInt32, Index, Int32}
 
 site_key(o::Op) = (
-    o.space_index, o.index,
+    o.space_index, kind_algebra(o.kind), o.index,
     with_algebra(named_sites, algebras(o), o.kind) ? o.name_id : Int32(0),
 )
 
@@ -61,8 +61,7 @@ function site_compare(a::Op, b::Op, ne::Vector{NonEqualPair})
     a.space_index == b.space_index || return a.space_index < b.space_index ? Less : Greater
     ka = a.kind; kb = b.kind
     kind_algebra(ka) === kind_algebra(kb) || return ka < kb ? Less : Greater
-    named = with_algebra(named_sites, algebras(a), ka)
-    if named || ka === kb
+    if with_algebra(named_sites, algebras(a), ka)
         a.name_id == b.name_id || return name_rank(a.name_id) < name_rank(b.name_id) ? Less : Greater
     end
     a.index == b.index && return Equal
@@ -177,8 +176,6 @@ Rewrite `a * b` as `-b * a`, `-b * a + c`, `-b * a + c * op`, or `-b * a + c1 * 
 
 product_rule(::OpAlgebra, ::Op, ::Op) = keep()
 
-# Internal fast-path hint so `reduce_ops!` skips pure-commuting built-in algebras without
-# evaluating `product_rule`; external algebras default to `true`.
 can_contract(::OpAlgebra) = true
 can_contract(::FockAlgebra) = false
 can_contract(::SpinAlgebra) = false
@@ -186,7 +183,7 @@ can_contract(::PhaseSpaceAlgebra) = false
 can_contract(::CollectiveAlgebra) = false
 
 @inline same_name(alg::OpAlgebra, a::Op, b::Op) =
-    a.name_id == b.name_id || (a.kind !== b.kind && !named_sites(alg))
+    !named_sites(alg) || a.name_id == b.name_id
 
 @inline same_algebra_site(a::Op, b::Op) =
     kind_algebra(a.kind) === kind_algebra(b.kind) &&
@@ -230,13 +227,16 @@ const levi_civita = ((0, 1, -1), (-1, 0, 1), (1, -1, 0))
 @inline levi_civita_coeff(eps::Int) = eps == 1 ? CNUM_IM : (eps == -1 ? CNUM_NEG_IM : CNUM_ZERO)
 
 @inline axis_product(a::Op, b::Op) =
-    (with_levels(a, Int32(6) - a.l1 - b.l1, Int32(0)), levi_civita_coeff(@inbounds levi_civita[a.l1][b.l1]))
+    (with_levels(a, Int32(6) - a.l1 - b.l1, Int32(0)), levi_civita_coeff(levi_civita[a.l1][b.l1]))
 
 product_rule(::FockAlgebra, a::Op, b::Op) =
     (a.kind === OP_DESTROY && b.kind === OP_CREATE) ? commute(CNUM_ONE) : keep()
 
-product_rule(::PhaseSpaceAlgebra, a::Op, b::Op) =
-    (a.kind === OP_MOMENTUM && b.kind === OP_POSITION) ? commute(CNUM_NEG_IM) : keep()
+function product_rule(::PhaseSpaceAlgebra, a::Op, b::Op)
+    a.kind === OP_MOMENTUM && b.kind === OP_POSITION && return commute(CNUM_NEG_IM)
+    a.kind === b.kind && name_rank(a.name_id) > name_rank(b.name_id) && return commute()
+    return keep()
+end
 
 product_rule(::TransitionAlgebra, a::Op, b::Op) =
     a.l2 == b.l1 ? contract(with_levels(a, a.l1, b.l2), CNUM_ONE) : contract(CNUM_ZERO)

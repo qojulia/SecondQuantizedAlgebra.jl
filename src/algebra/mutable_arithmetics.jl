@@ -98,11 +98,46 @@ MA.promote_operation(::typeof(sum), ::Type{<:AbstractArray{QAdd{A}}}) where {A} 
 MA.promote_operation(::typeof(sum), ::Type{<:AbstractArray{<:QAdd}}) = QAdd
 
 sum_algebras(::typeof(identity), ::AbstractArray{QAdd{A}}) where {A} = A
-sum_algebras(f, a::AbstractArray) = mapreduce(x -> operand_algebras(f(x)), (x, y) -> Union{x, y}, a)
+sum_algebras(::typeof(identity), a::AbstractArray) =
+    mapreduce(operand_algebras, (x, y) -> Union{x, y}, a)
 
-Base.sum(a::AbstractArray{<:QAdd}) = sum(identity, a)
-Base.sum(f, a::AbstractArray{<:QAdd}) =
-    isempty(a) ? zero(QAdd) : build_sum(f, a, QAddBuilder(sum_algebras(f, a)))
+function widen_builder(::Type{B}, b::QAddBuilder{A}) where {B, A}
+    check_algebras(B)
+    out = QAddBuilder(B)
+    for (term, c) in b.args
+        addto_key!(out.args, QTerm(Op{B}[retag(B, o) for o in term.ops], term.ne), c)
+    end
+    append!(out.indices, b.indices)
+    return out
+end
+
+Base.sum(a::AbstractArray{<:QAdd}) =
+    isempty(a) ? zero(QAdd) : build_sum(identity, a, QAddBuilder(sum_algebras(identity, a)))
+
+function Base.sum(f::F, a::AbstractArray{<:QAdd}) where {F}
+    state = iterate(a)
+    state === nothing && return zero(QAdd)
+    x1, next = state
+    y1 = f(x1)
+    b = QAddBuilder(operand_algebras(y1))
+    accumulate!(b, y1)
+    return build_mapped_sum(f, a, next, b)
+end
+
+function build_mapped_sum(f::F, a::AbstractArray{<:QAdd}, state, b::QAddBuilder{A}) where {F, A}
+    while (it = iterate(a, state)) !== nothing
+        x, state = it
+        y = f(x)
+        Ay = operand_algebras(y)
+        if !(Ay <: A)
+            wb = widen_builder(Union{A, Ay}, b)
+            accumulate!(wb, y)
+            return build_mapped_sum(f, a, state, wb)
+        end
+        accumulate!(b, y)
+    end
+    return build(b)
+end
 
 function build_sum(f::F, a::AbstractArray{<:QAdd}, b::QAddBuilder) where {F}
     for x in a

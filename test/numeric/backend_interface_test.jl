@@ -156,6 +156,8 @@ end
         a = Destroy(h, :a, 1)
         @test_throws ArgumentError to_numeric(a, h, [2]; backend = QuantumOpticsBackend())
         @test_throws ArgumentError to_numeric(a, h, [2, 3, 99]; backend = QuantumOpticsBackend())
+        @test_throws "to_numeric" to_numeric(a, :not_a_basis)
+        @test_throws "numeric_average" numeric_average(a, :not_a_state)
     end
 
     @testset "HilbertSpace form (uniform entry)" begin

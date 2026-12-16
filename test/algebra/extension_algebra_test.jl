@@ -86,8 +86,11 @@ const U_A = OpKind(UnnamedRedAlgebra, 0)
 const U_B = OpKind(UnnamedRedAlgebra, 1)
 const UnnamedRedAlgebras = Union{BuiltinAlgebras, UnnamedRedAlgebra}
 SQA.named_sites(::UnnamedRedAlgebra) = false
-SQA.product_rule(::UnnamedRedAlgebra, a::Op, b::Op) =
-    optype(a) === U_A && optype(b) === U_B ? SQA.contract(42) : SQA.keep()
+function SQA.product_rule(::UnnamedRedAlgebra, a::Op, b::Op)
+    optype(a) === U_A && optype(b) === U_B && return SQA.contract(42)
+    optype(a) === U_A && optype(b) === U_A && return SQA.contract(1)
+    return SQA.keep()
+end
 
 struct PureAnticommAlgebra <: OpAlgebra end
 const PA_KIND = OpKind(PureAnticommAlgebra, 0)
@@ -194,6 +197,14 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
         @test iszero(sum([b, c]) - (b + c))
         @test iszero(sum([B, C]; init = b) - (2b + C))
         @test iszero(sum(x -> x === B ? b : c, [B, C]) - (b + c))
+        calls = Ref(0)
+        mapped = sum([B, C]) do x
+            calls[] += 1
+            x === B ? b : c
+        end
+        @test calls[] == 2
+        @test iszero(mapped - (b + c))
+        @test (@inferred sum(x -> 2x, [B, B])) == 4B
         @test substitute(B, Dict(b => c)) isa QAdd{FermionAlgebras}
         @test iszero(substitute(C + b, Dict(b => 2b)) - (C + 2b))
 
@@ -242,6 +253,15 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
         @test iszero(conjugate(b, Ub * Um) - conjugate(b, Ub))
         @test iszero(transform(C + b, Ub) - (C + transform(b, Ub)))
         @test iszero(transform(C + b, Displace(b, α)) - (C + b + α))
+        # Same subsystem and name across different algebras must not collide in SiteKey
+        a_same = Destroy(FockSpace(:c), :c)
+        @test iszero(conjugate(c, Displace(a_same, α)) - c)
+        # Mixed-algebra Fock mode lists work in either order
+        h_ext_fock = FockSpace(:c2) ⊗ FermionSpace(:f)
+        a_ext = Destroy(h_ext_fock, :a2, 1)
+        a_plain = Destroy(FockSpace(:c1), :a1)
+        @test Bogoliubov((a_plain, a_ext), [1 0; 0 1], [0 0; 0 0]) isa UnitaryTransform{<:Any, FermionAlgebras}
+        @test Bogoliubov((a_ext, a_plain), [1 0; 0 1], [0 0; 0 0]) isa UnitaryTransform{<:Any, FermionAlgebras}
         @test DisplacementFrame(b, SQA.with_algebras(FermionAlgebras, g * b' * b)) isa
             UnitaryTransform{<:Any, FermionAlgebras}
         @test DisplacementFrame(b, hamiltonian_action(g * b' * b + g * c' * c)) isa
@@ -272,10 +292,13 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
 
     @testset "named_sites = false reduction and distinct indices" begin
         ua = Op{UnnamedRedAlgebras}(U_A, :x, 1)
+        ua2 = Op{UnnamedRedAlgebras}(U_A, :y, 1)
         ub = Op{UnnamedRedAlgebras}(U_B, :p, 1)
         @test iszero(ua * ub - 42)
+        @test isone(ua * ua2)
 
         hp = PhaseSpace(:osc)
+        @test iszero(Position(hp, :x2) * Position(hp, :x1) - Position(hp, :x1) * Position(hp, :x2))
         ip = Index(hp, :i, 3, hp)
         jp = Index(hp, :j, 3, hp)
         xi = IndexedOperator(Position(hp, :x), ip)
@@ -340,6 +363,8 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
         @test rule_allocations(c, c') == 0
         @test SQA.op_is_odd(c) && !SQA.op_is_odd(Destroy(FockSpace(:a), :a))
         @test_throws ArgumentError Op{BuiltinAlgebras}(F_DESTROY, :w, 1)
+        @test_throws ArgumentError SQA.with_kind(Destroy(FockSpace(:a), :a), F_DESTROY)
+        @test_throws BoundsError SQA.with_levels(Pauli(PauliSpace(:p), :σ, 1), 5, 0) * Pauli(PauliSpace(:p), :σ, 1)
     end
 
     @testset "presentation" begin

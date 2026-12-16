@@ -339,8 +339,10 @@ index. An [`adjoint_rule`](@ref) that swaps two kinds uses it.
 
 See also [`OpKind`](@ref), [`optype`](@ref).
 """
-with_kind(o::Op, kind::OpKind) =
-    Op{algebras(o)}(kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+@inline function with_kind(o::Op{A}, kind::OpKind) where {A}
+    (kind_algebra(kind) === kind_algebra(o.kind) || owns(A, kind)) || foreign_kind_error(A, kind)
+    return Op{A}(kind, o.name_id, o.space_index, o.index, o.l1, o.l2, o.g, o.nlev)
+end
 
 """
     op_levels(o::Op) -> Tuple{Int, Int}

@@ -165,6 +165,13 @@ end
 to_numeric(ops::AbstractVector{T}, h::H, dims; backend::B = default_backend(), kwargs...) where {T, H <: HilbertSpace, B <: NumericBackend} =
     [to_numeric(op, h, dims; backend, kwargs...) for op in ops]
 
+@noinline unsupported_numeric_target_error(fn::Symbol, target) = throw(
+    ArgumentError(
+        "$fn: unsupported target of type $(typeof(target)); " *
+            "pass a loaded backend basis or state, or `(h::HilbertSpace, dims; backend)`",
+    ),
+)
+
 function to_numeric(
         op, target;
         parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
@@ -173,6 +180,7 @@ function to_numeric(
         sites::AbstractDict = EMPTY_SITES,
     )
     be = numeric_backend(target)
+    be === nothing && unsupported_numeric_target_error(:to_numeric, target)
     b = numeric_basis(target)
     return to_numeric_kw(
         be, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
@@ -221,10 +229,16 @@ function numeric_average(op, states::AbstractVector, d::AbstractDict{<:QSym} = N
     return numeric_average_vec(op, states, d)
 end
 
-state_context(state, d::AbstractDict{<:QSym}) = NumericContext(numeric_backend(state), numeric_basis(state), d)
+function state_context(state, d::AbstractDict{<:QSym})
+    be = numeric_backend(state)
+    be === nothing && unsupported_numeric_target_error(:numeric_average, state)
+    return NumericContext(be, numeric_basis(state), d)
+end
 
-numeric_average_impl(op::QField, state, d::AbstractDict{<:QSym}) =
-    numeric_expect(numeric_backend(state), to_numeric_lazy(op, state_context(state, d)), state)
+function numeric_average_impl(op::QField, state, d::AbstractDict{<:QSym})
+    ctx = state_context(state, d)
+    return numeric_expect(ctx.backend, to_numeric_lazy(op, ctx), state)
+end
 numeric_average_impl(x::Number, ::Any, ::AbstractDict{<:QSym}) = to_complex(x)
 numeric_average_impl(x::Num, state, d::AbstractDict{<:QSym}) =
     numeric_average_impl(SymbolicUtils.unwrap(x), state, d)
@@ -258,8 +272,10 @@ function fold_averages(op::F, r::ComplexF64, args, state, d::AbstractDict{<:QSym
     return r
 end
 
-numeric_average_vec(op::QField, states, d::AbstractDict{<:QSym}) =
-    numeric_expect(numeric_backend(first(states)), to_numeric_lazy(op, state_context(first(states), d)), states)
+function numeric_average_vec(op::QField, states, d::AbstractDict{<:QSym})
+    ctx = state_context(first(states), d)
+    return numeric_expect(ctx.backend, to_numeric_lazy(op, ctx), states)
+end
 numeric_average_vec(op, states, d::AbstractDict{<:QSym}) =
     [numeric_average(op, ψ, d) for ψ in states]
 

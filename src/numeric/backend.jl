@@ -183,13 +183,13 @@ Expectation value `⟨state| numop |state⟩` (a `ComplexF64`), or a `Vector{Com
 function numeric_expect end
 
 """
-    numeric_backend(target) -> NumericBackend
+    numeric_backend(target) -> Union{NumericBackend, Nothing}
 
-Return the numeric backend owning a state or basis `target`. Third-party backends implement
-this hook for their state and basis types to support [`numeric_average`](@ref) and 2-argument
-[`to_numeric`](@ref)`(op, target)`.
+Return the numeric backend owning a state or basis `target`, or `nothing` if `target` does
+not belong to any loaded backend. Third-party backends implement this hook for their state
+and basis types to support [`numeric_average`](@ref) and 2-argument [`to_numeric`](@ref)`(op, target)`.
 """
-function numeric_backend end
+numeric_backend(::Any) = nothing
 
 """
     numeric_basis(target)

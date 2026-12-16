@@ -88,9 +88,19 @@ end
 const FockModes = Union{Op, Tuple{Vararg{Op}}, AbstractVector{<:Op}}
 
 fock_modes(mode::Op{A}, what::AbstractString) where {A} = fock_modes(Op{A}[mode], what)
+fock_modes(modes::Tuple{Op{A}, Vararg{Op{A}}}, what::AbstractString) where {A} =
+    collect_fock_modes(A, modes, what)
+fock_modes(modes::AbstractVector{Op{A}}, what::AbstractString) where {A} =
+    collect_fock_modes(A, modes, what)
 function fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{<:Op}}, what::AbstractString)
     isempty(modes) && unitary_error("$what needs at least one Fock mode")
-    lowering_modes = Op{algebras(first(modes))}[]
+    return collect_fock_modes(algebra_union(algebras, modes), modes, what)
+end
+
+function collect_fock_modes(::Type{A}, modes, what::AbstractString) where {A}
+    isempty(modes) && unitary_error("$what needs at least one Fock mode")
+    check_algebras(A)
+    lowering_modes = Op{A}[]
     sizehint!(lowering_modes, length(modes))
     seen = Set{SiteKey}()
     for mode in modes
@@ -98,7 +108,7 @@ function fock_modes(modes::Union{Tuple{Vararg{Op}}, AbstractVector{<:Op}}, what:
         key = site_key(lowering_mode)
         key in seen && unitary_error("$what received the same Fock mode more than once: `$lowering_mode`")
         push!(seen, key)
-        push!(lowering_modes, lowering_mode)
+        push!(lowering_modes, convert(Op{A}, lowering_mode))
     end
     return lowering_modes
 end
