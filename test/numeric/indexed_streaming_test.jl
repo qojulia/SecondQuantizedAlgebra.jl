@@ -1,5 +1,6 @@
 import SecondQuantizedAlgebra as SQA
 import QuantumOpticsBase as QOB
+using QuantumToolbox
 using Test: @test, @testset, @test_throws
 using Symbolics: @variables
 
