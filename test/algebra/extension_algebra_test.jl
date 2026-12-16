@@ -128,6 +128,23 @@ SQA.numeric_operator(::QuantumOpticsBackend, ::HermitianAlgebra, ::Op, b::QOB.NL
         @test repr(c * c') == "1 - c⁺ * c"
     end
 
+    @testset "odd operators on concrete sites" begin
+        chain = FermionSpace(:chain)
+        site = Index(chain, :i, 4, chain)
+        fermion(k) = IndexedOperator(FDestroy(chain, :c), site(k))
+        f1, f2 = fermion(1), fermion(2)
+        @test iszero(f1 * f2 + f2 * f1)
+        @test iszero(f1 * f2' + f2' * f1)
+        @test iszero(f1 * f1' + f1' * f1 - 1)
+        free = IndexedOperator(FDestroy(chain, :c), site)
+        @test !iszero(free * f1 + f1 * free)
+
+        modes = FockSpace(:modes)
+        mode = Index(modes, :j, 4, modes)
+        boson(k) = IndexedOperator(Destroy(modes, :b), mode(k))
+        @test iszero(boson(1) * boson(2)' - boson(2)' * boson(1))
+    end
+
     @testset "Majorana algebra and pure sign swaps" begin
         hm = MajoranaSpace(:m)
         γ1 = Majorana(hm, :γ1)

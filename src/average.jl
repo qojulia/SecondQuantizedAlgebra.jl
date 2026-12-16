@@ -684,7 +684,7 @@ inner_adjoint(x::Union{RawExpression, Num, Number, QField}) = qadjoint(x)
 function adjoint_average(v::RawExpression)
     op = averaged_operator(v)
     SymbolicUtils.hasmetadata(v, AverageOperator) &&
-        return lift_average(with_operand(x -> average(adjoint(x)), op::QAdd)::RawExpression, SymbolicUtils.arguments(v)[1])
+        return with_operand(x -> lift_operand(adjoint(x), only(SymbolicUtils.arguments(v))), op::QAdd)::RawExpression
     return adjoint_average_leaf(op)
 end
 

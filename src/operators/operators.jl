@@ -57,6 +57,8 @@ site_key(o::Op) = (
     with_algebra(named_sites, algebras(o), o.kind) ? o.name_id : Int32(0),
 )
 
+@inline distinct_slots(a::Index, b::Index) = !iszero(a.slot) & !iszero(b.slot) & (a.slot != b.slot)
+
 function site_compare(a::Op, b::Op, ne::Vector{NonEqualPair})
     a.space_index == b.space_index || return a.space_index < b.space_index ? Less : Greater
     ka = a.kind; kb = b.kind
@@ -65,7 +67,9 @@ function site_compare(a::Op, b::Op, ne::Vector{NonEqualPair})
         a.name_id == b.name_id || return name_rank(a.name_id) < name_rank(b.name_id) ? Less : Greater
     end
     a.index == b.index && return Equal
-    ne_contains(ne, a.index, b.index) && return a.index < b.index ? Less : Greater
+    if distinct_slots(a.index, b.index) || ne_contains(ne, a.index, b.index)
+        return a.index < b.index ? Less : Greater
+    end
     return Undetermined
 end
 
