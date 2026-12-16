@@ -63,6 +63,7 @@ latex_rule(::CollectiveAlgebra, x::Op, name::String, suffix::String) = latex_lev
 latex_axis(x::Op, name::String, suffix::String) = "{$(name)}$(suffix)_{{$(xyz_sym[x.l1])}}"
 latex_rule(::PauliAlgebra, x::Op, name::String, suffix::String) = latex_axis(x, name, suffix)
 latex_rule(::SpinAlgebra, x::Op, name::String, suffix::String) = latex_axis(x, name, suffix)
+latex_rule(::PhaseSpaceAlgebra, ::Op, name::String, suffix::String) = "\\hat{$(name)}$(suffix)"
 
 latex_real(x::Int) = x
 latex_real(x::Float64) = x

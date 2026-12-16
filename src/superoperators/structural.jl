@@ -40,7 +40,7 @@ function substitute_side(ops::Vector{<:Op}, ne::Vector{NonEqualPair}, r::Substit
     return side
 end
 
-function substitute_with(S::SuperOperator{A}, r::SubstitutionRules) where {A}
+function substitute_with(S::SuperOperator{A}, r::SubstitutionRules{A}) where {A}
     (iszero(S) || isempty(r)) && return S
     out = SuperTermDict{A}()
     for (t, c) in S.arguments
@@ -58,6 +58,7 @@ function substitute_with(S::SuperOperator{A}, r::SubstitutionRules) where {A}
     end
     return superop_pruned(out, copy(S.indices))
 end
+substitute_with(S::SuperOperator, r::SubstitutionRules) = with_joint(substitute_with, S, r)
 
 function Symbolics.get_variables(S::SuperOperator; kwargs...)
     vars = SymbolicUtils.BasicSymbolic[]
@@ -228,10 +229,20 @@ canonical_isless(a::SuperOperator, b::SuperOperator) = isless(
     (superoperator_order_key(a), indices_key(a.indices)), (superoperator_order_key(b), indices_key(b.indices)),
 )
 
-function canonical_isless(a::Channel{O}, b::Channel{O}) where {O}
-    isequal(a.jump, b.jump) || return canonical_isless(a.jump, b.jump)
-    isequal(a.partner, b.partner) || return canonical_isless(a.partner, b.partner)
+function channel_scope_isless(a::Channel, b::Channel)
     sa, sb = map(index_key, a.scope), map(index_key, b.scope)
     sa != sb && return isless(sa, sb)
     return isless(ne_sort_key(a.ne), ne_sort_key(b.ne))
+end
+
+function canonical_isless(a::Channel{<:QAdd}, b::Channel{<:QAdd})
+    isequal(a.jump, b.jump) || return canonical_isless(a.jump, b.jump)
+    isequal(a.partner, b.partner) || return canonical_isless(a.partner, b.partner)
+    return channel_scope_isless(a, b)
+end
+
+function canonical_isless(a::Channel{<:QExpr}, b::Channel{<:QExpr})
+    isequal(a.jump, b.jump) || return canonical_isless(a.jump, b.jump)
+    isequal(a.partner, b.partner) || return canonical_isless(a.partner, b.partner)
+    return channel_scope_isless(a, b)
 end

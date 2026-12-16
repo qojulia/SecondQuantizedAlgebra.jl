@@ -172,9 +172,9 @@ Base.one(::Type{<:Lindbladian}) = lindbladian_one_error()
 Base.one(::Lindbladian) = lindbladian_one_error()
 Base.isone(::Lindbladian) = false
 
-Base.isequal(a::Lindbladian{O}, b::Lindbladian{O}) where {O} =
+Base.isequal(a::Lindbladian, b::Lindbladian) =
     isequal(a.hamiltonian, b.hamiltonian) && isequal(a.channels, b.channels)
-Base.:(==)(a::Lindbladian{O}, b::Lindbladian{O}) where {O} = isequal(a, b)
+Base.:(==)(a::Lindbladian, b::Lindbladian) = isequal(a, b)
 Base.hash(L::Lindbladian, h::UInt) = hash(:Lindbladian, hash(L.hamiltonian, hash(L.channels, h)))
 
 
@@ -201,12 +201,12 @@ function hamiltonian_action(H::Union{QField, Coefficient})
     return Lindbladian{typeof(G)}(drop_identity(G), Dict{Channel{typeof(G)}, CNum}())
 end
 
-jump_type(::QAdd{A}, ::QAdd{A}) where {A} = QAdd{A}
+jump_type(::QAdd{A}, ::QAdd{B}) where {A, B} = QAdd{Union{A, B}}
 jump_type(a::QField, b::QField) = QExpr{joint_algebras(a, b)}
 
-promote_jump(::Type{QAdd{A}}, x::QAdd{A}) where {A} = x
-promote_jump(::Type{QExpr{A}}, x::QAdd{A}) where {A} = qexpr_from_qadd(x)
-promote_jump(::Type{QExpr{A}}, x::QExpr{A}) where {A} = x
+promote_jump(::Type{QAdd{A}}, x::QAdd) where {A} = with_algebras(A, x)
+promote_jump(::Type{QExpr{A}}, x::QAdd) where {A} = qexpr_from_qadd(with_algebras(A, x))
+promote_jump(::Type{QExpr{A}}, x::QExpr) where {A} = with_algebras(A, x)
 
 """
     dissipator(J)
@@ -375,25 +375,28 @@ formal_lindbladian(L::Lindbladian{<:QExpr}) = L
 Base.:+(a::Lindbladian{QAdd{A}}, b::Lindbladian{QAdd{A}}) where {A} = add_lindbladians(a, b)
 Base.:+(a::Lindbladian{QExpr{A}}, b::Lindbladian{QExpr{A}}) where {A} = add_lindbladians(a, b)
 
-with_algebras(::Type{A}, L::Lindbladian{QAdd{A}}) where {A} = L
-function with_algebras(::Type{A}, L::Lindbladian{<:QAdd}) where {A}
-    chans = Dict{Channel{QAdd{A}}, CNum}()
+with_algebras(::Type{A}, L::Lindbladian{<:Union{QAdd{A}, QExpr{A}}}) where {A} = L
+function with_algebras(::Type{A}, L::Lindbladian{O}) where {A, O}
+    check_algebras(A)
+    P = O <: QAdd ? QAdd{A} : QExpr{A}
+    chans = Dict{Channel{P}, CNum}()
     for (ch, γ) in L.channels
         J = with_algebras(A, ch.jump)
         K = is_diagonal(ch) ? J : with_algebras(A, ch.partner)
-        chans[Channel{QAdd{A}}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
+        chans[Channel{P}(J, K, copy(ch.scope), copy_ne(ch.ne))] = γ
     end
-    return Lindbladian{QAdd{A}}(with_algebras(A, L.hamiltonian), chans)
+    return Lindbladian{P}(with_algebras(A, L.hamiltonian), chans)
 end
 Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QAdd}) = with_joint(+, a, b)
+Base.:+(a::Lindbladian{<:QExpr}, b::Lindbladian{<:QExpr}) = with_joint(+, a, b)
 function add_lindbladians(a::Lindbladian{O}, b::Lindbladian{O}) where {O}
     builder = LindbladianBuilder{O}()
     accumulate!(builder, a)
     accumulate!(builder, b)
     return finish!(builder)
 end
-Base.:+(a::Lindbladian{QAdd{A}}, b::Lindbladian{QExpr{A}}) where {A} = formal_lindbladian(a) + b
-Base.:+(a::Lindbladian{QExpr{A}}, b::Lindbladian{QAdd{A}}) where {A} = a + formal_lindbladian(b)
+Base.:+(a::Lindbladian{<:QAdd}, b::Lindbladian{<:QExpr}) = formal_lindbladian(a) + b
+Base.:+(a::Lindbladian{<:QExpr}, b::Lindbladian{<:QAdd}) = a + formal_lindbladian(b)
 Base.:+(a::Lindbladian) = a
 
 function scale(L::Lindbladian{O}, c::CNum) where {O}

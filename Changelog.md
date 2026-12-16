@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The QuantumToolbox extension now supports the 0.52 series; older releases are no longer supported.
 - `Op`, `QAdd`, `QExpr`, `SuperOperator` and the other expression types carry the union of their operator algebras as a type parameter, `Op{BuiltinAlgebras}` for built-in operators. Dispatch on `Lindbladian{QAdd}` or `Vector{Op}` becomes `Lindbladian{<:QAdd}` or `Vector{<:Op}`.
-- `OpKind` is a struct with an algebra byte and a role byte instead of an `@enum`; the `OP_*` constants keep their names.
+- `OpKind` is a struct with a 24-bit algebra id and a role byte instead of an `@enum`; the `OP_*` constants keep their names.
 
 ## [v0.15.0]
 

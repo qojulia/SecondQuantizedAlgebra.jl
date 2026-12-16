@@ -164,8 +164,10 @@ export FockSpace, ProductSpace,
     Lindbladian, hamiltonian_action, dissipator, JumpBasis, kossakowski
 
 @public HilbertSpace, QField, QSym, OpKind, optype,
-    OpAlgebra, BuiltinAlgebras, algebras, space_algebras, with_kind, algebra_id, adjoint_rule, is_ordered, commute_rule, reduce_rule, reduces,
-    is_odd, named_sites, show_rule, latex_rule, ReduceKind, NoReduction, ScalarReduction, OpReduction,
+    OpAlgebra, BuiltinAlgebras, algebras, space_algebra, algebra_id,
+    ProductRule, product_rule, keep, contract, commute, anticommute,
+    adjoint_rule, is_odd, named_sites, show_rule, latex_rule,
+    with_kind, with_levels, op_levels,
     is_destroy, is_create, is_transition, is_collective_transition,
     is_pauli, is_spin, is_position, is_momentum,
     expect,
@@ -183,11 +185,11 @@ export FockSpace, ProductSpace,
     hamiltonian, channels, jump, partner, scope,
     independent_basis, support_basis, GKSLFormError,
     to_numeric_master,
-    NumericBackend, EagerOperator, numeric_backend,
+    NumericBackend, EagerOperator, numeric_backend, implicit_dimensions,
     numeric_operator, numeric_basis, numeric_subbasis, numeric_embed,
     numeric_identity, numeric_num_subsystems, numeric_zero, numeric_add_term!,
     numeric_assemble, numeric_assemble_td, numeric_materialize, numeric_function, numeric_expect,
-    numeric_superoperator, numeric_matrix, numeric_scaled_td
+    numeric_superoperator, numeric_superoperator_td, numeric_matrix, numeric_scaled_td
 
 include("precompile.jl")
 

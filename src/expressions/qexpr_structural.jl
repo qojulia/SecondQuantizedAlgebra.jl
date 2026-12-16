@@ -4,7 +4,7 @@ function map_args(f::F, q::QExpr{A}, coeff::CNum = q.coeff, args...; kwargs...):
     return qexpr_rebuild(q.kind, coeff, QExprArg{A}[f(arg, args...; kwargs...) for arg in q.args])
 end
 
-function substitute_with(q::QExpr{A}, r::SubstitutionRules) where {A}
+function substitute_with(q::QExpr{A}, r::SubstitutionRules{A}) where {A}
     (iszero(q) || isempty(r)) && return q
     new_coeff = substitute_cnum(q.coeff, r)
     iszero(new_coeff) && return qexpr_zero(A)
@@ -15,6 +15,7 @@ function substitute_with(q::QExpr{A}, r::SubstitutionRules) where {A}
     )
     return qexpr_scale(qexpr_call(q.kind, new_arg), new_coeff)
 end
+substitute_with(q::QExpr, r::SubstitutionRules) = with_joint(substitute_with, q, r)
 
 SymbolicUtils.substitute(q::QExpr, rules::AbstractDict; replace_adjoint::Bool = true) =
     substitute_with(q, SubstitutionRules(rules, replace_adjoint))

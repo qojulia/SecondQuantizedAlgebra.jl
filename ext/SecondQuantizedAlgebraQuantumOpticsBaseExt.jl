@@ -196,7 +196,15 @@ end
 slot_matrix(::Op, ::Tuple{}, slot::Int, k::Int) =
     throw(ArgumentError("QuantumOptics composite basis has $(k - 1) subsystems, not slot $slot"))
 function slot_matrix(op::Op, bases::Tuple, slot::Int, k::Int)
-    k == slot && return QOB.sparse(SQA.numeric_operator(QuantumOpticsBackend(), op, first(bases))).data
+    if k == slot
+        SQA.op_is_odd(op) && SQA.odd_numeric_error(op)
+        sub = first(bases)
+        leaf = SQA.with_algebra(
+            alg -> SQA.numeric_operator(QuantumOpticsBackend(), alg, op, sub),
+            SQA.algebras(op), op.kind,
+        )
+        return QOB.sparse(leaf).data
+    end
     return slot_matrix(op, Base.tail(bases), slot, k + 1)
 end
 

@@ -34,7 +34,8 @@ end
 
 function embedded_leaf(op::Op, slot::Int, ctx::NumericContext)
     op_is_odd(op) && odd_numeric_error(op)
-    leaf = numeric_operator(ctx.backend, op, numeric_subbasis(ctx.backend, ctx.basis, slot))
+    subbasis = numeric_subbasis(ctx.backend, ctx.basis, slot)
+    leaf = with_algebra(alg -> numeric_operator(ctx.backend, alg, op, subbasis), algebras(op), op.kind)
     return numeric_embed(ctx.backend, ctx.basis, slot, leaf)
 end
 
@@ -118,12 +119,13 @@ operator_key(k) = throw(ArgumentError("operator substitution key `$k` is not a Q
 
 function to_numeric_kw(
         be::NumericBackend, op, b; parameter, time_parameter, operators, adjoint_ops, op_type,
-        default_time_dependence::Bool = true, sites::Dict{Int, Vector{Int}} = EMPTY_SITES,
+        default_time_dependence::Bool = true, sites::AbstractDict = EMPTY_SITES,
     )
     rules = expand_parameter(parameter)
     tp = normalize_time_parameter(time_parameter)
     ops = numeric_operator_dict(be, operators, adjoint_ops)
-    ctx = NumericContext(be, b, ops, sites)
+    site_map = sites === EMPTY_SITES ? EMPTY_SITES : Dict{Int, Vector{Int}}(sites)
+    ctx = NumericContext(be, b, ops, site_map)
     tp = numeric_time_parameters(op, ctx, rules, tp, default_time_dependence)
     if op isa QAdd && !isempty(op.indices)
         return indexed_result(apply_parameter(op, rules), ctx, rules.scalars, tp, op_type)

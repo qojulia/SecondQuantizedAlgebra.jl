@@ -96,6 +96,7 @@ qexpr_arg(q::QSym) = to_qadd(q)
 qexpr_arg(q::QExprArg) = q
 
 function with_algebras(::Type{A}, x::QExpr) where {A}
+    check_algebras(A)
     args = QExprArg{A}[with_algebras(A, arg) for arg in x.args]
     return QExpr(x.kind, x.coeff, args)
 end
@@ -608,7 +609,7 @@ function qexpr_arg_less(a::QExprArg, b::QExprArg)
     return !isequal(a, b) && canonical_isless(a, b)
 end
 
-function qexpr_args_less(a::Vector{QExprArg{A}}, b::Vector{QExprArg{A}}) where {A}
+function qexpr_args_less(a::Vector{<:QExprArg}, b::Vector{<:QExprArg})
     n = min(length(a), length(b))
     @inbounds for i in 1:n
         isequal(a[i], b[i]) && continue

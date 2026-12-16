@@ -151,7 +151,7 @@ function avg_symtype_from_value(@nospecialize(v))
     return Number
 end
 
-average_leaf(op::QField) = SymbolicUtils.Term{SymbolicUtils.SymReal}(sym_average, QField[op]; type = avg_symtype(op))
+average_leaf(op::QField) = SymbolicUtils.Term{SymbolicUtils.SymReal}(sym_average, [op]; type = avg_symtype(op))
 
 @inline function with_operand(f::F, @nospecialize(x)) where {F}
     x isa Op{BuiltinAlgebras} && return f(x)

@@ -10,6 +10,22 @@ the backend only combines and wraps them.
 function numeric_superoperator end
 
 """
+    numeric_superoperator_td(be, basis, td_terms)
+
+Time-dependent counterpart of [`numeric_superoperator`](@ref).
+
+Each entry of `td_terms` is `(c, L, R)`, where `c` is `Union{ComplexF64, Function}` and `L`,
+`R` are matrices as returned by [`numeric_matrix`](@ref). Backends that do not support
+time-dependent superoperators inherit the default error.
+"""
+numeric_superoperator_td(::NumericBackend, basis, td_terms) = throw(
+    ArgumentError(
+        "time-dependent superoperators are not supported by this backend; " *
+            "implement `numeric_superoperator_td` or use `QuantumToolboxBackend()`",
+    ),
+)
+
+"""
     numeric_scaled_td(be, op, f)
 
 Wrap the static backend operator `op` with the time-dependent scalar coefficient `f`, a
@@ -93,9 +109,25 @@ materialize_map(m, ::EagerOperator) = m
 materialize_map(m, ::typeof(identity)) = m
 materialize_map(m, op_type) = op_type(m)
 
-function to_numeric_translated(S::SuperOperator, ctx::NumericContext, parameter, time_parameter, op_type)
-    isempty(S.indices) || indexed_map_error()
+function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::AbstractDict) where {A}
+    terms = SandwichTerm{A}[]
+    foreach_unrolled(S, sites, split_scalar_subs(scalar_subs)) do t, c, sub_op
+        push!(terms, (to_complex(c), relabel(t.left, sub_op), relabel(t.right, sub_op)))
+    end
+    return terms
+end
+
+function to_numeric_translated(S::SuperOperator{A}, ctx::NumericContext, parameter, time_parameter, op_type) where {A}
     S_ = apply_parameter(S, parameter)
+    if !isempty(S_.indices)
+        isempty(ctx.sites) && indexed_map_error()
+        isempty(time_parameter) || throw(
+            ArgumentError("time-dependent indexed superoperators are not supported"),
+        )
+        validate_sites(ctx.backend, ctx.basis, ctx.sites)
+        terms = unrolled_sandwiches(S_, ctx.sites, parameter.scalars)
+        return materialize_map(eager_superoperator(terms, ctx), op_type)
+    end
     if isempty(time_parameter)
         return materialize_map(eager_superoperator(sandwich_terms(S_), ctx), op_type)
     end
@@ -108,19 +140,25 @@ to_numeric_translated(L::Lindbladian{<:QAdd}, ctx::NumericContext, parameter, ti
 to_numeric_translated(::FormalMap, ::NumericContext, parameter, time_parameter, op_type) =
     formal_map_numeric_error()
 
-to_numeric_td(::SuperOperator, ::NumericContext, time_parameter) = throw(
-    ArgumentError(
-        "time-dependent superoperators need the QuantumToolbox backend; " *
-            "QuantumOpticsBase superoperators are static",
-    ),
-)
+function to_numeric_td(S::SuperOperator{A}, ctx::NumericContext, time_parameter) where {A}
+    cache = side_cache(A, ctx)
+    basevars, valuefuncs, p_aware = time_basis(time_parameter)
+    M = valtype(cache)
+    td_terms = Tuple{TDCoeff, M, M}[]
+    for (t, c) in S.arguments
+        coef = td_coeff(to_num(c), basevars, valuefuncs, p_aware)
+        push!(td_terms, (coef, side_matrix(t.left, ctx, cache), side_matrix(t.right, ctx, cache)))
+    end
+    return numeric_superoperator_td(ctx.backend, ctx.basis, td_terms)
+end
 
 function to_numeric(
         S::Union{NumericMap, FormalMap}, b::Basis;
         parameter = NO_PARAMETER, time_parameter = NO_TIME_PARAMETER,
         operators = NO_SUBS, adjoint_ops = true, op_type = EagerOperator(),
+        sites::AbstractDict = EMPTY_SITES,
     )
-    return to_numeric_kw(QuantumOpticsBackend(), S, b; parameter, time_parameter, operators, adjoint_ops, op_type)
+    return to_numeric_kw(QuantumOpticsBackend(), S, b; parameter, time_parameter, operators, adjoint_ops, op_type, sites)
 end
 
 to_numeric(S::NumericMap, b::Basis, d::AbstractDict{<:QSym}) =
@@ -136,11 +174,7 @@ function to_numeric_indexed(
     ) where {A}
     validate_sites(be, basis, sites)
     ctx = NumericContext(be, basis, d, Dict{Int, Vector{Int}}(sites))
-    terms = SandwichTerm{A}[]
-    foreach_unrolled(S, ctx.sites, split_scalar_subs(scalar_subs)) do t, c, sub_op
-        push!(terms, (to_complex(c), relabel(t.left, sub_op), relabel(t.right, sub_op)))
-    end
-    return eager_superoperator(terms, ctx)
+    return eager_superoperator(unrolled_sandwiches(S, ctx.sites, scalar_subs), ctx)
 end
 
 to_numeric_indexed(

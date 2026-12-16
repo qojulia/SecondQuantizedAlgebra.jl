@@ -90,6 +90,7 @@ end
 
 with_algebras(::Type{A}, S::SuperOperator{A}) where {A} = S
 function with_algebras(::Type{A}, S::SuperOperator) where {A}
+    check_algebras(A)
     d = SuperTermDict{A}()
     sizehint!(d, length(S.arguments))
     for (t, c) in S.arguments
@@ -427,6 +428,7 @@ function compose(A::SuperOperator{X}, B::SuperOperator{X}) where {X}
     end
     return superop_pruned(out, merge_unique(copy(A.indices), B.indices))
 end
+compose(A::SuperOperator, B::SuperOperator) = with_joint(compose, A, B)
 
 
 function apply_map(S::SuperOperator{A}, ρ::QAdd{A}) where {A}

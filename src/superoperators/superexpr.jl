@@ -355,6 +355,7 @@ function compose(A::SuperExpr{X}, B::SuperExpr{X}) where {X}
     isempty(bf) || compose_sandwiches!(b, poly_sandwiches(A.poly), bf)
     return finish!(b)
 end
+compose(A::SuperExpr, B::SuperExpr) = with_joint(compose, A, B)
 
 function apply_formal(S::SuperOperator{A}, ρ::QExpr{A}) where {A}
     iszero(S) && return qexpr_zero(A)
@@ -428,11 +429,17 @@ SymbolicUtils.simplify(X::StructuredMap; kwargs...) = rewrite(
 Symbolics.expand(X::StructuredMap; kwargs...) =
     rewrite(x -> Symbolics.expand(x; kwargs...), c -> expand_prefactor(c; kwargs...), X)
 expand_completeness(X::StructuredMap) = rewrite(expand_completeness, identity, X)
-conjugate(X::StructuredMap, U::UnitaryTransform) = rewrite(x -> conjugate(x, U), identity, X)
+function conjugate(X::StructuredMap, U::UnitaryTransform{<:Any, A}) where {A}
+    algebras(X) === A || return with_joint(conjugate, X, U)
+    return rewrite(x -> conjugate(x, U), identity, X)
+end
+function substitute_with(X::StructuredMap, r::SubstitutionRules{A}) where {A}
+    algebras(X) === A || return with_joint(substitute_with, X, r)
+    return rewrite(x -> substitute_with(x, r), c -> substitute_cnum(c, r), X)
+end
 
 function SymbolicUtils.substitute(X::StructuredMap, rules::AbstractDict; replace_adjoint::Bool = true)
-    r = SubstitutionRules(rules, replace_adjoint)
-    return rewrite(x -> substitute_with(x, r), c -> substitute_cnum(c, r), X)
+    return substitute_with(X, SubstitutionRules(rules, replace_adjoint))
 end
 
 assume_distinct_index(X::SuperExpr, pairs::Vector{Tuple{Index, Index}}) =

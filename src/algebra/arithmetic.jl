@@ -108,9 +108,14 @@ function merge_into!(d::QTermDict{A}, r::QAdd{A}) where {A}
     return r.indices
 end
 
-with_algebras(::Type{A}, x::Op) where {A} = retag(A, x)
+with_algebras(::Type{A}, x::Op{A}) where {A} = x
+function with_algebras(::Type{A}, x::Op) where {A}
+    check_algebras(A)
+    return retag(A, x)
+end
 with_algebras(::Type{A}, x::QAdd{A}) where {A} = x
 function with_algebras(::Type{A}, x::QAdd) where {A}
+    check_algebras(A)
     d = QTermDict{A}()
     sizehint!(d, length(x.arguments))
     for (t, c) in x.arguments
@@ -123,6 +128,7 @@ joint_algebras(a, b) = Union{algebras(a), algebras(b)}
 
 function with_joint(f::F, a, b) where {F}
     X = joint_algebras(a, b)
+    check_algebras(X)
     return f(with_algebras(X, a), with_algebras(X, b))
 end
 

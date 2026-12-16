@@ -4,17 +4,19 @@ function reduce_params(S::SuperOperator, relations::Vector{ParamRelation})
     return map_coefficients(c -> reduce_all(c, relations, true, scratch), S)
 end
 
-function conjugate(S::SuperOperator, U::UnitaryTransform)
+function conjugate(S::SuperOperator{A}, U::UnitaryTransform{<:Any, A}) where {A}
     conjugated = map_sides((ops, ne) -> conjugate(side_qadd(ops, ne), U), S)
     return reduce_params(conjugated, U.action.relations)
 end
+conjugate(S::SuperOperator, U::UnitaryTransform) = with_joint(conjugate, S, U)
 
 transform(S::SuperOperator, U::UnitaryTransform{StaticTime}) = conjugate(S, U)
 transform(S::SuperOperator, U::UnitaryTransform{DynamicTime}) =
     conjugate(S, U) + SuperOperator(hamiltonian_action(U.gauge))
 
-transform(L::Lindbladian{O}, U::UnitaryTransform) where {O} =
+transform(L::Lindbladian{O}, U::UnitaryTransform{<:Any, A}) where {A, O <: Union{QAdd{A}, QExpr{A}}} =
     map_lindbladian(H -> transform(H, U), J -> conjugate(J, U), identity, same_scope, O, L)
+transform(L::Lindbladian, U::UnitaryTransform) = with_joint(transform, L, U)
 
 """
     local_lindbladian(L, space)
@@ -37,7 +39,11 @@ end
 acts_on_space(ops::Vector{<:Op}, space::Int32) = any(o -> o.space_index == space, ops)
 acts_on_space(q::QAdd, space::Int32) = any(t -> acts_on_space(t.ops, space), keys(q.arguments))
 
-function lindblad_drift(basis::Vector{Op{A}}, primary::Int, L::Lindbladian{QAdd{A}}) where {A}
+function lindblad_drift(basis::Vector{Op{A}}, primary::Int, L::Lindbladian{QAdd{B}}) where {A, B}
+    if A !== B
+        C = Union{A, B}
+        return lindblad_drift(retag(C, basis), primary, with_algebras(C, L))
+    end
     n = length(basis)
     locations = Dict{Op{A}, Int}(operator => i for (i, operator) in enumerate(basis))
     rate = fill(CNUM_ZERO, n, n)

@@ -14,7 +14,7 @@ subspace, then by kind, then alphabetically by name, and the packed level and ax
 keep the remaining operators apart. Unlike `hash`, the key is reproducible across sessions
 and Julia versions.
 """
-order_key(o::Op) = (o.space_index, Int(o.kind.code), name_rank(o.name_id), index_key(o.index), Int(o.l1), Int(o.l2), Int(o.g), Int(o.nlev))
+order_key(o::Op) = (o.space_index, o.kind.code, name_rank(o.name_id), index_key(o.index), Int(o.l1), Int(o.l2), Int(o.g), Int(o.nlev))
 
 """
     canonical_isless(a, b) -> Bool
@@ -66,7 +66,6 @@ function site_compare(a::Op, b::Op, ne::Vector{NonEqualPair})
         a.name_id == b.name_id || return name_rank(a.name_id) < name_rank(b.name_id) ? Less : Greater
     end
     a.index == b.index && return Equal
-    named || return Undetermined
     ne_contains(ne, a.index, b.index) && return a.index < b.index ? Less : Greater
     return Undetermined
 end
@@ -81,68 +80,184 @@ function term_is_odd(ops::Vector{<:Op})
     return odd
 end
 
-@inline site_equal(a::Op, b::Op) =
-    a.space_index == b.space_index && kind_algebra(a.kind) === kind_algebra(b.kind) &&
-    a.index == b.index &&
-    (a.name_id == b.name_id || (a.kind !== b.kind && !with_algebra(named_sites, algebras(a), a.kind)))
+@enum PairAction::UInt8 PAIR_KEEP PAIR_CONTRACT PAIR_SWAP
 
-can_commute(a::Op, b::Op) = with_algebra(alg -> is_ordered(alg, a, b), algebras(a), a.kind)
+const RawOp = Op{BuiltinAlgebras}
+const DUMMY_RAW_OP = RawOp(
+    OpKind(UInt32(0)), Int32(0), Int32(0), NO_INDEX, Int32(0), Int32(0), Int32(0), Int32(0),
+)
 
-commute_pair(a::Op, b::Op) = with_algebra(alg -> commute_rule(alg, a, b), algebras(a), a.kind)
+@inline raw_op(o::Op) = retag(BuiltinAlgebras, o)
 
-is_ordered(::FockAlgebra, a::Op, b::Op) = !(a.kind === OP_DESTROY && b.kind === OP_CREATE)
-is_ordered(::TransitionAlgebra, ::Op, ::Op) = false
-is_ordered(::PauliAlgebra, ::Op, ::Op) = false
-is_ordered(::SpinAlgebra, a::Op, b::Op) = a.l1 <= b.l1
-function is_ordered(::CollectiveAlgebra, a::Op, b::Op)
-    a.name_id == b.name_id || return true
-    return a.l1 > b.l1 || (a.l1 == b.l1 && a.l2 >= b.l2)
+@inline function retag_rule_op(::Type{A}, a::Op{A}, r::RawOp) where {A}
+    (kind_algebra(r.kind) === kind_algebra(a.kind) || owns(A, r.kind)) || foreign_kind_error(A, r.kind)
+    return retag(A, r)
 end
-is_ordered(::PhaseSpaceAlgebra, a::Op, b::Op) = !(a.kind === OP_MOMENTUM && b.kind === OP_POSITION)
+
+"""
+    ProductRule
+
+Return value of [`product_rule`](@ref), describing how an adjacent same-site pair `a * b`
+rewrites. Constructed with [`keep`](@ref), [`contract`](@ref), [`commute`](@ref), or
+[`anticommute`](@ref).
+
+See also [`product_rule`](@ref), [`OpAlgebra`](@ref).
+"""
+struct ProductRule
+    action::PairAction
+    sign::Int8
+    r1_is_op::Bool
+    r2_is_op::Bool
+    c1::CNum
+    r1::RawOp
+    c2::CNum
+    r2::RawOp
+end
+
+@inline swap_rule(sign::Int8) = ProductRule(
+    PAIR_SWAP, sign, false, false, CNUM_ZERO, DUMMY_RAW_OP, CNUM_ZERO, DUMMY_RAW_OP,
+)
+@inline swap_rule(sign::Int8, c::Coefficient) = ProductRule(
+    PAIR_SWAP, sign, false, false, to_cnum(c), DUMMY_RAW_OP, CNUM_ZERO, DUMMY_RAW_OP,
+)
+@inline swap_rule(sign::Int8, op::Op, c::Coefficient) = ProductRule(
+    PAIR_SWAP, sign, true, false, to_cnum(c), raw_op(op), CNUM_ZERO, DUMMY_RAW_OP,
+)
+@inline swap_rule(sign::Int8, op1::Op, c1::Coefficient, op2::Op, c2::Coefficient) = ProductRule(
+    PAIR_SWAP, sign, true, true, to_cnum(c1), raw_op(op1), to_cnum(c2), raw_op(op2),
+)
+
+"""
+    keep() -> ProductRule
+
+Leave the adjacent pair `a * b` in place. Default return value of [`product_rule`](@ref).
+"""
+@inline keep() = ProductRule(
+    PAIR_KEEP, Int8(1), false, false, CNUM_ZERO, DUMMY_RAW_OP, CNUM_ZERO, DUMMY_RAW_OP,
+)
+
+"""
+    contract(c) -> ProductRule
+    contract(op::Op, c = 1) -> ProductRule
+
+Contract the adjacent same-site pair `a * b` to the scalar `c` or to `c * op`.
+"""
+@inline contract(c::Coefficient) = ProductRule(
+    PAIR_CONTRACT, Int8(1), false, false, to_cnum(c), DUMMY_RAW_OP, CNUM_ZERO, DUMMY_RAW_OP,
+)
+@inline contract(op::Op, c::Coefficient = CNUM_ONE) = ProductRule(
+    PAIR_CONTRACT, Int8(1), true, false, to_cnum(c), raw_op(op), CNUM_ZERO, DUMMY_RAW_OP,
+)
+
+"""
+    commute() -> ProductRule
+    commute(c) -> ProductRule
+    commute(op::Op, c = 1) -> ProductRule
+    commute(op1::Op, c1, op2::Op, c2) -> ProductRule
+
+Rewrite `a * b` as `b * a`, `b * a + c`, `b * a + c * op`, or `b * a + c1 * op1 + c2 * op2`.
+"""
+@inline commute() = swap_rule(Int8(1))
+@inline commute(c::Coefficient) = swap_rule(Int8(1), c)
+@inline commute(op::Op, c::Coefficient = CNUM_ONE) = swap_rule(Int8(1), op, c)
+@inline commute(op1::Op, c1::Coefficient, op2::Op, c2::Coefficient) = swap_rule(Int8(1), op1, c1, op2, c2)
+
+"""
+    anticommute() -> ProductRule
+    anticommute(c) -> ProductRule
+    anticommute(op::Op, c = 1) -> ProductRule
+    anticommute(op1::Op, c1, op2::Op, c2) -> ProductRule
+
+Rewrite `a * b` as `-b * a`, `-b * a + c`, `-b * a + c * op`, or `-b * a + c1 * op1 + c2 * op2`.
+"""
+@inline anticommute() = swap_rule(Int8(-1))
+@inline anticommute(c::Coefficient) = swap_rule(Int8(-1), c)
+@inline anticommute(op::Op, c::Coefficient = CNUM_ONE) = swap_rule(Int8(-1), op, c)
+@inline anticommute(op1::Op, c1::Coefficient, op2::Op, c2::Coefficient) = swap_rule(Int8(-1), op1, c1, op2, c2)
+
+product_rule(::OpAlgebra, ::Op, ::Op) = keep()
+
+# Internal fast-path hint so `reduce_ops!` skips pure-commuting built-in algebras without
+# evaluating `product_rule`; external algebras default to `true`.
+can_contract(::OpAlgebra) = true
+can_contract(::FockAlgebra) = false
+can_contract(::SpinAlgebra) = false
+can_contract(::PhaseSpaceAlgebra) = false
+can_contract(::CollectiveAlgebra) = false
+
+@inline same_name(alg::OpAlgebra, a::Op, b::Op) =
+    a.name_id == b.name_id || (a.kind !== b.kind && !named_sites(alg))
+
+@inline same_algebra_site(a::Op, b::Op) =
+    kind_algebra(a.kind) === kind_algebra(b.kind) &&
+    a.space_index == b.space_index && a.index == b.index
+
+@inline function is_keep_pair(a::Op, b::Op)
+    same_algebra_site(a, b) || return true
+    return with_algebra(algebras(a), a.kind) do alg
+        same_name(alg, a, b) ? product_rule(alg, a, b).action === PAIR_KEEP : true
+    end
+end
+
+@inline function may_contract_pair(a::Op, b::Op)
+    same_algebra_site(a, b) || return false
+    return with_algebra(algebras(a), a.kind) do alg
+        can_contract(alg) && same_name(alg, a, b)
+    end
+end
+
+@inline function eval_contract_rule(a::Op, b::Op)
+    return with_algebra(algebras(a), a.kind) do alg
+        if can_contract(alg)
+            rule = product_rule(alg, a, b)
+            rule.action === PAIR_CONTRACT && return (true, rule.r1_is_op, rule.r1, rule.c1)
+        end
+        return (false, false, DUMMY_RAW_OP, CNUM_ZERO)
+    end
+end
+
+@inline function eval_pair_rule(a::Op, b::Op)
+    same_algebra_site(a, b) || return keep()
+    return with_algebra(algebras(a), a.kind) do alg
+        same_name(alg, a, b) ? product_rule(alg, a, b) : keep()
+    end
+end
 
 named_sites(::PhaseSpaceAlgebra) = false
-
-commute_rule(::FockAlgebra, a::Op, ::Op) = (1, CNUM_ONE, a, CNUM_ZERO, a, 0)
-commute_rule(::PhaseSpaceAlgebra, a::Op, ::Op) = (1, CNUM_NEG_IM, a, CNUM_ZERO, a, 0)
-function commute_rule(::SpinAlgebra, a::Op, b::Op)
-    contracted, c = axis_product(a, b)
-    return (1, c, contracted, CNUM_ZERO, contracted, 1)
-end
-function commute_rule(::CollectiveAlgebra, a::Op, b::Op)
-    c1 = a.l2 == b.l1 ? CNUM_ONE : CNUM_ZERO
-    c2 = b.l2 == a.l1 ? CNUM_NEG1 : CNUM_ZERO
-    return (1, c1, with_levels(a, a.l1, b.l2), c2, with_levels(a, b.l1, a.l2), 1)
-end
 
 const levi_civita = ((0, 1, -1), (-1, 0, 1), (1, -1, 0))
 
 @inline levi_civita_coeff(eps::Int) = eps == 1 ? CNUM_IM : (eps == -1 ? CNUM_NEG_IM : CNUM_ZERO)
 
 @inline axis_product(a::Op, b::Op) =
-    (with_levels(a, 6 - a.l1 - b.l1, 0), levi_civita_coeff(levi_civita[a.l1][b.l1]))
+    (with_levels(a, Int32(6) - a.l1 - b.l1, Int32(0)), levi_civita_coeff(@inbounds levi_civita[a.l1][b.l1]))
 
-@inline same_site(a::Op, b::Op) =
-    a.name_id == b.name_id && a.space_index == b.space_index && a.index == b.index
+product_rule(::FockAlgebra, a::Op, b::Op) =
+    (a.kind === OP_DESTROY && b.kind === OP_CREATE) ? commute(CNUM_ONE) : keep()
 
-@inline may_reduce(a::Op, b::Op) =
-    kind_algebra(a.kind) === kind_algebra(b.kind) && with_algebra(reduces, algebras(a), a.kind)
+product_rule(::PhaseSpaceAlgebra, a::Op, b::Op) =
+    (a.kind === OP_MOMENTUM && b.kind === OP_POSITION) ? commute(CNUM_NEG_IM) : keep()
 
-function reduce_pair(a::Op, b::Op)
-    same_site(a, b) || return (NoReduction, a, CNUM_ZERO)
-    return with_algebra(alg -> reduce_rule(alg, a, b), algebras(a), a.kind)
-end
+product_rule(::TransitionAlgebra, a::Op, b::Op) =
+    a.l2 == b.l1 ? contract(with_levels(a, a.l1, b.l2), CNUM_ONE) : contract(CNUM_ZERO)
 
-reduces(::TransitionAlgebra) = true
-reduces(::PauliAlgebra) = true
-
-function reduce_rule(::TransitionAlgebra, a::Op, b::Op)
-    a.l2 == b.l1 || return (ScalarReduction, a, CNUM_ZERO)
-    return (OpReduction, with_levels(a, a.l1, b.l2), CNUM_ONE)
-end
-function reduce_rule(::PauliAlgebra, a::Op, b::Op)
-    a.l1 == b.l1 && return (ScalarReduction, a, CNUM_ONE)
+function product_rule(::PauliAlgebra, a::Op, b::Op)
+    a.l1 == b.l1 && return contract(CNUM_ONE)
     product, c = axis_product(a, b)
-    return (OpReduction, product, c)
+    return contract(product, c)
+end
+
+function product_rule(::SpinAlgebra, a::Op, b::Op)
+    a.l1 <= b.l1 && return keep()
+    contracted, c = axis_product(a, b)
+    return commute(contracted, c)
+end
+
+function product_rule(::CollectiveAlgebra, a::Op, b::Op)
+    (a.l1 > b.l1 || (a.l1 == b.l1 && a.l2 >= b.l2)) && return keep()
+    c1 = a.l2 == b.l1 ? CNUM_ONE : CNUM_ZERO
+    c2 = b.l2 == a.l1 ? CNUM_NEG1 : CNUM_ZERO
+    return commute(with_levels(a, a.l1, b.l2), c1, with_levels(a, b.l1, a.l2), c2)
 end
 
 function ground_state_expand(op::Op)

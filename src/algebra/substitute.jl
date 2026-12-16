@@ -140,6 +140,7 @@ end
 
 with_algebras(::Type{A}, r::SubstitutionRules{A}) where {A} = r
 function with_algebras(::Type{A}, r::SubstitutionRules) where {A}
+    check_algebras(A)
     ops = OpRules{A}()
     for (k, v) in r.ops
         ops[retag(A, k)] = with_algebras(A, v)

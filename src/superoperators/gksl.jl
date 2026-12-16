@@ -179,6 +179,15 @@ struct JumpBasis{A}
     pivot_inverse::CoeffMatrix
 end
 
+algebras(::JumpBasis{A}) where {A} = A
+with_algebras(::Type{A}, b::JumpBasis{A}) where {A} = b
+function with_algebras(::Type{A}, b::JumpBasis) where {A}
+    check_algebras(A)
+    ops = QAdd{A}[with_algebras(A, o) for o in b.operators]
+    pivots = QTerm{A}[QTerm(retag(A, t.ops), copy_ne(t.ne)) for t in b.pivot_terms]
+    return JumpBasis(ops, pivots, b.pivot_inverse)
+end
+
 function reduce_against!(vector::QTermDict{A}, echelon::Vector{Pair{QTerm{A}, QTermDict{A}}}) where {A}
     for (pivot, row) in echelon
         entry = get(vector, pivot, CNUM_ZERO)
@@ -634,6 +643,8 @@ function kossakowski(S::SuperOperator{A}, basis::JumpBasis{A}; rtol::Real = 0) w
     _, matrix = extract_gksl(canonical_map(S), basis, Float64(rtol))
     return matrix
 end
+kossakowski(S::SuperOperator, basis::JumpBasis; rtol::Real = 0) =
+    with_joint((s, b) -> kossakowski(s, b; rtol), S, basis)
 
 kossakowski(L::Lindbladian{<:QAdd}, basis::JumpBasis; rtol::Real = 0) =
     kossakowski(SuperOperator(L), basis; rtol)
@@ -651,6 +662,8 @@ function gksl_lindbladian(canonical::SuperOperator{A}, basis::JumpBasis{A}, rtol
     end
     return finish!(builder)
 end
+gksl_lindbladian(canonical::SuperOperator, basis::JumpBasis, rtol::Real) =
+    with_joint((s, b) -> gksl_lindbladian(s, b, rtol), canonical, basis)
 
 """
     Lindbladian(S::SuperOperator[, basis::JumpBasis]; rtol = 0)

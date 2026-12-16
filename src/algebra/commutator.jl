@@ -32,20 +32,20 @@ function commutator(a::Op{A}, b::Op{A}) where {A}
     op_is_odd(a) & op_is_odd(b) && return a * b - b * a
     site_compare(a, b, EMPTY_NE) === Equal || return zero_qadd(A)
     isequal(a, b) && return zero_qadd(A)
-    forward = can_commute(a, b)
-    reverse = can_commute(b, a)
-    if !forward && reverse
-        s, c1, r1, c2, r2, n = commute_pair(a, b)
-    elseif forward && !reverse
-        s, c1, r1, c2, r2, n = commute_pair(b, a)
-        c1, c2 = -c1, -c2
+    fwd = eval_pair_rule(a, b)
+    rev = eval_pair_rule(b, a)
+    if fwd.action === PAIR_SWAP && rev.action === PAIR_KEEP && fwd.sign == 1
+        rule, flip = fwd, false
+    elseif rev.action === PAIR_SWAP && fwd.action === PAIR_KEEP && rev.sign == 1
+        rule, flip = rev, true
     else
         return a * b - b * a
     end
-    s == 1 || return a * b - b * a
+    c1 = flip ? -rule.c1 : rule.c1
+    c2 = flip ? -rule.c2 : rule.c2
     d = QTermDict{A}()
-    iszero(c1) || addto!(d, n == 0 ? no_ops(A) : Op{A}[r1], c1)
-    iszero(c2) || addto!(d, n == 0 ? no_ops(A) : Op{A}[r2], c2)
+    iszero(c1) || addto!(d, rule.r1_is_op ? Op{A}[retag_rule_op(A, a, rule.r1)] : no_ops(A), c1)
+    iszero(c2) || addto!(d, rule.r2_is_op ? Op{A}[retag_rule_op(A, a, rule.r2)] : no_ops(A), c2)
     return QAdd(d, EMPTY_INDICES)
 end
 

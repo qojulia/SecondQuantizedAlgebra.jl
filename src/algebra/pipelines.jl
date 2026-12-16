@@ -1,23 +1,17 @@
 """
     stream!(out::QTermDict, ops::Vector{<:Op}, c::CNum, ne::Vector{NonEqualPair})
 
-The default canonicalization pipeline: reduce, commute, reduce, then store in `out`.
-
-The first reduce composes same-site Transition and Pauli pairs, which compose rather than
-commute. Commute then swaps the remaining same-site pairs (Fock, Spin, PhaseSpace and
-CollectiveTransition) and emits their commutator residuals. The trailing reduce catches a
-composition that a residual creates next to a same-site neighbour, such as the contracted
-operator of a Spin commutator.
+The default canonicalization pipeline: fold non-forking contractions with `reduce_ops!`,
+then rewrite remaining same-site pairs to a fixed point with `rewrite_ops_at`, then store
+in `out`.
 """
 @inline function stream!(
         out::QTermDict, ops::Vector{<:Op}, c::CNum, ne::Vector{NonEqualPair},
     )
-    reduce_ops(ops, c) do ops1, c1
-        commute_ops(ops1, c1) do ops2, c2
-            reduce_ops(ops2, c2) do ops3, c3
-                canonicalize_to_dict!(out, ops3, c3, ne)
-            end
-        end
+    c = reduce_ops!(ops, c)
+    iszero(c) && return out
+    rewrite_ops_at(ops, c, 1) do ops1, c1
+        canonicalize_to_dict!(out, ops1, c1, ne)
     end
     return out
 end

@@ -2,10 +2,13 @@ struct TextStyle end
 struct LatexStyle end
 const PrintStyle = Union{TextStyle, LatexStyle}
 
-function Base.show(io::IO, h::Union{FockSpace, NLevelSpace, CollectiveNLevelSpace, PauliSpace, SpinSpace, PhaseSpace})
-    write(io, "ℋ(")
-    print(io, h.name)
-    return write(io, ")")
+function Base.show(io::IO, h::HilbertSpace)
+    if hasfield(typeof(h), :name)
+        write(io, "ℋ(")
+        print(io, h.name)
+        return write(io, ")")
+    end
+    return invoke(show, Tuple{IO, Any}, io, h)
 end
 function Base.show(io::IO, h::ProductSpace)
     show(io, h.spaces[1])
@@ -42,11 +45,14 @@ const xyz_sym = (:x, :y, :z)
 function Base.show(io::IO, x::Op)
     print(io, operator_name(x))
     show_index_suffix(io, x.index)
-    with_algebra(alg -> show_rule(alg, io, x), algebras(x), x.kind)
+    with_algebra(algebras(x), x.kind) do alg
+        show_rule(alg, io, x)
+        nothing
+    end
     return
 end
 
-show_rule(::FockAlgebra, io::IO, x::Op) = (x.kind === OP_CREATE && write(io, "'"); nothing)
+show_rule(::FockAlgebra, io::IO, x::Op) = x.kind === OP_CREATE && write(io, "'")
 function show_levels(io::IO, x::Op)
     write_subscript(io, Int(x.l1))
     write_subscript(io, Int(x.l2))
@@ -54,8 +60,8 @@ function show_levels(io::IO, x::Op)
 end
 show_rule(::TransitionAlgebra, io::IO, x::Op) = show_levels(io, x)
 show_rule(::CollectiveAlgebra, io::IO, x::Op) = show_levels(io, x)
-show_rule(::PauliAlgebra, io::IO, x::Op) = (print(io, xyz_sym[x.l1]); nothing)
-show_rule(::SpinAlgebra, io::IO, x::Op) = (print(io, xyz_sym[x.l1]); nothing)
+show_rule(::PauliAlgebra, io::IO, x::Op) = print(io, xyz_sym[x.l1])
+show_rule(::SpinAlgebra, io::IO, x::Op) = print(io, xyz_sym[x.l1])
 
 function is_call_to(x, heads::Tuple)
     SymbolicUtils.iscall(x) || return false

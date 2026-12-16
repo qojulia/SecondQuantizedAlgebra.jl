@@ -175,6 +175,19 @@ function sum_context(q::QAdd, ctx::NumericContext, parameter::AbstractDict = NO_
     return NumericContext(ctx.backend, ctx.basis, ctx.op_subs, Dict(1 => collect(1:n)))
 end
 
+function uncached_factors(ops::Vector{Op{A}}, ctx::C) where {A, C <: NumericContext}
+    L = Base.promote_op(numeric_leaf, Op{A}, C)
+    factors = Vector{L}(undef, length(ops))
+    for (k, op) in enumerate(ops)
+        factors[k] = numeric_leaf(op, ctx)
+    end
+    return factors
+end
+
+function numeric_add_term!(result, coefficient::ComplexF64, ops::Vector{<:Op}, ctx::NumericContext)
+    return numeric_add_term!(ctx.backend, ctx.basis, result, coefficient, uncached_factors(ops, ctx))
+end
+
 function streamed_sum(
         q::QAdd{A}, ctx::NumericContext, op_type,
         rules::SplitScalarRules = split_scalar_subs(NO_SCALAR_SUBS),
