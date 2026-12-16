@@ -9,7 +9,7 @@ per-package JSON files on them.
 
 | Package | Language | Script | Run with |
 |---|---|---|---|
-| SecondQuantizedAlgebra.jl (SQA) | Julia | `julia_bench.jl` | `julia --project=benchmark benchmark/comparison/julia_bench.jl` |
+| SecondQuantizedAlgebra.jl (SQA) | Julia | `julia_bench.jl` | `julia --project=benchmark/comparison benchmark/comparison/julia_bench.jl` |
 | QuantumAlgebra.jl | Julia | `julia_bench.jl` (same run) | see above |
 | SymPy (`sympy.physics.quantum`) | Python | `sympy_bench.py` | `python sympy_bench.py` (needs `pip install sympy pyperf`) |
 | OpenFermion | Python | `openfermion_bench.py` | `python openfermion_bench.py` (needs `pip install openfermion pyperf`) |

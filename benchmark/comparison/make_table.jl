@@ -7,7 +7,7 @@ the markdown results table and the scaling figure used by
 table can be regenerated from partial results.
 
 Usage:
-    julia --project=benchmark benchmark/comparison/make_table.jl
+    julia --project=benchmark/comparison benchmark/comparison/make_table.jl
 """
 
 import JSON

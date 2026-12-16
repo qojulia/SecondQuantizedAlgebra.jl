@@ -7,7 +7,7 @@ Scenario definitions, canonical keys, fairness contract and output format
 live in BENCHMARKS.md.
 
 Usage:
-    julia --project=benchmark benchmark/comparison/julia_bench.jl
+    julia --project=benchmark/comparison benchmark/comparison/julia_bench.jl
 """
 
 using BenchmarkTools

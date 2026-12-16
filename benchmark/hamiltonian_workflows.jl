@@ -5,13 +5,13 @@ using Symbolics: @variables
 
 function benchmark_hamiltonian_workflows!(SUITE::BenchmarkGroup)
     @variables ω J U
-    for M in (4, 8, 16)
+    for M in (4, 16)
         h = ProductSpace(ntuple(k -> FockSpace(Symbol(:bh, k)), M))
         a = [Destroy(h, Symbol(:a, k), k) for k in 1:M]
         H = sum(ω * ak' * ak + (U / 2) * ak'^2 * ak^2 for ak in a) +
             J * sum(a[k]' * a[k + 1] + a[k + 1]' * a[k] for k in 1:(M - 1))
         SUITE["Multiplication"]["Bose-Hubbard H²"]["M=$M"] =
-            @benchmarkable $H * $H seconds = 3 evals = 1
+            @benchmarkable $H * $H
     end
 
     a = Destroy(FockSpace(:nonlinear), :a)
@@ -21,8 +21,8 @@ function benchmark_hamiltonian_workflows!(SUITE::BenchmarkGroup)
     group = SUITE["Unitary and exact phase workflows"]["Nonlinear transformations"]
     for (name, degree) in (("Kerr", 2), ("Sextic", 3))
         H = Δ * a' * a + K * a'^degree * a^degree + η * (a + a')
-        group["$name displacement"] = @benchmarkable transform($H, $displacement) seconds = 3 evals = 1
-        group["$name squeezing"] = @benchmarkable transform($H, $squeezing) seconds = 3 evals = 1
+        group["$name displacement"] = @benchmarkable transform($H, $displacement)
+        group["$name squeezing"] = @benchmarkable transform($H, $squeezing)
     end
 
     h = PhaseSpace(:transmon) ⊗ FockSpace(:resonator)
@@ -34,9 +34,9 @@ function benchmark_hamiltonian_workflows!(SUITE::BenchmarkGroup)
     @variables E_C::Real E_J::Real ωr::Real g::Real φ_zpf::Real n_zpf::Real
     H = 4 * E_C * n^2 - E_J * cos(φ) + ωr * a' * a + g * n * (a' + a)
     rules = Dict(φ => φ_zpf * (b + b'), n => im * n_zpf * (b' - b))
-    for order in (4, 6, 8)
+    for order in (4, 8)
         SUITE["Formal operator functions"]["Transmon lowering"]["order=$order"] =
-            @benchmarkable taylor(substitute($H, $rules), 0:$order) seconds = 3 evals = 1
+            @benchmarkable taylor(substitute($H, $rules), 0:$order)
     end
     return SUITE
 end

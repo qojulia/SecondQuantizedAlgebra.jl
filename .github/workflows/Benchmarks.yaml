@@ -7,7 +7,6 @@ on:
       - '.github/workflows/Benchmarks.yaml'
       - 'src/**'
       - 'ext/**'
-      - 'test/**'
       - 'benchmark/**'
       - 'Project.toml'
   pull_request:
@@ -17,7 +16,6 @@ on:
       - '.github/workflows/Benchmarks.yaml'
       - 'src/**'
       - 'ext/**'
-      - 'test/**'
       - 'benchmark/**'
       - 'Project.toml'
     types:
@@ -36,38 +34,55 @@ permissions:
     deployments: write
     pull-requests: write
 
+env:
+  JULIA_NUM_THREADS: '1'
+  JULIA_NUM_GC_THREADS: '1'
+  # Runners mix CPU models; a portable target keeps cached pkgimages loadable on all of them.
+  JULIA_CPU_TARGET: 'generic;haswell,-rdrnd,clone_all'
+
 jobs:
+  # One job for both events: the cache key contains the job id, so PRs start from main's cache.
   benchmark:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     if: ${{ !github.event.pull_request.draft }}
     steps:
+      # PRs: run base and head on the same runner and report the ratio.
+      - name: Compare PR against its base
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: MilesCranmer/AirspeedVelocity.jl@action-v1
+        with:
+          julia-version: 'lts'
+          rev: ${{ github.event.pull_request.base.sha }},${{ github.event.pull_request.head.sha }}
+          bench-on: ${{ github.event.pull_request.head.sha }}
+          job-summary: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+
+      # main: extend the history dashboard on gh-pages.
       - uses: actions/checkout@v7
+        if: ${{ github.event_name == 'push' }}
       - uses: julia-actions/setup-julia@v3
+        if: ${{ github.event_name == 'push' }}
         with:
           version: 'lts'
           arch: x64
       - uses: julia-actions/cache@v3
+        if: ${{ github.event_name == 'push' }}
       - name: Run benchmarks
+        if: ${{ github.event_name == 'push' }}
         run: |
           cd benchmark
-          julia --project --threads=1 --gcthreads=1 --color=yes -e '
+          julia --project --color=yes -e '
             using Pkg;
             Pkg.develop(PackageSpec(path=joinpath(pwd(), "..")));
             Pkg.instantiate();
             include("runbenchmarks.jl")'
-
-      # this will update benchmark/data.js in gh-pages branch
-      - name: Parse & Upload Benchmark Results
+      - name: Update the history dashboard
+        if: ${{ github.event_name == 'push' }}
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Benchmark Results
           tool: "julia"
           output-file-path: benchmark/benchmarks_output.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          alert-threshold: "130%"
-          fail-threshold: "170%"
-          comment-on-alert: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-          comment-always: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-          fail-on-alert: true
           benchmark-data-dir-path: benchmark
-          auto-push: ${{ github.event_name != 'pull_request' }}
+          auto-push: true

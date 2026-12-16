@@ -20,10 +20,10 @@ function benchmark_commutator!(SUITE)
     @variables ω_c ω_a g
     H_jc = ω_c * a' * a + ω_a * σee + g * (a' * σge + a * σge')
 
-    for n in 1:5
+    for n in (1, 3, 5)
         SUITE["Commutator"]["Nested JC"]["depth=$n"] = @benchmarkable nested_commutator(
             $H_jc, $σge, $n
-        ) seconds = 3
+        )
     end
 
     # ---- Schrieffer-Wolff: [S, [S, H0]] ----
@@ -34,11 +34,11 @@ function benchmark_commutator!(SUITE)
 
     SUITE["Commutator"]["Schrieffer-Wolff"]["[S, V]"] = @benchmarkable commutator(
         $S, $V
-    ) seconds = 3
+    )
     SUITE["Commutator"]["Schrieffer-Wolff"]["[S, [S, H0]]"] = @benchmarkable begin
         c1 = commutator($S, $H0)
         commutator($S, c1)
-    end seconds = 3
+    end
 
     return nothing
 end
