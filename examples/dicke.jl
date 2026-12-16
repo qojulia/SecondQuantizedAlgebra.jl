@@ -3,7 +3,7 @@
 # The [Dicke model](https://en.wikipedia.org/wiki/Dicke_model) describes ``N``
 # two-level atoms collectively coupled to a single cavity mode, retaining the
 # counter-rotating terms that the Tavis–Cummings rotating-wave approximation
-# drops.  In the thermodynamic limit ``N \to \infty`` it exhibits a quantum
+# drops. In the thermodynamic limit ``N \to \infty`` it exhibits a quantum
 # phase transition from a normal phase with ``\langle a\rangle = 0`` to a
 # *superradiant* phase with a macroscopically occupied cavity at the critical
 # coupling ``\lambda_c = \sqrt{\omega_0\,\omega_a}/2`` [Emary2003](@cite).
@@ -62,7 +62,7 @@ commutator(Sz, Sx)
 
 # ## Heisenberg equations of motion
 #
-# The dynamics follow from ``\dot{O} = -i[O, H]``.  No manual product rule or
+# The dynamics follow from ``\dot{O} = -i[O, H]``. No manual product rule or
 # commutator table is needed:
 
 -1im * commutator(a, H)
@@ -105,8 +105,8 @@ commutator(Sz, Sx)
 # ```
 #
 # taken around the lowest-weight state ``S_z = -S`` (rather than
-# ``S_z = +S``), so that ``b^\dagger`` raises ``S_z``.  It is valid for low
-# excitation ``\langle b^\dagger b \rangle \ll 2 S``.  Then
+# ``S_z = +S``), so that ``b^\dagger`` raises ``S_z``. It is valid for low
+# excitation ``\langle b^\dagger b \rangle \ll 2 S``. Then
 # ``S_x = (S_+ + S_-)/2 \approx \sqrt{S/2}\,(b + b^\dagger)`` and inserting
 # ``g = 2\lambda/\sqrt{2S}`` into the Dicke Hamiltonian yields the **polariton
 # Hamiltonian**
@@ -118,7 +118,7 @@ commutator(Sz, Sx)
 # ```
 #
 # which is quadratic in two bosonic modes, exactly the kind of model the
-# [two-mode Bogoliubov example](bogoliubov.md) solves.  We build it on a fresh
+# [two-mode Bogoliubov example](bogoliubov.md) solves. We build it on a fresh
 # two-mode Fock space:
 
 ha2 = FockSpace(:a)
@@ -135,7 +135,7 @@ H_pol = ω₀ * a_pol' * a_pol + ωₐ * b_pol' * b_pol +
 # ## Polariton spectrum from a Bogoliubov–de Gennes determinant
 #
 # The Heisenberg equations for ``\mathbf{v} = (a, b, a^\dagger, b^\dagger)^T``
-# close into a linear system ``\dot{\mathbf v} = M\,\mathbf v``.  Each row
+# close into a linear system ``\dot{\mathbf v} = M\,\mathbf v``. Each row
 # comes from a single symbolic commutator:
 
 -1im * commutator(a_pol, H_pol)
@@ -155,7 +155,7 @@ H_pol = ω₀ * a_pol' * a_pol + ωₐ * b_pol' * b_pol +
 # \end{pmatrix}.
 # ```
 #
-# The polariton frequencies are the moduli of the eigenvalues of ``M``.  Their
+# The polariton frequencies are the moduli of the eigenvalues of ``M``. Their
 # characteristic polynomial is biquadratic and tractable symbolically:
 
 using LinearAlgebra
@@ -194,7 +194,7 @@ H_res = substitute(H_pol, Dict(ωₐ => ω₀))
 conjugate(H_res, Rotation(a_pol, b_pol, θ))
 
 # The cross-mode coefficient is ``\lambda(\cos^2\theta - \sin^2\theta) =
-# \lambda\cos 2\theta``, which vanishes at ``\theta = \pi/4``.  There the normal
+# \lambda\cos 2\theta``, which vanishes at ``\theta = \pi/4``. There the normal
 # modes ``c_\mp = (a \mp b)/\sqrt{2}`` decouple into two single-mode squeezing
 # Hamiltonians
 #
@@ -297,18 +297,18 @@ vline!(fig[2], [1.0]; color = :gray, linestyle = :dot, label = false)
 plot!(fig[2]; xlabel = L"\lambda / \lambda_c", ylabel = L"\Delta E / \omega", title = "Polariton frequencies", legend = :topright)
 fig
 
-# Both panels show the same transition.  The finite-``S`` cavity occupation
+# Both panels show the same transition. The finite-``S`` cavity occupation
 # (left) rounds the onset of the order parameter on a scale set by ``1/S`` and
-# approaches the mean-field curve quickly thereafter.  The right panel
+# approaches the mean-field curve quickly thereafter. The right panel
 # overlays the analytical polariton frequencies (dashed) on the numerical
 # excitation gaps (markers): well below ``\lambda_c`` they agree closely, and the
 # Holstein–Primakoff polariton spectrum describes the low-lying excitation
-# structure.  At ``\lambda_c`` the lower branch ``\varepsilon_-`` softens to
+# structure. At ``\lambda_c`` the lower branch ``\varepsilon_-`` softens to
 # zero, signaling the dynamical instability of the normal-phase vacuum.
 # Above ``\lambda_c`` the analytical ``\varepsilon_-`` is undefined while
 # ``E_1 - E_0`` collapses into the parity-tunnel splitting (vanishing only
 # as ``S \to \infty``) and ``E_2 - E_0`` reveals the re-opened polariton
-# excitation around the displaced fixed point.  The entire analysis (SU(2)
+# excitation around the displaced fixed point. The entire analysis (SU(2)
 # algebra, Heisenberg dynamics, polariton dispersion, and critical coupling)
 # followed from a few `commutator` calls, a single `det`, and one
 # beamsplitter.

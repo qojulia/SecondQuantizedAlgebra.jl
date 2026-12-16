@@ -3,14 +3,14 @@
 # Two identical two-level atoms in close proximity exchange virtual photons,
 # giving rise to a dipole–dipole interaction that splits the single-excitation
 # manifold into a symmetric (bright, superradiant) and antisymmetric (dark,
-# subradiant) eigenstate.  This is the elementary building block of
+# subradiant) eigenstate. This is the elementary building block of
 # *collective* atomic physics and the simplest non-trivial setting for the
 # package's index machinery.
 
 # ## Setup
 #
 # Both atoms share a single two-level Hilbert space and are told apart by the
-# abstract indices ``i`` and ``j``.  The convention `(:g, :e)` lets us name
+# abstract indices ``i`` and ``j``. The convention `(:g, :e)` lets us name
 # transitions by symbol rather than by integer level.
 
 using SecondQuantizedAlgebra
@@ -37,7 +37,7 @@ j = Index(ha, :j, 2, ha)
 # ```
 #
 # Building it with free indices leaves the site relationship `i = j` vs
-# `i ≠ j` ambiguous.  Calling [`assume_distinct_index`](@ref) records the
+# `i ≠ j` ambiguous. Calling [`assume_distinct_index`](@ref) records the
 # pair `(i, j)` as a permanent inequality constraint and triggers
 # re-canonicalization, including completeness expansion of any ground-state
 # projectors that emerge from the new constraint:
@@ -55,7 +55,7 @@ H = assume_distinct_index(H, [(i, j)])
 # ```
 #
 # so ``S_+^\dagger\, |gg\rangle`` is the bright single-excitation state and
-# ``S_-^\dagger\, |gg\rangle`` is the dark one.  In the package we drop the
+# ``S_-^\dagger\, |gg\rangle`` is the dark one. In the package we drop the
 # ``1/\sqrt{2}`` to keep symbolic expressions clean; only the eigenvalues
 # matter.
 
@@ -65,8 +65,8 @@ S_dark = assume_distinct_index(σeg(i) - σeg(j), [(i, j)])
 # ## Diagonalizing the single-excitation manifold
 #
 # Acting on the ground state ``|gg\rangle`` we have ``H\,|gg\rangle = 0``,
-# so ``H\,S_\pm^\dagger\,|gg\rangle = [H, S_\pm^\dagger]\,|gg\rangle``.  Each
-# commutator is a single line in the package.  Operators on distinct sites
+# so ``H\,S_\pm^\dagger\,|gg\rangle = [H, S_\pm^\dagger]\,|gg\rangle``. Each
+# commutator is a single line in the package. Operators on distinct sites
 # commute, but the on-site commutator ``[\sigma_j^{ge}, \sigma_j^{eg}]
 # = \sigma_j^{gg} - \sigma_j^{ee}`` leaves a projector on the partner site, so
 # the raw form mixes single-excitation and two-excitation operators.
@@ -89,7 +89,7 @@ expand_completeness(commutator(H, S_dark))
 # ```
 #
 # The residual ``\sigma^{ee}\sigma^{eg}`` terms vanish identically on the
-# ground state (they require one site already excited).  Restricted to the
+# ground state (they require one site already excited). Restricted to the
 # single-excitation manifold:
 #
 # ```math
@@ -99,7 +99,7 @@ expand_completeness(commutator(H, S_dark))
 # The **bright** state ``S_+^\dagger\,|gg\rangle`` sits at ``\omega + J`` and
 # carries the full collective dipole moment, so when the atoms are coupled to a
 # common radiation continuum, this state decays at rate ``2\Gamma``, twice the
-# single-atom decay rate ``\Gamma`` (superradiance).  The **dark** state
+# single-atom decay rate ``\Gamma`` (superradiance). The **dark** state
 # ``S_-^\dagger\,|gg\rangle`` sits at
 # ``\omega - J`` and has zero collective dipole moment, so it is decoupled
 # from the symmetric radiation mode and is effectively immortal
@@ -149,7 +149,7 @@ println(
 
 # The four eigenvalues come out as ``\{0, \omega - J, \omega + J,
 # 2\omega\}`` (the ground, dark, bright, and doubly-excited levels), in
-# exact agreement with the symbolic derivation.  All four sat in a
+# exact agreement with the symbolic derivation. All four sat in a
 # four-dimensional Hilbert space derived from two indexed atoms with no
 # physical Hilbert-space duplication: the same `NLevelSpace` carries both
 # sites, with the index machinery handling site identity.
@@ -157,7 +157,7 @@ println(
 # ## Coupling to a cavity: vacuum Rabi splitting
 #
 # The bright-dark dichotomy gets its name from a *physical* observable:
-# coupling to a radiation mode.  Adding a common cavity field at frequency
+# coupling to a radiation mode. Adding a common cavity field at frequency
 # ``\omega_0`` to the existing two-atom system,
 #
 # ```math
@@ -168,8 +168,8 @@ println(
 #
 # the atom-field coupling appears only through the **collective lowering**
 # operator ``\sigma_i^{ge} + \sigma_j^{ge} = \sqrt{2}\,S_+`` and its Hermitian
-# conjugate.  The antisymmetric combination ``S_-`` does not appear, so the
-# dark state should decouple from the cavity.  The package confirms it through
+# conjugate. The antisymmetric combination ``S_-`` does not appear, so the
+# dark state should decouple from the cavity. The package confirms it through
 # the commutator of the coupling with the dark raising operator:
 
 hcav = FockSpace(:cavity)
@@ -190,15 +190,15 @@ S_dark_c = assume_distinct_index(σeg_c(ic) - σeg_c(jc), [(ic, jc)])
 commutator(H_int, S_dark_c)
 
 # The output is supported only on two-excitation operators of the form
-# ``\sigma^{ee}\sigma^{eg}`` that annihilate the ground state.  Acting
+# ``\sigma^{ee}\sigma^{eg}`` that annihilate the ground state. Acting
 # on ``|0_c, gg\rangle``, ``[H_\mathrm{int}, S_-^\dagger]`` therefore returns
 # zero, so the dark single-excitation state is invisible to the cavity.
 #
 # The bright state, by contrast, hybridizes with the cavity photon to form
-# polaritons.  In the single-excitation basis
+# polaritons. In the single-excitation basis
 # ``\{|1_c, gg\rangle, |0_c, +\rangle, |0_c, -\rangle\}``, the package's
 # canonical form factorizes into a ``2\times 2`` polariton block and a
-# decoupled dark eigenvalue.  At resonance
+# decoupled dark eigenvalue. At resonance
 # ``\omega_0 = \omega + J`` the polariton block is
 # ``\begin{pmatrix}\omega_0 & g\sqrt{2}\\ g\sqrt{2} & \omega + J\end{pmatrix}``,
 # giving the **vacuum Rabi splitting** ``2g\sqrt{2}``:
@@ -237,7 +237,7 @@ println(
 # The three single-excitation eigenvalues lie where the analytic
 # result predicts: a lower polariton at ``\omega_0 - g\sqrt{2}``, the
 # untouched dark state at ``\omega - J``, and an upper polariton at
-# ``\omega_0 + g\sqrt{2}``.  Dropping a single atom from this experiment
+# ``\omega_0 + g\sqrt{2}``. Dropping a single atom from this experiment
 # would leave only the ordinary Jaynes–Cummings splitting ``2g``; the
 # ``\sqrt{2}`` is the collective enhancement.
 
@@ -245,7 +245,7 @@ println(
 #
 # Stepping up to ``N`` identical atoms uses the same operator
 # constructions, but now with a *symbolic* range ``N`` and explicit
-# [`Σ`](@ref) sums.  The dipole–dipole term becomes
+# [`Σ`](@ref) sums. The dipole–dipole term becomes
 # ``J\sum_{i \neq j} \sigma_i^{eg}\sigma_j^{ge}`` and the cavity coupling
 # becomes ``g\sum_i (a^\dagger \sigma_i^{ge} + a\,\sigma_i^{eg})``:
 
@@ -266,7 +266,7 @@ H_int_N
 # ``2\times 2`` polariton sector for ``\{|1_c, gg\cdots g\rangle,
 # |0_c, B\rangle\}`` with bright energy ``\omega + (N-1)J`` and enhanced
 # coupling ``g\sqrt{N}``, plus an ``(N-1)``-fold degenerate dark manifold
-# at ``\omega - J``.  At resonance ``\omega_0 = \omega + (N-1)J`` the
+# at ``\omega - J``. At resonance ``\omega_0 = \omega + (N-1)J`` the
 # polariton splitting is the **collective vacuum Rabi splitting**
 # ``2g\sqrt{N}``, a hallmark of cavity QED with cold-atom ensembles.
 
@@ -318,9 +318,9 @@ end
 
 # The lower polariton tracks ``\omega_0 - g\sqrt{N}`` exactly for every
 # ``N``, demonstrating the collective ``\sqrt{N}`` enhancement in a closed
-# form.  Doubling the atom count gives roughly a ``\sqrt{2}`` increase in
+# form. Doubling the atom count gives roughly a ``\sqrt{2}`` increase in
 # the bright-state cavity coupling, invisible to the dark manifold, which
-# remains at ``\omega - J`` regardless of how many atoms join.  All of
+# remains at ``\omega - J`` regardless of how many atoms join. All of
 # this came from the same indexed `NLevelSpace`, a single ``\Sigma`` for the
 # atom-cavity coupling, and a doubly nested ``\Sigma`` (with ``i \neq j``) for
 # the dipole–dipole term, with no per-atom Hilbert-space bookkeeping.

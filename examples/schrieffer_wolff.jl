@@ -2,7 +2,7 @@
 #
 # The [Schrieffer–Wolff transformation](https://en.wikipedia.org/wiki/Schrieffer%E2%80%93Wolff_transformation)
 # [Schrieffer1966](@cite) is a perturbative unitary transformation that block-diagonalizes a Hamiltonian
-# order by order in a small parameter.  It is widely used to derive effective
+# order by order in a small parameter. It is widely used to derive effective
 # low-energy Hamiltonians, for example the **dispersive Hamiltonian** of
 # circuit QED from the Jaynes–Cummings model.
 #
@@ -30,9 +30,9 @@
 # ## Setup
 #
 # We consider a single cavity mode coupled to a two-level atom
-# (Jaynes–Cummings model).  Working in the interaction picture with respect
+# (Jaynes–Cummings model). Working in the interaction picture with respect
 # to the cavity frequency ``\omega_0``, the only energy scale in ``H_0`` is the
-# detuning ``\Delta = \omega_a - \omega_0``.  This eliminates ``\omega_0`` from
+# detuning ``\Delta = \omega_a - \omega_0``. This eliminates ``\omega_0`` from
 # all intermediate expressions and keeps the algebra clean.
 
 using SecondQuantizedAlgebra
@@ -63,7 +63,7 @@ V = g * (a' * σge + a * σeg)
 
 # ## Second order: dispersive shift
 #
-# The first-order generator satisfies ``[S_1, H_0] = -V``.  For the
+# The first-order generator satisfies ``[S_1, H_0] = -V``. For the
 # Jaynes–Cummings interaction the solution is:
 #
 # ```math
@@ -93,7 +93,7 @@ H_eff = H0 + commutator(S1, V) / 2
 
 B = commutator(S1, commutator(S1, V))
 
-# These are cancelled by a second generator ``S_2`` satisfying
+# These are canceled by a second generator ``S_2`` satisfying
 # ``[S_2, H_0] = -B/3``:
 #
 # ```math
@@ -124,7 +124,7 @@ C = commutator(S1, B)
 H_eff_4 = H_eff + comm_S2_V // 2 - C // 24
 
 # While the symbolic prefactors are not automatically simplified by the CAS,
-# the operator structure is manifest.  Collecting like terms analytically, one
+# the operator structure is manifest. Collecting like terms analytically, one
 # obtains:
 #
 # ```math
@@ -147,7 +147,7 @@ H_eff_4 = H_eff + comm_S2_V // 2 - C // 24
 # We verify the symbolic effective Hamiltonians against the exact Jaynes–Cummings
 # eigenvalues using [`numeric_average`](@ref) and [`substitute`](@ref).
 # For each Fock state ``|n, g\rangle`` we compute the expectation value
-# ``\langle n,g| H_{\mathrm{eff}} |n,g\rangle``.  Since the Schrieffer–Wolff
+# ``\langle n,g| H_{\mathrm{eff}} |n,g\rangle``. Since the Schrieffer–Wolff
 # transformation block-diagonalizes the Hamiltonian, this directly gives the
 # dressed-state energy at each order.
 
@@ -177,7 +177,7 @@ end
 ## E_g(n) = Δ/2 - √(Δ²/4 + g²n)  for n ≥ 1, and E_g(0) = 0.
 E_exact = [n == 0 ? 0.0 : Δ_val / 2 - sqrt(Δ_val^2 / 4 + g_val^2 * n) for n in ns]
 
-fig = plot(; xlabel = "photon number n", ylabel = "energy error (rotating frame)", title = "Schrieffer-Wolff accuracy: g/Δ = $(g_val / Δ_val)", margin = 5Plots.mm)
+fig = plot(; xlabel = "photon number n", ylabel = "energy error (rotating frame)", title = "Schrieffer–Wolff accuracy: g/Δ = $(g_val / Δ_val)", margin = 5Plots.mm)
 plot!(fig, collect(ns), E_exact .- E_sw2; label = L"\mathrm{SW}_2\ error", marker = :circle, linestyle = :solid)
 plot!(fig, collect(ns), E_exact .- E_sw4; label = L"\mathrm{SW}_4\ error", marker = :diamond, linestyle = :solid)
 fig

@@ -223,9 +223,9 @@ map_coefficients
 
 ```@example harmonics
 using SecondQuantizedAlgebra
+using SecondQuantizedAlgebra: harmonics, secular
 h = FockSpace(:harmonic_example)
 @qnumbers a::Destroy(h)
-import SecondQuantizedAlgebra: harmonics, secular
 @variables ω0::Real ωd::Real F::Real τ::Real
 H = ω0 * a' * a - F * (a + a') * (expim(ωd * τ) + expim(-ωd * τ)) / 2
 Hrot = transform(H, Rotation(a, ωd * τ, τ))

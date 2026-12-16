@@ -30,7 +30,7 @@ features:
   - icon: "Σ"
     title: Indexed many-body systems
     details: Work with symbolic sums and indexed operator families, including automatic diagonal splitting and free-index constraints.
-  - icon: "🌀"
+  - icon: "U†"
     title: Unitary transformations
     details: Construct displacement, rotation, squeezing, Bogoliubov, and generator-derived unitary transformations symbolically.
   - icon: "▦"

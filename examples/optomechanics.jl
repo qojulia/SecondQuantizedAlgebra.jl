@@ -13,7 +13,7 @@
 # Although ``H`` is non-linear, it has a hidden structure: the cavity photon
 # number ``a^\dagger a`` commutes with every term in ``H``, so each
 # photon-number sector sees the mechanical mode as a *displaced* harmonic
-# oscillator.  The polaron (Lang–Firsov) transformation makes this exact and
+# oscillator. The polaron (Lang–Firsov) transformation makes this exact and
 # yields an effective **Kerr** nonlinearity for the cavity.
 #
 # The corresponding unitary is
@@ -24,7 +24,7 @@
 #
 # Because ``a^\dagger a`` commutes with the displacement generator,
 # ``U^\dagger b U = b - (g/\omega_m)\,a^\dagger a`` is exact, since the Hadamard
-# series truncates at first order.  We exploit that by *substituting*
+# series truncates at first order. We exploit that by *substituting*
 # the displaced operators into ``H`` and letting the package's eager
 # normal-ordering do the bookkeeping.
 
@@ -69,7 +69,7 @@ H = ω₀ * a' * a + ωₘ * b' * b + g * a' * a * (b + b')
 # ## Polaron transformation by operator substitution
 #
 # A unitary transformation acts on operators by conjugation: ``\tilde O =
-# U^\dagger O U``.  Here that means
+# U^\dagger O U``. Here that means
 #
 # ```math
 # \tilde a^\dagger \tilde a = a^\dagger a, \qquad
@@ -79,9 +79,9 @@ H = ω₀ * a' * a + ωₘ * b' * b + g * a' * a * (b + b')
 # ```
 #
 # where the first identity holds because the generator is a
-# function of ``a^\dagger a``.  The field ``a`` itself
+# function of ``a^\dagger a``. The field ``a`` itself
 # picks up a mechanical displacement factor, but ``H`` contains the cavity
-# only through ``a^\dagger a``.  Substitute these into ``H`` and the package
+# only through ``a^\dagger a``. Substitute these into ``H`` and the package
 # canonicalizes the result:
 
 α = g / ωₘ
@@ -107,7 +107,7 @@ H_pol = ω₀ * a' * a + ωₘ * bd_tilde * b_tilde + g * a' * a * (b_tilde + bd
 # a Kerr nonlinearity of strength ``K = g^2/\omega_m`` on the cavity mode.
 # Photons attract each other with energy ``-K\,n(n-1)``, a self-Kerr
 # anharmonicity that is now routinely measured in superconducting and
-# membrane-in-the-middle optomechanical experiments.  The mechanical mode,
+# membrane-in-the-middle optomechanical experiments. The mechanical mode,
 # in the polaron frame, has decoupled completely from the optics.
 
 # ## Numerical verification
@@ -154,7 +154,7 @@ fig
 # visible as bundles of ``\omega_m``-spaced mechanical phonons attached to
 # each Kerr-shifted cavity level.
 # Markers: exact diagonalization of the full radiation-pressure
-# Hamiltonian.  They agree to truncation error across the whole coupling
+# Hamiltonian. They agree to truncation error across the whole coupling
 # range, since the polaron substitution is exact and the package's eager
 # canonicalization reproduced the textbook derivation in two operator
 # substitutions.
@@ -172,7 +172,7 @@ fig
 #
 # Because the membrane sits at an optical node, the cavity frequency depends
 # on the *square* of its displacement, enabling QND measurement of the
-# phonon number.  Expanding ``(b + b^\dagger)^2`` is the package's job:
+# phonon number. Expanding ``(b + b^\dagger)^2`` is the package's job:
 
 @variables g₂
 H_mim = ω₀ * a' * a + ωₘ * b' * b + g₂ * a' * a * (b + b')^2
@@ -180,7 +180,7 @@ H_mim = ω₀ * a' * a + ωₘ * b' * b + g₂ * a' * a * (b + b')^2
 # Three distinct effects appear: a constant cavity-frequency renormalization
 # ``+g_2``, a photon-number-dependent mechanical frequency ``2 g_2\,
 # a^\dagger a`` accompanying ``b^\dagger b``, and a photon-number-dependent
-# two-phonon drive ``g_2\, a^\dagger a\,(b^2 + b^{\dagger 2})``.  Restricting
+# two-phonon drive ``g_2\, a^\dagger a\,(b^2 + b^{\dagger 2})``. Restricting
 # to a cavity Fock sector ``|n\rangle_c`` (which is preserved because
 # ``a^\dagger a`` commutes with everything in ``H_\mathrm{mim}``), the
 # mechanical Hamiltonian is
@@ -193,7 +193,7 @@ H_mim = ω₀ * a' * a + ωₘ * b' * b + g₂ * a' * a * (b + b')^2
 # This is the single-mode analogue of the two-mode squeezing Hamiltonian
 # solved in the [Bogoliubov example](bogoliubov.md), with effective oscillator frequency
 # ``\omega(n) = \omega_m + 2 g_2 n`` and parametric drive
-# ``\kappa(n) = 2 g_2 n``.  The Bogoliubov dispersion gives a
+# ``\kappa(n) = 2 g_2 n``. The Bogoliubov dispersion gives a
 # **photon-number-conditional mechanical frequency**
 #
 # ```math
@@ -203,7 +203,7 @@ H_mim = ω₀ * a' * a + ωₘ * b' * b + g₂ * a' * a * (b + b')^2
 #
 # The mechanical ground state in each cavity sector is a **squeezed vacuum**
 # whose squeezing parameter grows monotonically with the cavity photon
-# number.  Including the squeezing-induced zero-point shift, the full
+# number. Including the squeezing-induced zero-point shift, the full
 # spectrum reads
 #
 # ```math
@@ -243,9 +243,9 @@ end
 # Every level matches the closed-form prediction to truncation precision.
 # The first few photon-conditional mechanical frequencies are
 # ``\varepsilon(0) = \omega_m``, ``\varepsilon(1) \approx 1.1832\,\omega_m``,
-# ``\varepsilon(2) \approx 1.3416\,\omega_m``.  The mechanical mode is
+# ``\varepsilon(2) \approx 1.3416\,\omega_m``. The mechanical mode is
 # stiffer in every higher-photon sector, with the stiffening predictable
-# in closed form.  Read the other way, the same ``2 g_2\, a^\dagger a\,
+# in closed form. Read the other way, the same ``2 g_2\, a^\dagger a\,
 # b^\dagger b`` term shifts the cavity frequency by ``2 g_2`` per phonon.
 # This is what makes the membrane-in-the-middle a QND phonon counter:
 # tracking the cavity resonance counts mechanical quanta.

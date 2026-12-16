@@ -20,7 +20,6 @@ using SecondQuantizedAlgebra
 using Documenter
 using DocumenterCitations
 using DocumenterCodeBlocks
-using DocumenterInterLinks
 using DocumenterLandingPage
 
 using QuantumOpticsBase: QuantumOpticsBase
@@ -45,10 +44,6 @@ existing_pages(page::Pair) = page.second isa AbstractVector ?
 DRAFT && (pages = filter(!isnothing, map(existing_pages, pages)))
 
 bib = CitationBibliography("src/refs.bib"; style = :authoryear)
-links = InterLinks(
-    "Julia" => "https://docs.julialang.org/en/v1/",
-    "Documenter" => "https://documenter.juliadocs.org/stable/",
-)
 
 # changelog.md mirrors the root Changelog.md: it is gitignored and regenerated on every
 # build. `make servedocs` skips it so LiveServer does not loop on the regenerated copy.
@@ -66,7 +61,7 @@ makedocs(;
         assets = [asset("assets/favicon.ico"; class = :ico, islocal = true)],
     ),
     pages = pages,
-    plugins = [bib, CodeBlocks(), LandingPage(), links],
+    plugins = [bib, CodeBlocks(), LandingPage()],
     clean = true,
     linkcheck = !DRAFT,
     # GitHub throttles the burst of HEAD requests from the changelog's PR/issue

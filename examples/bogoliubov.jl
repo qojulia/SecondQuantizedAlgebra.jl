@@ -10,7 +10,7 @@
 # arises whenever a quadratic bosonic system mixes particles and holes: in
 # parametric down-conversion, in the Bogoliubov–de Gennes treatment of weakly
 # interacting Bose–Einstein condensates, and in the linearized dynamics of any
-# optomechanical or polariton system above its Hopf bifurcation.  A canonical
+# optomechanical or polariton system above its Hopf bifurcation. A canonical
 # transformation
 #
 # ```math
@@ -49,7 +49,7 @@ commutator(c, c')
 
 # So ``[c, c^\dagger] = u^2 - v^2``: a proper bosonic mode requires
 # ``u^2 - v^2 = 1``, parametrized as ``u = \cosh r``, ``v = \sinh r`` with the
-# squeezing parameter ``r``.  The two new modes commute among themselves:
+# squeezing parameter ``r``. The two new modes commute among themselves:
 
 commutator(c, d), commutator(c, d')
 
@@ -73,13 +73,13 @@ c' * c + d' * d
 # \varepsilon = \sqrt{\omega^2 - \kappa^2},
 # ```
 #
-# valid for ``|\kappa| < \omega``.  Beyond this point the system is
+# valid for ``|\kappa| < \omega``. Beyond this point the system is
 # dynamically unstable.
 
 # ## Heisenberg dynamics: the BdG matrix
 #
 # An equivalent route is to derive the Heisenberg equations of motion and
-# diagonalize the resulting linear system.  The commutator structure pairs
+# diagonalize the resulting linear system. The commutator structure pairs
 # ``a`` with ``b^\dagger`` and ``b`` with ``a^\dagger``:
 
 eq_a = -1im * commutator(a, H)
@@ -111,7 +111,7 @@ tr(M), simplify(det(M))
 #
 # A second approach (also fully symbolic) gives the vacuum
 # correlation functions of the Bogoliubov ground state without diagonalizing
-# anything numerically.  Treat the Bogoliubov modes as the fundamental Fock
+# anything numerically. Treat the Bogoliubov modes as the fundamental Fock
 # operators, and rebuild the *physical* operators on top of them via the
 # inverse transformation ``a = u c - v d^\dagger``, ``b = u d - v c^\dagger``.
 # The package's eager normal ordering then does the rest: any
@@ -133,7 +133,7 @@ b_phys = u * d_bog - v * c_bog'
 a_phys' * a_phys
 
 # The constant term ``v^2`` is ``\langle a^\dagger a\rangle`` in the BdG
-# vacuum.  Squeezing populates the physical modes with ``v^2 = \sinh^2 r``
+# vacuum. Squeezing populates the physical modes with ``v^2 = \sinh^2 r``
 # photons per mode even though the Bogoliubov vacuum is empty.
 
 a_phys * b_phys
@@ -145,7 +145,7 @@ a_phys * b_phys
 # ## EPR quadratures and two-mode squeezing
 #
 # Define unnormalized quadratures ``q_j = a_j + a_j^\dagger`` and
-# ``p_j = -i(a_j - a_j^\dagger)`` (single-mode vacuum variance is ``1``).  The
+# ``p_j = -i(a_j - a_j^\dagger)`` (single-mode vacuum variance is ``1``). The
 # symmetric and anti-symmetric EPR combinations are
 # ``Q_\pm = (q_a \pm q_b)/\sqrt{2}`` and ``P_\pm = (p_a \pm p_b)/\sqrt{2}``.
 # We omit the ``1/\sqrt{2}`` in code and reinstate it in the final reading.
@@ -165,7 +165,7 @@ Q_plus * Q_plus
 P_plus * P_plus
 
 # The constant term of ``Q_+^2`` is ``2(u-v)^2`` and of ``P_+^2`` is
-# ``2(u+v)^2``.  Dividing by the omitted normalization factor ``2``:
+# ``2(u+v)^2``. Dividing by the omitted normalization factor ``2``:
 #
 # ```math
 # \mathrm{Var}(Q_+) = (u - v)^2 = e^{-2 r},
@@ -173,7 +173,7 @@ P_plus * P_plus
 # \mathrm{Var}(P_+) = (u + v)^2 = e^{+2 r},
 # ```
 #
-# using ``u = \cosh r``, ``v = \sinh r``.  The product
+# using ``u = \cosh r``, ``v = \sinh r``. The product
 #
 # ```math
 # \mathrm{Var}(Q_+)\,\mathrm{Var}(P_+) = (u^2 - v^2)^2 = 1
@@ -186,15 +186,15 @@ P_plus * P_plus
 # ## Weyl symbol and the zero-point energy
 #
 # The package also gives explicit access to the
-# Wigner–Weyl symbol via [`normal_to_symmetric`](@ref).  Applied to the
+# Wigner–Weyl symbol via [`normal_to_symmetric`](@ref). Applied to the
 # normal-ordered Hamiltonian:
 
 normal_to_symmetric(H)
 
-# The conversion adds a c-number ``-\omega`` to the expression.  This is the
+# The conversion adds a c-number ``-\omega`` to the expression. This is the
 # zero-point energy that the *normal*-ordered Hamiltonian conceals: each
 # bosonic mode contributes ``+\frac{1}{2}\omega`` upon symmetric ordering, and
-# the two-mode sum is ``\omega``.  Replacing the (now Weyl-ordered) operators
+# the two-mode sum is ``\omega``. Replacing the (now Weyl-ordered) operators
 # by c-numbers gives the **Wigner symbol**
 #
 # ```math
@@ -203,7 +203,7 @@ normal_to_symmetric(H)
 #   + \kappa\bigl(\alpha^*\beta^* + \alpha\beta\bigr) - \omega,
 # ```
 #
-# whose constant ``-\omega`` is Bogoliubov-invariant.  Exactly the same shift
+# whose constant ``-\omega`` is Bogoliubov-invariant. Exactly the same shift
 # appears on the diagonalized form ``H = \varepsilon(c^\dagger c +
 # d^\dagger d) - 2\varepsilon v^2``:
 

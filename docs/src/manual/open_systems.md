@@ -1,5 +1,4 @@
 ```@meta
-CollapsedDocStrings = true
 CurrentModule = SecondQuantizedAlgebra
 ```
 
@@ -70,13 +69,10 @@ Lrot = transform(L, RotatingFrame(ωd * (a' * a + σ(:e, :e)), t))
 
 When phases remain after the transformation, [`secular`](@ref) keeps the time-independent part of the Hamiltonian, the rates and the jumps, and returns a `Lindbladian`. For a quadrature jump this is the rotating-wave dissipator:
 
-```@example secular-open
-using SecondQuantizedAlgebra
-@qnumbers b::Destroy(FockSpace(:secular_mode))
-@variables ω::Real κ::Real ωd::Real t::Real
+```@example open
 using SecondQuantizedAlgebra: secular
-Lx = hamiltonian_action(ω * b' * b) + κ * dissipator(b + b')
-secular(transform(Lx, Rotation(b, ωd * t, t)), ωd, t)
+Lx = hamiltonian_action(ωc * a' * a) + κ * dissipator(a + a')
+secular(transform(Lx, Rotation(a, ωd * t, t)), ωd, t)
 ```
 
 ## Equations of motion
