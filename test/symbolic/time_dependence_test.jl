@@ -29,6 +29,22 @@ using Symbolics: @variables
         @test !is_average(make_time_dependent(2a, t))
     end
 
+    @testset "distinct moments survive lifting" begin
+        atom = NLevelSpace(:atom, 12)
+        x = Transition(atom, :σ, 1, 12)
+        y = Transition(atom, :σ, 11, 2)
+        i = Index(h, :i, 3, h)
+        j = Index(h, :i, 4, h)
+        for (left, right) in (
+                (x, y),
+                (IndexedOperator(a, i), IndexedOperator(a, j)),
+                (Destroy(h, :a_1a), a * a),
+            )
+            difference = average(left) - average(right)
+            @test isequal(undo_average(make_time_dependent(difference, t)), left - right)
+        end
+    end
+
     @testset "space identity and adjoints" begin
         hm = FockSpace(:left) ⊗ FockSpace(:right)
         a1 = Destroy(hm, :a, 1)
