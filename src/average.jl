@@ -263,16 +263,38 @@ function lift_operand(op::QAdd, iv)
     return SymbolicUtils.setmetadata(v, AverageOperator, op)
 end
 
+# SymbolicUtils ignores metadata in equality. Encode the identity fields of Op
+# and Index, since distinct operators can have the same display (e.g. σ₁₁₂).
+function write_avg_index(io::IO, idx::Index)
+    print(io, "_i", idx.name_id, '_', idx.range_id, '_', idx.space_index)
+    return nothing
+end
+
+function write_avg_term(io::IO, term::QTerm, c::CNum)
+    print(io, "_c", c)
+    for o in term.ops
+        print(io, "_o", o.kind.code, '_', o.name_id, '_', o.space_index)
+        print(io, '_', o.l1, '_', o.l2, '_', o.g, '_', o.nlev)
+        has_index(o.index) && write_avg_index(io, o.index)
+    end
+    for (p, q) in term.ne
+        print(io, "_ne")
+        write_avg_index(io, p)
+        write_avg_index(io, q)
+    end
+    return nothing
+end
+
 function avg_var_name(op::QAdd)
     io = IOBuffer()
     print(io, "avg")
-    for (term, c) in op.arguments
-        print(io, '_', c)
-        for o in term.ops
-            print(io, '_', o.space_index, o)
+    if length(op.arguments) <= 1
+        for (term, c) in op.arguments
+            write_avg_term(io, term, c)
         end
-        for (p, q) in term.ne
-            print(io, "ne", index_name(p), index_name(q))
+    else
+        for (term, c) in sort!(collect(op.arguments); by = p -> term_order_key(p.first))
+            write_avg_term(io, term, c)
         end
     end
     return Symbol(String(take!(io)))
