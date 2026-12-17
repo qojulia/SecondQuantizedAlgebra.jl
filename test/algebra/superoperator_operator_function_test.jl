@@ -3,7 +3,7 @@ using Symbolics: @variables
 using Test
 
 import SecondQuantizedAlgebra: SuperOperator, SuperExpr, QAdd, QExpr, sprepost, spre, spost,
-    formal_terms, poly
+    formal_terms, poly, liouvillian
 
 @testset "Superoperators with formal operator functions" begin
     hφ = PhaseSpace(:t)
@@ -33,6 +33,17 @@ import SecondQuantizedAlgebra: SuperOperator, SuperExpr, QAdd, QExpr, sprepost, 
         shifted = dissipator(cos(φ), φ + 1)
         @test taylor(SuperExpr(shifted), 0:2) == SuperOperator(dissipator(taylor(cos(φ), 0:2), φ + 1))
         @test iszero(simplify(transpose(shifted)(1)))
+    end
+
+    @testset "formal and mixed jump vectors" begin
+        H = π_ * π_
+        J = cos(φ)
+        L = hamiltonian_action(H)
+        @test liouvillian(H, typeof(J)[]) == L
+        @test liouvillian(H, [J]) == L + dissipator(J)
+        @test liouvillian(H, [φ, J]; rates = [γ, 1]) == L + γ * dissipator(φ) + dissipator(J)
+        @test liouvillian(H, [φ, J]; rates = [1 2; 2 4]) ==
+            L + dissipator(φ) + 2 * dissipator(φ, J) + 2 * dissipator(J, φ) + 4 * dissipator(J)
     end
 
     @testset "key canonicality" begin

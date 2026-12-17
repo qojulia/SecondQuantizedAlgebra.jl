@@ -325,7 +325,7 @@ See also [`dissipator`](@ref), [`hamiltonian_action`](@ref).
 liouvillian(H::Union{QField, Coefficient}, J::AbstractVector; rates = nothing) =
     hamiltonian_action(H) + channel_family(J, rates)
 
-jumps_algebra(::AbstractVector{<:Union{Op{A}, QAdd{A}}}) where {A} = A
+jumps_algebra(::AbstractVector{<:Union{Op{A}, QAdd{A}, QExpr{A}}}) where {A} = A
 jumps_algebra(J::AbstractVector) = algebra_union(operand_algebras, J)
 
 function channel_family(jumps::AbstractVector, rates)
@@ -336,7 +336,14 @@ end
 
 function channel_family_typed(::Type{A}, jumps::AbstractVector, rates) where {A}
     check_algebras(A)
-    b = LindbladianBuilder{QAdd{A}}()
+    if any(j -> j isa QExpr, jumps)
+        b = LindbladianBuilder{QExpr{A}}()
+        if !(eltype(jumps) <: QExpr)
+            jumps = map(j -> promote_jump(QExpr{A}, as_side(j)), jumps)
+        end
+    else
+        b = LindbladianBuilder{QAdd{A}}()
+    end
     add_channels!(b, jumps, rates)
     return finish!(b)
 end
