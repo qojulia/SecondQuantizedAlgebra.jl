@@ -1,0 +1,15 @@
+name: Benchmark Comment
+on:
+  workflow_run:
+    workflows: ["Benchmark Tracking"]  # must match the name: in Benchmarks.yaml
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: MilesCranmer/AirspeedVelocity.jl/comment@action-v1
