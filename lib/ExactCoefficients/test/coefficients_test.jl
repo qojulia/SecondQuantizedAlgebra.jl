@@ -248,7 +248,7 @@ end
             SymbolicUtils.isconst(e) ? Any[SymbolicUtils.unwrap_const(e)] : Any[]
         for q in (1 / (1 + x), (y - 3x) / (1 + x^2), (1 // 4) * x / (1 + y), (y - 3x / y^4) / (1 + x^4 / y^8))
             for c in (convert(CNum, q), simplify(convert(CNum, q)))
-                expr = c.tail.expr
+                expr = ExactCoefficients.to_symbolic(c)
                 @test SymbolicUtils.symtype(expr) <: Real
                 @test all(v -> v isa Union{Integer, Rational}, constants(expr))
                 @test isequal(imag(to_num(c)), 0)

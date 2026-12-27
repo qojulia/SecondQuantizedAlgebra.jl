@@ -437,3 +437,42 @@ function hash_terms(terms::Vector{<:Monomial}, h::UInt)
     end
     return h
 end
+
+@inline real_less(a::Float64, b::Float64) = isless(a, b)
+@inline real_less(a::Rational, b::Float64) = isless(a, b)
+@inline real_less(a::Float64, b::Rational) = isless(a, b)
+@inline real_less(a::Rational, b::Rational) = isless(a, b)
+
+@inline real_eq(a::Float64, b::Float64) = isequal(a, b)
+@inline real_eq(a::Rational, b::Float64) = isequal(a, b)
+@inline real_eq(a::Float64, b::Rational) = isequal(a, b)
+@inline real_eq(a::Rational, b::Rational) = isequal(a, b)
+
+@inline function scalar_isless(a::ExactComplex, b::ExactComplex)::Bool
+    lhs_re, rhs_re = widemul(a.re, b.den), widemul(b.re, a.den)
+    lhs_re != rhs_re && return lhs_re < rhs_re
+    return widemul(a.im, b.den) < widemul(b.im, a.den)
+end
+
+@inline function scalar_isless(a::CoeffScalar, b::CoeffScalar)::Bool
+    ra, rb = real(a), real(b)
+    real_eq(ra, rb) || return real_less(ra, rb)
+    return real_less(imag(a), imag(b))
+end
+
+function monomial_isless(a::Monomial, b::Monomial)::Bool
+    same_factors(a, b) || return term_less(a, b)
+    return scalar_isless(monomial_scalar(a), monomial_scalar(b))
+end
+
+function poly_isless(a::Poly, b::Poly)::Bool
+    ta, tb = a.terms, b.terms
+    na, nb = length(ta), length(tb)
+    n = min(na, nb)
+    @inbounds for i in 1:n
+        if !same_factors(ta[i], tb[i]) || !scalar_isequal(ta[i], tb[i])
+            return monomial_isless(ta[i], tb[i])
+        end
+    end
+    return na < nb
+end

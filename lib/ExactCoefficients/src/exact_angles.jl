@@ -234,7 +234,7 @@ function denest_gaussian_sqrt(z::ExactScalar)
     exact || return nothing
     re_rad = numeric_radical((d + a) // 2, 1 // 2, RAW_ONE)
     im_rad = numeric_radical((d - a) // 2, 1 // 2, RAW_ONE)
-    (re_rad.tail isa RawSymbolicCoeff || im_rad.tail isa RawSymbolicCoeff) && return nothing
+    (is_raw_coeff(re_rad) || is_raw_coeff(im_rad)) && return nothing
     return b > 0 ? re_rad + CNUM_IM * im_rad : re_rad - CNUM_IM * im_rad
 end
 
@@ -279,7 +279,7 @@ function denest_quadratic_sqrt(p::Poly)
     exact || return nothing
     u = numeric_radical((a + d) // 2, 1 // 2, RAW_ONE)
     v = numeric_radical((a - d) // 2, 1 // 2, RAW_ONE)
-    (u.tail isa RawSymbolicCoeff || v.tail isa RawSymbolicCoeff) && return nothing
+    (is_raw_coeff(u) || is_raw_coeff(v)) && return nothing
     return b > 0 ? u + v : u - v
 end
 

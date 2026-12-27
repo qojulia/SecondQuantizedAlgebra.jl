@@ -57,9 +57,17 @@ function map_factors(f::F, terms::Vector{<:Monomial}) where {F}
 end
 
 function exponential_form(c::Coeff)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Native && return c
     tail isa Poly && return map_factors(exponential_factor, tail.terms)
+    if tail isa RatFunc
+        num = map_factors(exponential_factor, tail.num.terms)
+        den = CNUM_ONE
+        for (f, e) in tail.den
+            den = den * pow_cnum_integer(map_factors(exponential_factor, f.terms), e)
+        end
+        return num / den
+    end
     return exponential_tree(tail.expr)
 end
 
@@ -81,14 +89,22 @@ const TRIGONOMETRIC_REWRITER = SymbolicUtils.Rewriters.PassThrough(
 )
 
 function trigonometric_form(c::Coeff)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Native && return c
     if tail isa RawSymbolicCoeff
         expanded = SymbolicUtils.expand(TRIGONOMETRIC_REWRITER(tail.expr))
         return raw_leaf(simplify_raw(expanded))
+    elseif tail isa RatFunc
+        num = map_factors(trigonometric_factor, tail.num.terms)
+        den = CNUM_ONE
+        for (f, e) in tail.den
+            den = den * pow_cnum_integer(map_factors(trigonometric_factor, f.terms), e)
+        end
+        return num / den
     end
     result = map_factors(trigonometric_factor, tail.terms)
-    return result.tail isa RawSymbolicCoeff ? raw_leaf(normalize_phase(result.tail.expr)) : result
+    rt = coeff_tail(result)
+    return rt isa RawSymbolicCoeff ? raw_leaf(normalize_phase(rt.expr)) : result
 end
 
 """
@@ -267,11 +283,22 @@ See also [`exponential_form`](@ref), [`expim`](@ref).
 """
 function phase_terms(c::Coeff)
     normalized = exponential_form(c)
-    tail = normalized.tail
+    tail = coeff_tail(normalized)
     if tail isa Native
         return iszero(normalized) ? PhaseTerm[] : PhaseTerm[constant_phase_term(normalized)]
     elseif tail isa Poly
         return merge_phase_terms!(PhaseTerm[monomial_phase_term(monomial) for monomial in tail.terms])
+    elseif tail isa RatFunc
+        num_terms = merge_phase_terms!(
+            PhaseTerm[monomial_phase_term(monomial) for monomial in tail.num.terms],
+        )
+        out = Vector{PhaseTerm}(undef, length(num_terms))
+        @inbounds for i in eachindex(num_terms)
+            pt = num_terms[i]
+            amp = ratfunc_build(coeff_as_poly(pt.amplitude), copy(tail.den))
+            out[i] = PhaseTerm(amp, pt.phase)
+        end
+        return out
     end
     return merge_phase_terms!(raw_phase_terms(tail.expr))
 end

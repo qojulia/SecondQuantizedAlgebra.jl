@@ -73,8 +73,10 @@ Base.:+(a::RationalForm, b::RationalForm) = rational_form_add(a, b, RATIONAL_INN
 Base.:/(a::RationalForm, b::RationalForm) = a * inv(b)
 
 function rational_form(c::Coeff)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa RawSymbolicCoeff && return rational_form(tail.expr)
+    tail isa RatFunc &&
+        return checked_rational_form(poly_coeff(tail.num), poly_coeff(den_product_poly(tail.den)))
     return RationalForm(c, CNUM_ONE)
 end
 
@@ -89,7 +91,7 @@ Whether `a + b` is identically zero: two raw expressions that are structural neg
 other, or two coefficients whose rational forms cancel within the term budget.
 """
 function sum_is_zero(a::Coeff, b::Coeff)
-    ta, tb = a.tail, b.tail
+    ta, tb = coeff_tail(a), coeff_tail(b)
     if ta isa RawSymbolicCoeff && tb isa RawSymbolicCoeff && ta.known_real == tb.known_real
         (raw_is_negative_of(ta.expr, tb.expr) || raw_is_negative_of(tb.expr, ta.expr)) &&
             return true

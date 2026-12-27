@@ -1,8 +1,8 @@
 module ExactCoefficientsLatexifyExt
 
-using ExactCoefficients: Coeff, GaussianRational, Poly, expim,
+using ExactCoefficients: Coeff, GaussianRational, Poly, RatFunc, coeff_tail, expim,
     has_complex_atom, is_call_of, is_native, iszero_num, native_scalar, poly_to_raw,
-    realimag, split_phase_sign
+    ratfunc_has_complex_atom, ratfunc_to_raw, realimag, split_phase_sign
 using LaTeXStrings: LaTeXString
 using Latexify: Latexify, @latexrecipe, latexify
 using SymbolicUtils: SymbolicUtils
@@ -22,8 +22,10 @@ end
 
 @latexrecipe function f(c::Coeff)
     is_native(c) && return Expr(:latexifymerge, latex_native_coeff(native_scalar(c)))
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Poly && has_complex_atom(tail) && return Expr(:latexifymerge, poly_to_raw(tail))
+    tail isa RatFunc && ratfunc_has_complex_atom(tail) &&
+        return Expr(:latexifymerge, ratfunc_to_raw(tail))
     re, im = realimag(c)
     iszero_num(im) && return Expr(:latexifymerge, SymbolicUtils.unwrap(re))
     return Expr(:latexifymerge, Complex(re, im))

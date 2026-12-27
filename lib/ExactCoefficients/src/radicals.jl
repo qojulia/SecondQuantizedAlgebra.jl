@@ -234,7 +234,7 @@ end
 
 function negative_radical(value::Rational{BigInt}, r::Rational{Int}, x, real_root::Bool)
     magnitude = numeric_radical(-value, r, x)
-    if magnitude.tail isa RawSymbolicCoeff
+    if is_raw_coeff(magnitude)
         real_root && return raw_coeff(x, true)
         return native(ComplexF64(Float64(value))^r)
     end

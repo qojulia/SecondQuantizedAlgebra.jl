@@ -33,5 +33,10 @@
         _ = build(acc)
         _ = sum(Coeff[p, c1, c2])
         _ = SymbolicUtils.substitute(p, compile_rules(g => 2))
+        rf1 = inv(c1 + c2)
+        rf2 = inv(c1 - c2)
+        _ = rf1 + rf2
+        _ = rf1 * rf2
+        _ = partial_fractions(rf1 * rf2, g)
     end
 end

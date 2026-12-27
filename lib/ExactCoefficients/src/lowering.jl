@@ -146,8 +146,9 @@ function terms_to_raw(terms::Vector{Monomial{E}}) where {E}
 end
 
 @inline function raw_tail(c::Coeff)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Poly && return poly_to_raw(tail)
+    tail isa RatFunc && return ratfunc_to_raw(tail)
     tail isa RawSymbolicCoeff && return tail.expr
     return with_raw_number(SymbolicUtils.Const{SymbolicUtils.SymReal}, native_scalar(c))
 end
@@ -210,17 +211,18 @@ function raw_realimag(x::RawExpression)
 end
 
 function raw_parts(c::Coeff)
-    expr = normalize_phase(c.tail.expr)
+    expr = normalize_phase((coeff_tail(c)::RawSymbolicCoeff).expr)
     return cnum_is_real(c) ? (expr, RAW_ZERO) : raw_realimag(expr)
 end
 
 function coefficient_part(c::Coeff, imaginary::Bool)
-    t = c.tail
+    t = coeff_tail(c)
     if t isa Native
         z = native_scalar(c)
         return num_from_scalar(imaginary ? imag(z) : real(z))
     end
     t isa Poly && return poly_part(t, imaginary)
+    t isa RatFunc && return ratfunc_part(t, imaginary)
     return Num(normalize_phase(raw_parts(c)[imaginary ? 2 : 1]))
 end
 Base.real(c::Coeff) = coefficient_part(c, false)
@@ -258,9 +260,10 @@ true
 See also [`Coeff`](@ref).
 """
 function to_num(c::Coeff)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return Complex(num_from_scalar(real(native_scalar(c))), num_from_scalar(imag(native_scalar(c))))
     t isa Poly && return poly_to_num(t)
+    t isa RatFunc && return ratfunc_to_num(t)
     re, im = raw_parts(c)
     return Complex(Num(normalize_phase(re)), Num(normalize_phase(im)))
 end
@@ -284,6 +287,23 @@ const COMPLEX_SLOT_REWRITER = SymbolicUtils.Rewriters.PassThrough(
 
 function Symbolics.derivative(c::Coeff, var; simplify = false, kwargs...)
     is_native(c) && return CNUM_ZERO
+    t = coeff_tail(c)
+    if t isa RatFunc
+        dn = Symbolics.derivative(poly_coeff(t.num), var; simplify, kwargs...)
+        acc = if iszero(dn)
+            CNUM_ZERO
+        elseif dn.tail isa Native || dn.tail isa Poly
+            ratfunc_build(coeff_as_poly(dn), copy(t.den))
+        else
+            dn / poly_coeff(den_product_poly(t.den))
+        end
+        for (f, e) in t.den
+            df = Symbolics.derivative(poly_coeff(f), var; simplify, kwargs...)
+            iszero(df) && continue
+            acc = acc - (to_cnum(e) * c * df) / poly_coeff(f)
+        end
+        return acc
+    end
     input = raw_rule(c)
     differentiated = Symbolics.expand_derivatives(
         Symbolics.Differential(var)(input), simplify; kwargs...,

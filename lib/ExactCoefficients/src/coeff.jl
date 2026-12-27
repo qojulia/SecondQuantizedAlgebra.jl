@@ -41,9 +41,18 @@ true
 
 See also [`to_num`](@ref), [`expim`](@ref).
 """
+struct RatFunc
+    num::Poly
+    den::Vector{Pair{Poly, Int}}
+end
+
+struct NonPoly
+    val::Union{RatFunc, RawSymbolicCoeff}
+end
+
 struct Coeff
     slot::NativeSlot
-    tail::Union{Native, Poly, RawSymbolicCoeff}
+    tail::Union{Native, Poly, NonPoly}
 end
 
 const Coefficient = Union{Number, SymbolicUtils.BasicSymbolic, Coeff}
@@ -67,9 +76,14 @@ const EXACT_NEG1 = ExactComplex(-1, 0)
 @inline native_scalar(c::Coeff) = native_scalar(c.slot)
 const ZERO_SLOT = NativeSlot(zero(ExactComplex))
 @inline poly_coeff(p::Poly) = Coeff(ZERO_SLOT, p)
-@inline symbolic_coeff(x::RawExpression, known_real::Bool) = Coeff(ZERO_SLOT, RawSymbolicCoeff(x, known_real))
+@inline ratfunc_coeff(r::RatFunc) = Coeff(ZERO_SLOT, NonPoly(r))
+@inline symbolic_coeff(x::RawExpression, known_real::Bool) =
+    Coeff(ZERO_SLOT, NonPoly(RawSymbolicCoeff(x, known_real)))
+@inline coeff_tail(c::Coeff) = (t = c.tail; t isa NonPoly ? t.val : t)
 @inline is_native(c::Coeff) = c.tail isa Native
 @inline is_poly(c::Coeff) = c.tail isa Poly
+@inline is_ratfunc(c::Coeff)::Bool = (t = c.tail; t isa NonPoly && t.val isa RatFunc)
+@inline is_raw_coeff(c::Coeff)::Bool = (t = c.tail; t isa NonPoly && t.val isa RawSymbolicCoeff)
 
 const CNUM_ZERO = native(zero(ExactComplex))
 const CNUM_ONE = native(EXACT_ONE)
@@ -120,9 +134,10 @@ function to_cnum(x::Complex{Num})
 end
 
 function mul_by_im(c::Coeff)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Native && return mul_native(native_scalar(c), EXACT_IM)
     tail isa Poly && return tiered(poly_scale, tail, EXACT_IM)
+    tail isa RatFunc && return ratfunc_scale_native(tail, CNUM_IM)
     return raw_coeff(im * tail.expr, false)
 end
 
@@ -172,7 +187,7 @@ Coeff(x::Number) = to_cnum(x)
 @inline is_constant_poly(p::Poly) = length(p.terms) == 1 && isempty(p.terms[1].syms)
 
 function Base.isequal(a::Coeff, b::Coeff)
-    ta, tb = a.tail, b.tail
+    ta, tb = coeff_tail(a), coeff_tail(b)
     if ta isa Native
         tb isa Native && return isequal(native_scalar(a), native_scalar(b))
         tb isa Poly && is_constant_poly(tb) &&
@@ -183,6 +198,8 @@ function Base.isequal(a::Coeff, b::Coeff)
         tb isa Native && is_constant_poly(ta) &&
             return isequal(monomial_scalar(ta.terms[1]), native_scalar(b))
         return false
+    elseif ta isa RatFunc
+        return tb isa RatFunc && isequal(ta, tb)
     else
         return tb isa RawSymbolicCoeff && ta.known_real == tb.known_real &&
             isequal(ta.expr, tb.expr)
@@ -190,11 +207,13 @@ function Base.isequal(a::Coeff, b::Coeff)
 end
 Base.:(==)(a::Coeff, b::Coeff) = isequal(a, b)
 function Base.hash(c::Coeff, h::UInt)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return hash(native_scalar(c), hash(:CoeffNative, h))
     if t isa Poly
         is_constant_poly(t) && return hash(monomial_scalar(t.terms[1]), hash(:CoeffNative, h))
         return hash(t, hash(:CoeffSym, h))
+    elseif t isa RatFunc
+        return hash(t, hash(:CoeffRatFunc, h))
     end
     return hash(t.known_real, hash(t.expr, hash(:CoeffRaw, h)))
 end
@@ -235,13 +254,17 @@ end
     poly_scale(terms, inv(as_tier(E, z)))
 
 function Base.inv(c::Coeff)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Native && return native_div(EXACT_ONE, native_scalar(c))
     if tail isa Poly
         length(tail.terms) == 1 && return tiered(inverse_terms, tail)
         rat = try_rationalize_radical(tail)
         rat !== nothing && return rat
+        rf = ratfunc_div_poly(CNUM_ONE, tail)
+        rf !== nothing && return rf
         return CNUM_ONE / c
+    elseif tail isa RatFunc
+        return ratfunc_inv(tail)
     end
     return raw_leaf(normalize_phase(inv(tail.expr)), tail.known_real)
 end
@@ -249,20 +272,27 @@ end
 Base.:-(a::Coeff, b::Coeff) = a + (-b)
 function Base.:/(a::Coeff, b::Coeff)
     (is_native(a) && is_native(b)) && return native_div(native_scalar(a), native_scalar(b))
-    ta, tb = a.tail, b.tail
-    tb isa Native && ta isa Poly && return tiered(divided_terms, ta, native_scalar(b))
-    if tb isa Poly
+    ta, tb = coeff_tail(a), coeff_tail(b)
+    if tb isa Native
+        ta isa Poly && return tiered(divided_terms, ta, native_scalar(b))
+        ta isa RatFunc && return ratfunc_scale_native(ta, native_div(EXACT_ONE, native_scalar(b)))
+    elseif tb isa Poly
         if length(tb.terms) == 1
             inverse = inv(b)
             inverse_tail = inverse.tail
             inverse_tail isa Poly || return a * inverse
             ta isa Native && return poly_scale_native(inverse_tail, a)
             ta isa Poly && return tiered(poly_mul, ta, inverse_tail)
+            ta isa RatFunc && return ratfunc_mul_poly(ta, inverse_tail)
             any(is_radical_atom, only(inverse_tail.terms).syms) && return a * inverse
         else
             rat = try_rationalize_radical(tb)
             rat !== nothing && return a * rat
+            rf = ratfunc_div_poly(a, tb)
+            rf !== nothing && return rf
         end
+    elseif tb isa RatFunc
+        return ratfunc_div(a, tb)
     end
     return raw_leaf(normalize_phase(raw_binary(/, a, b)), cnum_is_real(a) && cnum_is_real(b))
 end
@@ -329,9 +359,10 @@ function conj_terms(::Type{E}, source::Vector{Monomial{E}}) where {E}
 end
 
 @inline function Base.conj(c::Coeff)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return native(conj(native_scalar(c)))
     t isa Poly && return conj_poly(t)
+    t isa RatFunc && return ratfunc_conj(t)
     return raw_leaf(normalize_phase(raw_conj(t.expr)), t.known_real)
 end
 
@@ -343,8 +374,9 @@ end
 
 @inline function Base.iszero(c::Coeff)
     is_native(c) && return iszero(native_scalar(c))
-    c.tail isa Poly && return false
-    return is_const_zero(c.tail.expr)
+    t = coeff_tail(c)
+    (t isa Poly || t isa RatFunc) && return false
+    return is_const_zero((t::RawSymbolicCoeff).expr)
 end
 
 @noinline wide_native(op::F, a::ExactComplex, b::ExactComplex) where {F} =
@@ -366,13 +398,23 @@ end
 end
 
 @noinline function mul_coeff_slow(a::Coeff, b::Coeff)
-    ta, tb = a.tail, b.tail
+    ta, tb = coeff_tail(a), coeff_tail(b)
     if ta isa Poly && tb isa Poly
         return tiered(poly_mul, ta, tb)
     elseif ta isa Poly && tb isa Native
         return poly_scale_native(ta, b)
     elseif tb isa Poly && ta isa Native
         return poly_scale_native(tb, a)
+    elseif ta isa RatFunc && tb isa RatFunc
+        return ratfunc_mul(ta, tb)
+    elseif ta isa RatFunc && tb isa Poly
+        return ratfunc_mul_poly(ta, tb)
+    elseif tb isa RatFunc && ta isa Poly
+        return ratfunc_mul_poly(tb, ta)
+    elseif ta isa RatFunc && tb isa Native
+        return ratfunc_scale_native(ta, b)
+    elseif tb isa RatFunc && ta isa Native
+        return ratfunc_scale_native(tb, a)
     end
     raw = if is_native(a) || is_native(b)
         raw_binary(*, a, b)
@@ -382,15 +424,16 @@ end
     return raw_leaf(normalize_phase(raw), cnum_is_real(a) && cnum_is_real(b))
 end
 
-@inline is_polynomial_coeff(c::Coeff) = !(c.tail isa RawSymbolicCoeff)
+@inline is_polynomial_coeff(c::Coeff) = c.tail isa Native || c.tail isa Poly
 
 @inline negated_terms(terms::Vector{Monomial{E}}) where {E} =
     Monomial{E}[with_scalar(m, normalize_scalar(-monomial_scalar(m))) for m in terms]
 
 @inline function Base.:-(a::Coeff)
-    t = a.tail
+    t = coeff_tail(a)
     t isa Native && return native(-native_scalar(a))
     t isa Poly && return poly_coeff(Poly(negated_terms(t.terms)))
+    t isa RatFunc && return ratfunc_neg(t)
     return raw_coeff(-t.expr, t.known_real)
 end
 
@@ -402,13 +445,23 @@ end
 end
 
 @noinline function add_coeff_slow(a::Coeff, b::Coeff)
-    ta, tb = a.tail, b.tail
+    ta, tb = coeff_tail(a), coeff_tail(b)
     if ta isa Poly && tb isa Poly
         return tiered(poly_add, ta, tb)
     elseif ta isa Poly && tb isa Native
         return tiered(constant_added_terms, ta, native_scalar(b))
     elseif tb isa Poly && ta isa Native
         return tiered(constant_added_terms, tb, native_scalar(a))
+    elseif ta isa RatFunc && tb isa RatFunc
+        return ratfunc_add(ta, tb)
+    elseif ta isa RatFunc && tb isa Poly
+        return ratfunc_add_poly(ta, tb)
+    elseif tb isa RatFunc && ta isa Poly
+        return ratfunc_add_poly(tb, ta)
+    elseif ta isa RatFunc && tb isa Native
+        return ratfunc_add_native(ta, b)
+    elseif tb isa RatFunc && ta isa Native
+        return ratfunc_add_native(tb, a)
     end
     sum_is_zero(a, b) && return CNUM_ZERO
     raw = raw_binary(+, a, b)
@@ -466,6 +519,10 @@ end
 end
 
 function pow_cnum_integer(base::Coeff, n::Int)
+    tb = coeff_tail(base)
+    if tb isa RatFunc && n != typemin(Int)
+        return ratfunc_pow(tb, n)
+    end
     n >= 0 && return pow_cnum_nonnegative(base, n)
     n == typemin(Int) &&
         return CNUM_ONE / (pow_cnum_nonnegative(base, typemax(Int)) * base)
@@ -494,9 +551,10 @@ end
     t.known_real || SymbolicUtils.symtype(t.expr) <: Real
 
 @inline function cnum_is_real(c::Coeff)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return iszero(imag(native_scalar(c)))
     t isa Poly && return poly_is_real(t)
+    t isa RatFunc && return ratfunc_is_real(t)
     return raw_is_real(t)
 end
 
@@ -579,9 +637,17 @@ end
     return any(argument -> raw_depends_on(argument, variable), SymbolicUtils.arguments(x))
 end
 
+function poly_depends_on(p::Poly, variable)::Bool
+    return any(m -> any(s -> raw_depends_on(s, variable), m.syms), p.terms)
+end
+
 function coefficient_depends_on(c::Coeff, variable)
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa Native && return false
-    tail isa Poly && return any(m -> any(s -> raw_depends_on(s, variable), m.syms), tail.terms)
+    tail isa Poly && return poly_depends_on(tail, variable)
+    if tail isa RatFunc
+        poly_depends_on(tail.num, variable) && return true
+        return any(p -> poly_depends_on(p.first, variable), tail.den)
+    end
     return raw_depends_on(tail.expr, variable)
 end

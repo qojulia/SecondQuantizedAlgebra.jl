@@ -43,7 +43,7 @@ function monomial_rational_power(m::Monomial, r::Rational{Int})::Coeff
     else
         numeric_radical(Rational{BigInt}(value), r, fb)
     end
-    magnitude.tail isa RawSymbolicCoeff && return raw_leaf(fb)
+    is_raw_coeff(magnitude) && return raw_leaf(fb)
     isempty(m.syms) && return magnitude
     # Distributing a fractional power is sound over positive prime radical atoms and at
     # most one bare unit-exponent symbolic factor (matching recognize.jl:145-160).
@@ -61,7 +61,7 @@ function Base.:^(base::Coeff, e::Rational)::Coeff
     r = Rational{Int}(e)
     isone(denominator(r)) && return pow_cnum_integer(base, Int(numerator(r)))
     iszero(base) && return r > 0 ? CNUM_ZERO : throw(DivideError())
-    t = base.tail
+    t = coeff_tail(base)
     if t isa Native
         z = native_scalar(base)
         z isa ComplexF64 && return native(z^Float64(r))
@@ -102,50 +102,12 @@ Base.sqrt(c::Coeff)::Coeff = c^(1 // 2)
 #  Deterministic Total Ordering (`Base.isless`)
 #########################
 
-@inline real_less(a::Float64, b::Float64) = isless(a, b)
-@inline real_less(a::Rational, b::Float64) = isless(a, b)
-@inline real_less(a::Float64, b::Rational) = isless(a, b)
-@inline real_less(a::Rational, b::Rational) = isless(a, b)
-
-@inline real_eq(a::Float64, b::Float64) = isequal(a, b)
-@inline real_eq(a::Rational, b::Float64) = isequal(a, b)
-@inline real_eq(a::Float64, b::Rational) = isequal(a, b)
-@inline real_eq(a::Rational, b::Rational) = isequal(a, b)
-
-@inline function scalar_isless(a::ExactComplex, b::ExactComplex)::Bool
-    lhs_re, rhs_re = widemul(a.re, b.den), widemul(b.re, a.den)
-    lhs_re != rhs_re && return lhs_re < rhs_re
-    return widemul(a.im, b.den) < widemul(b.im, a.den)
-end
-
-@inline function scalar_isless(a::CoeffScalar, b::CoeffScalar)::Bool
-    ra, rb = real(a), real(b)
-    real_eq(ra, rb) || return real_less(ra, rb)
-    return real_less(imag(a), imag(b))
-end
-
-function monomial_isless(a::Monomial, b::Monomial)::Bool
-    same_factors(a, b) || return term_less(a, b)
-    return scalar_isless(monomial_scalar(a), monomial_scalar(b))
-end
-
-function poly_isless(a::Poly, b::Poly)::Bool
-    ta, tb = a.terms, b.terms
-    na, nb = length(ta), length(tb)
-    n = min(na, nb)
-    @inbounds for i in 1:n
-        if !same_factors(ta[i], tb[i]) || !scalar_isequal(ta[i], tb[i])
-            return monomial_isless(ta[i], tb[i])
-        end
-    end
-    return na < nb
-end
-
 @inline function coeff_order_rank(c::Coeff)::Int
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return 0
     t isa Poly && return is_constant_poly(t) ? 0 : 1
-    return 2
+    t isa RatFunc && return 2
+    return 3
 end
 
 @inline function constant_coeff_scalar(c::Coeff)::CoeffScalar
@@ -161,8 +123,10 @@ function Base.isless(a::Coeff, b::Coeff)::Bool
         return scalar_isless(constant_coeff_scalar(a), constant_coeff_scalar(b))
     elseif ra == 1
         return poly_isless(a.tail::Poly, b.tail::Poly)
+    elseif ra == 2
+        return ratfunc_isless(coeff_tail(a)::RatFunc, coeff_tail(b)::RatFunc)
     end
-    ta, tb = a.tail::RawSymbolicCoeff, b.tail::RawSymbolicCoeff
+    ta, tb = coeff_tail(a)::RawSymbolicCoeff, coeff_tail(b)::RawSymbolicCoeff
     isequal(ta.expr, tb.expr) && return ta.known_real < tb.known_real
     return atom_less(ta.expr, tb.expr)
 end
@@ -402,17 +366,31 @@ function eval_poly_value(
     return acc
 end
 
+function eval_ratfunc_value(
+        ::Type{T}, r::RatFunc, env::Union{Nothing, AbstractDict},
+    )::T where {T <: Number}
+    num = eval_poly_value(T, r.num.terms, env)
+    den = one(T)
+    for (f, e) in r.den
+        v = eval_poly_value(T, f.terms, env)
+        den *= e == 1 ? v : v^e
+    end
+    return num / den
+end
+
 function scalar_value(::Type{T}, c::Coeff)::T where {T <: Number}
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return scalar_to_target(T, native_scalar(c))
     t isa Poly && return eval_poly_value(T, t.terms, nothing)
+    t isa RatFunc && return eval_ratfunc_value(T, t, nothing)
     return eval_raw(T, (t::RawSymbolicCoeff).expr, nothing)
 end
 
 function scalar_value(::Type{T}, c::Coeff, env::AbstractDict)::T where {T <: Number}
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return scalar_to_target(T, native_scalar(c))
     t isa Poly && return eval_poly_value(T, t.terms, env)
+    t isa RatFunc && return eval_ratfunc_value(T, t, env)
     return eval_raw(T, (t::RawSymbolicCoeff).expr, env)
 end
 
@@ -443,16 +421,26 @@ end
 
 Return the unique non-radical symbolic variable atoms occurring in `c`.
 """
+function collect_poly_vars!(out::Vector{RawExpression}, p::Poly)
+    for m in p.terms
+        for s in m.syms
+            is_radical_atom(s) && continue
+            any(x -> x === s, out) || push!(out, s)
+        end
+    end
+    return out
+end
+
 function variables(c::Coeff)::Vector{RawExpression}
-    t = c.tail
+    t = coeff_tail(c)
     out = RawExpression[]
     t isa Native && return out
     if t isa Poly
-        for m in t.terms
-            for s in m.syms
-                is_radical_atom(s) && continue
-                any(x -> x === s, out) || push!(out, s)
-            end
+        return collect_poly_vars!(out, t)
+    elseif t isa RatFunc
+        collect_poly_vars!(out, t.num)
+        for (f, _) in t.den
+            collect_poly_vars!(out, f)
         end
         return out
     end
@@ -524,13 +512,20 @@ end
 Return the highest exact rational power of `var` appearing in polynomial `Coeff` `c`
 (useful for large-`N` power counting and perturbation order extraction).
 """
+function den_depends_on_atom(den::DenFactors, atom::RawExpression)::Bool
+    return any(p -> poly_depends_on(p.first, atom), den)
+end
+
 function max_exponent(c::Coeff, var)::Rational{Int}
     iszero(c) && throw(ArgumentError("max_exponent is undefined for zero Coeff"))
     atom = unwrap_var_atom(var)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return 0 // 1
     t isa Poly && return poly_extremal_exponent(t.terms, atom, true)
-    return throw(ArgumentError("max_exponent requires a polynomial Coeff, got `$c`"))
+    if t isa RatFunc && !den_depends_on_atom(t.den, atom)
+        return poly_extremal_exponent(t.num.terms, atom, true)
+    end
+    return throw(ArgumentError("max_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
 end
 
 """
@@ -541,10 +536,13 @@ Return the lowest exact rational power of `var` appearing in polynomial `Coeff` 
 function min_exponent(c::Coeff, var)::Rational{Int}
     iszero(c) && throw(ArgumentError("min_exponent is undefined for zero Coeff"))
     atom = unwrap_var_atom(var)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return 0 // 1
     t isa Poly && return poly_extremal_exponent(t.terms, atom, false)
-    return throw(ArgumentError("min_exponent requires a polynomial Coeff, got `$c`"))
+    if t isa RatFunc && !den_depends_on_atom(t.den, atom)
+        return poly_extremal_exponent(t.num.terms, atom, false)
+    end
+    return throw(ArgumentError("min_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
 end
 
 function truncate_poly_terms(
@@ -579,15 +577,19 @@ function truncate_exponent(
     atom = unwrap_var_atom(var)
     min_r = min === nothing ? nothing : Rational{Int}(min)
     max_r = max === nothing ? nothing : Rational{Int}(max)
-    t = c.tail
+    t = coeff_tail(c)
     if t isa Native
         min_r !== nothing && (0 // 1) < min_r && return CNUM_ZERO
         max_r !== nothing && (0 // 1) > max_r && return CNUM_ZERO
         return c
     elseif t isa Poly
         return truncate_poly_terms(t.terms, atom, min_r, max_r)
+    elseif t isa RatFunc && !den_depends_on_atom(t.den, atom)
+        kept = truncate_poly_terms(t.num.terms, atom, min_r, max_r)
+        iszero(kept) && return CNUM_ZERO
+        return ratfunc_build(coeff_as_poly(kept), copy(t.den))
     end
-    return throw(ArgumentError("truncate_exponent requires a polynomial Coeff, got `$c`"))
+    return throw(ArgumentError("truncate_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
 end
 
 function parse_monomial_pattern(mono)::Tuple{Vector{RawExpression}, Vector{Rational{Int}}}
@@ -688,13 +690,17 @@ function sector(c::Coeff, mono; vars = nothing)::Coeff
     iszero(c) && return CNUM_ZERO
     pat_syms, pat_exps = parse_monomial_pattern(mono)
     check_vars = resolve_check_vars(pat_syms, vars)
-    t = c.tail
+    t = coeff_tail(c)
     if t isa Native
         return isempty(pat_syms) ? c : CNUM_ZERO
     elseif t isa Poly
         return extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, false)
+    elseif t isa RatFunc && !any(v -> den_depends_on_atom(t.den, v), check_vars)
+        kept = extract_poly_sector(t.num.terms, pat_syms, pat_exps, check_vars, false)
+        iszero(kept) && return CNUM_ZERO
+        return ratfunc_build(coeff_as_poly(kept), copy(t.den))
     end
-    return throw(ArgumentError("sector requires a polynomial Coeff, got `$c`"))
+    return throw(ArgumentError("sector requires a polynomial Coeff (or a RatFunc whose denominator is independent of the matched variables), got `$c`"))
 end
 
 """
@@ -707,13 +713,17 @@ function coeff(c::Coeff, mono; vars = nothing)::Coeff
     iszero(c) && return CNUM_ZERO
     pat_syms, pat_exps = parse_monomial_pattern(mono)
     check_vars = resolve_check_vars(pat_syms, vars)
-    t = c.tail
+    t = coeff_tail(c)
     if t isa Native
         return isempty(pat_syms) ? c : CNUM_ZERO
     elseif t isa Poly
         return extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, true)
+    elseif t isa RatFunc && !any(v -> den_depends_on_atom(t.den, v), check_vars)
+        kept = extract_poly_sector(t.num.terms, pat_syms, pat_exps, check_vars, true)
+        iszero(kept) && return CNUM_ZERO
+        return ratfunc_build(coeff_as_poly(kept), copy(t.den))
     end
-    return throw(ArgumentError("coeff requires a polynomial Coeff, got `$c`"))
+    return throw(ArgumentError("coeff requires a polynomial Coeff (or a RatFunc whose denominator is independent of the matched variables), got `$c`"))
 end
 
 function SymbolicUtils.substitute(c::Coeff, rules::Pair...)

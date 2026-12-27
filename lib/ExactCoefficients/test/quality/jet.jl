@@ -1,9 +1,10 @@
 using ExactCoefficients: ExactCoefficients, Coeff, CoeffAccumulator, accumulate!, build,
-    compile_rules, expim, expim_pi, exponential_form, has_float, imag_part, is_exact,
-    is_negative_real, is_polynomial, monomial_content, monomial_magnitude, monomials,
-    phase_terms, real_part, reduce_relations, scalar_value, to_cnum, to_num, to_symbolic,
-    trigonometric_form, try_int, try_rational_sqrt, unit_scalar_content, variables,
-    poly_terms, max_exponent, min_exponent, truncate_exponent, sector, coeff
+    compile_rules, denominator_factors, expim, expim_pi, exponential_form, has_float,
+    imag_part, is_exact, is_negative_real, is_polynomial, is_ratfunc, monomial_content,
+    monomial_magnitude, monomials, partial_fractions, phase_terms, real_part,
+    reduce_relations, scalar_value, to_cnum, to_num, to_symbolic, trigonometric_form,
+    try_int, try_rational_sqrt, unit_scalar_content, variables, poly_terms, max_exponent,
+    min_exponent, truncate_exponent, sector, coeff
 using JET: JET
 using LaTeXStrings: LaTeXStrings
 using Latexify: latexify
@@ -108,6 +109,18 @@ end
                         sum(Coeff[c, Coeff(Δ), Coeff(1)]),
                         MA.operate(sum, Coeff[c, Coeff(Δ)]),
                         substitute(c, compile_rules(g => 2)),
+                    ),
+                ),
+                (
+                    "RatFunc & partial_fractions", () -> (
+                        inv(c + Coeff(Δ)),
+                        inv(c + Coeff(Δ)) + inv(c - Coeff(Δ)),
+                        inv(c + Coeff(Δ)) * inv(c - Coeff(Δ)),
+                        (c^2 - Coeff(Δ)^2) / (c - Coeff(Δ)),
+                        conj(inv(c + im * Coeff(Δ))),
+                        is_ratfunc(inv(c + Coeff(Δ))),
+                        denominator_factors(inv(c + Coeff(Δ))),
+                        partial_fractions(inv((c - 1) * (c + 1)), g),
                     ),
                 ),
             ],

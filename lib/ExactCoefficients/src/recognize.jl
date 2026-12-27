@@ -152,7 +152,7 @@ function monomial_power(m::Monomial, r::Rational{Int}, x)
     else
         numeric_radical(Rational{BigInt}(value), r, x)
     end
-    magnitude.tail isa RawSymbolicCoeff && return raw_leaf(x)
+    is_raw_coeff(magnitude) && return raw_leaf(x)
     return magnitude * tiered(monomial_terms, EXACT_ONE, m.syms, Rational{Int}[r])
 end
 

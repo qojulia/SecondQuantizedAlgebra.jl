@@ -219,7 +219,7 @@ end
 function reduce_raw_via_transient(
         c::Coeff, rels::Vector{ParamRelation}, gated::Bool,
     )
-    tail = c.tail
+    tail = coeff_tail(c)
     tail isa RawSymbolicCoeff || return c
     raw = tail.expr
     fwd = Dict{Num, Num}()
@@ -285,7 +285,7 @@ function reduce_all(
         c::Coeff, rels::Vector{ParamRelation}, gated::Bool,
         scratch::Vector{ParamRelation},
     )
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return c
     empty!(scratch)
     append!(scratch, rels)
@@ -293,6 +293,14 @@ function reduce_all(
         has_trig_factor(t.terms) && trig_relations!(scratch, t.terms)
         isempty(scratch) && return c
         return reduce_tail(t, scratch, gated)
+    elseif t isa RatFunc
+        num = reduce_all(poly_coeff(t.num), rels, gated, ParamRelation[])
+        den = CNUM_ONE
+        for (f, e) in t.den
+            rf = reduce_all(poly_coeff(f), rels, gated, ParamRelation[])
+            den = den * pow_cnum_integer(rf, e)
+        end
+        return num / den
     end
     if has_symbolic_trig(t.expr)
         trig_relations!(scratch, collect_trig!(RawExpression[], t.expr))
@@ -312,7 +320,16 @@ contains_division(x) = has_subterm(y -> is_call_of(y, /), x)
 function simplify_prefactor(x::CNum; kwargs...)
     is_native(x) && return x
     is_poly(x) && return reduce_trig(x)
-    tail = x.tail
+    tail = coeff_tail(x)
+    if tail isa RatFunc
+        num = reduce_trig(poly_coeff(tail.num))
+        den = CNUM_ONE
+        for (f, e) in tail.den
+            rf = reduce_trig(poly_coeff(f))
+            den = den * pow_cnum_integer(rf, e)
+        end
+        return num / den
+    end
     if !contains_phase(tail.expr) && !contains_division(tail.expr)
         re, im = raw_realimag(tail.expr)
         return cnum(

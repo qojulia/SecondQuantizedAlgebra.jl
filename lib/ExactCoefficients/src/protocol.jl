@@ -24,9 +24,10 @@ Base.isreal(c::Coeff) = cnum_is_real(c)
 
 Base.isfinite(::GaussianRational) = true
 function Base.isfinite(c::Coeff)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return isfinite(native_scalar(c))
     t isa Poly && return all(m -> isfinite(monomial_scalar(m)), t.terms)
+    t isa RatFunc && return all(m -> isfinite(monomial_scalar(m)), t.num.terms)
     return !has_subterm(is_nonfinite_const, t.expr)
 end
 
@@ -92,9 +93,10 @@ Lower `c` to a single `SymbolicUtils.BasicSymbolic{SymReal}` expression without 
 complex atoms into separate real and imaginary slots.
 """
 function to_symbolic(c::Coeff)::RawExpression
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return raw_tail(c)
     t isa Poly && return poly_to_raw(t)
+    t isa RatFunc && return ratfunc_to_raw(t)
     return t.expr
 end
 
@@ -191,16 +193,50 @@ function print_complex_num(io::IO, c::Complex{Num})
     return
 end
 
-function Base.show(io::IO, c::Coeff)
-    t = c.tail
-    if t isa Native
-        print_native_coeff(io, native_scalar(c))
-    elseif t isa RawSymbolicCoeff
-        print(io, t.expr)
-    elseif has_complex_atom(t)
+function print_poly_coeff(io::IO, t::Poly)
+    if has_complex_atom(t)
         print(io, poly_to_raw(t))
     else
         print_complex_num(io, poly_to_num(t))
+    end
+    return
+end
+
+function print_ratfunc(io::IO, r::RatFunc)
+    num_c = from_poly(r.num.terms)
+    num_needs_parens = length(r.num.terms) > 1 ||
+        (is_native(num_c) && !iszero(real(native_scalar(num_c))) && !iszero(imag(native_scalar(num_c))))
+    num_needs_parens && write(io, "(")
+    if is_native(num_c)
+        print_native_coeff(io, native_scalar(num_c))
+    else
+        print_poly_coeff(io, num_c.tail::Poly)
+    end
+    num_needs_parens && write(io, ")")
+    write(io, " / ")
+    multi_den = length(r.den) > 1
+    multi_den && write(io, "(")
+    for (idx, (f, e)) in enumerate(r.den)
+        idx > 1 && write(io, " * ")
+        write(io, "(")
+        print_poly_coeff(io, f)
+        write(io, ")")
+        e > 1 && print(io, "^", e)
+    end
+    multi_den && write(io, ")")
+    return
+end
+
+function Base.show(io::IO, c::Coeff)
+    t = coeff_tail(c)
+    if t isa Native
+        print_native_coeff(io, native_scalar(c))
+    elseif t isa RatFunc
+        print_ratfunc(io, t)
+    elseif t isa RawSymbolicCoeff
+        print(io, t.expr)
+    else
+        print_poly_coeff(io, t)
     end
     return
 end
@@ -212,18 +248,28 @@ Base.show(io::IO, ::MIME"text/plain", c::Coeff) = show(io, c)
 #########################
 
 function Symbolics.expand(c::Coeff; kwargs...)
-    (is_native(c) || is_poly(c) || iszero(c)) && return c
+    (is_native(c) || is_poly(c) || is_ratfunc(c) || iszero(c)) && return c
     return cnum(Symbolics.expand(real(c)), Symbolics.expand(imag(c)))
 end
 
+function collect_get_variables!(vars, p::Poly; kwargs...)
+    for m in p.terms, s in m.syms
+        is_radical_atom(s) && continue
+        is_pi_atom(s) && continue
+        Symbolics.get_variables!(vars, s; kwargs...)
+    end
+    return vars
+end
+
 function Symbolics.get_variables!(vars, c::Coeff; kwargs...)
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return vars
     if t isa Poly
-        for m in t.terms, s in m.syms
-            is_radical_atom(s) && continue
-            is_pi_atom(s) && continue
-            Symbolics.get_variables!(vars, s; kwargs...)
+        return collect_get_variables!(vars, t; kwargs...)
+    elseif t isa RatFunc
+        collect_get_variables!(vars, t.num; kwargs...)
+        for (f, _) in t.den
+            collect_get_variables!(vars, f; kwargs...)
         end
         return vars
     end
@@ -259,7 +305,12 @@ Whether `c` is a polynomial containing a non-real, non-phase symbolic atom (such
 `@variables z::Number`), whose single-tree symbolic form is `to_symbolic(c)` rather than
 split `real(z) + im*imag(z)`.
 """
-@inline has_symbolic_complex(c::Coeff)::Bool = c.tail isa Poly && has_complex_atom(c.tail)
+@inline function has_symbolic_complex(c::Coeff)::Bool
+    t = coeff_tail(c)
+    t isa Poly && return has_complex_atom(t)
+    t isa RatFunc && return ratfunc_has_complex_atom(t)
+    return false
+end
 
 @inline is_float_literal(x) =
     x isa RawExpression && SymbolicUtils.isconst(x) &&
@@ -271,9 +322,10 @@ split `real(z) + im*imag(z)`.
 Whether `c` contains any inexact floating-point scalar or literal constant.
 """
 function has_float(c::Coeff)::Bool
-    t = c.tail
+    t = coeff_tail(c)
     t isa Native && return holds_float(c.slot)
     t isa Poly && return any(m -> holds_float(m.slot), t.terms)
+    t isa RatFunc && return any(m -> holds_float(m.slot), t.num.terms)
     return has_subterm(is_float_literal, t.expr)
 end
 

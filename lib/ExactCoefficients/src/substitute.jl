@@ -48,9 +48,16 @@ end
         end
         return false
     end
-    tail = c.tail
+    tail = coeff_tail(c)
     if tail isa Poly
         for monomial in tail.terms, symbol in monomial.syms
+            has_subterm(check, symbol)
+        end
+    elseif tail isa RatFunc
+        for monomial in tail.num.terms, symbol in monomial.syms
+            has_subterm(check, symbol)
+        end
+        for (f, _) in tail.den, monomial in f.terms, symbol in monomial.syms
             has_subterm(check, symbol)
         end
     elseif tail isa RawSymbolicCoeff
@@ -63,6 +70,16 @@ function substitute_cnum(c::CNum, d::ScalarRules, phase_rules::PhaseRules = nonr
     isempty(d) && return c
     is_native(c) && return c
     validate_phase_substitutions(c, phase_rules)
+    t = coeff_tail(c)
+    if t isa RatFunc
+        new_num = substitute_cnum(poly_coeff(t.num), d, phase_rules)
+        new_den = CNUM_ONE
+        for (f, e) in t.den
+            sf = substitute_cnum(poly_coeff(f), d, phase_rules)
+            new_den = new_den * pow_cnum_integer(sf, e)
+        end
+        return new_num / new_den
+    end
     raw = raw_rule(c)
     new_raw = SymbolicUtils.substitute(raw, d)
     isequal(new_raw, raw) && return c

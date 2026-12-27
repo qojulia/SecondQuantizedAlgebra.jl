@@ -13,6 +13,8 @@ mutable struct CoeffAccumulator
     big_terms::Vector{Monomial{BigExactComplex}}
     index::Dict{MonomialKey, Int}
     is_big::Bool
+    rat_sum::Coeff
+    has_rat::Bool
     raw_sum::Coeff
     has_raw::Bool
 end
@@ -24,7 +26,10 @@ function CoeffAccumulator(hint::Int = 0)
         sizehint!(small, hint)
         sizehint!(idx, hint)
     end
-    return CoeffAccumulator(CNUM_ZERO, small, Monomial{BigExactComplex}[], idx, false, CNUM_ZERO, false)
+    return CoeffAccumulator(
+        CNUM_ZERO, small, Monomial{BigExactComplex}[], idx, false,
+        CNUM_ZERO, false, CNUM_ZERO, false,
+    )
 end
 
 @noinline function promote_accumulator_to_big!(acc::CoeffAccumulator)
@@ -102,7 +107,7 @@ Add `c` (or `c * scale`) into `acc` in place.
 """
 function accumulate!(acc::CoeffAccumulator, c::Coeff)
     iszero(c) && return acc
-    t = c.tail
+    t = coeff_tail(c)
     if t isa Native
         s = acc.native_sum + c
         if s.tail isa Native
@@ -113,6 +118,9 @@ function accumulate!(acc::CoeffAccumulator, c::Coeff)
         end
     elseif t isa Poly
         add_poly_terms!(acc, t.terms)
+    elseif t isa RatFunc
+        acc.rat_sum = acc.has_rat ? acc.rat_sum + c : c
+        acc.has_rat = true
     else
         acc.raw_sum = acc.has_raw ? acc.raw_sum + c : c
         acc.has_raw = true
@@ -154,6 +162,9 @@ function build(acc::CoeffAccumulator)::Coeff
         acc.is_big ? finalize_terms!(acc.big_terms) : finalize_terms!(acc.small_terms)
     else
         acc.native_sum
+    end
+    if acc.has_rat
+        result = iszero(result) ? acc.rat_sum : result + acc.rat_sum
     end
     return acc.has_raw ? result + acc.raw_sum : result
 end
