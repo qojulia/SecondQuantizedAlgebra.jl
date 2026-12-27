@@ -203,17 +203,6 @@ function monomial(
     return Monomial{E}(normalize_scalar(scalar), syms, exps)
 end
 
-"""
-    Poly
-
-A sparse multivariate polynomial over named parameters (a sum of distinct
-[`Monomial`](@ref) terms in canonical order), kept off SymbolicUtils hashconsing
-and lowered to `Complex{Num}` only at the symbolic boundaries (see `poly_to_num`).
-"""
-struct Poly
-    terms::Union{Vector{Monomial{ExactComplex}}, Vector{Monomial{BigExactComplex}}}
-end
-
 @inline fkey(s::SymbolicUtils.BasicSymbolic) = objectid(s)
 
 @inline function same_factors(a::Monomial, b::Monomial)
@@ -416,8 +405,6 @@ poly_add(::Type{E}, p::Vector{Monomial{E}}, q::Vector{Monomial{E}}) where {E} = 
 poly_mul(::Type{E}, p::Vector{Monomial{E}}, q::Vector{Monomial{E}}) where {E} = poly_mul(p, q)
 poly_scale(::Type{E}, p::Vector{Monomial{E}}, z) where {E} = poly_scale(p, as_tier(E, z))
 
-Base.isequal(a::Poly, b::Poly) = terms_isequal(a.terms, b.terms)
-Base.:(==)(a::Poly, b::Poly) = isequal(a, b)
 function terms_isequal(a::Vector{Monomial{A}}, b::Vector{Monomial{B}}) where {A, B}
     length(a) == length(b) || return false
     @inbounds for i in eachindex(a)
@@ -427,7 +414,6 @@ function terms_isequal(a::Vector{Monomial{A}}, b::Vector{Monomial{B}}) where {A,
     return true
 end
 
-Base.hash(p::Poly, h::UInt) = hash(:Poly, hash_terms(p.terms, h))
 function hash_terms(terms::Vector{<:Monomial}, h::UInt)
     @inbounds for t in terms
         h = hash_scalar(t, h)
@@ -463,16 +449,4 @@ end
 function monomial_isless(a::Monomial, b::Monomial)::Bool
     same_factors(a, b) || return term_less(a, b)
     return scalar_isless(monomial_scalar(a), monomial_scalar(b))
-end
-
-function poly_isless(a::Poly, b::Poly)::Bool
-    ta, tb = a.terms, b.terms
-    na, nb = length(ta), length(tb)
-    n = min(na, nb)
-    @inbounds for i in 1:n
-        if !same_factors(ta[i], tb[i]) || !scalar_isequal(ta[i], tb[i])
-            return monomial_isless(ta[i], tb[i])
-        end
-    end
-    return na < nb
 end

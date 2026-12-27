@@ -12,7 +12,7 @@ end
 
 is_complex_atom(s::RawExpression) =
     !(SymbolicUtils.symtype(s) <: Real) && !is_phase(s) && !is_imaginary_unit(s)
-has_complex_atom(p::Poly) = any(m -> any(is_complex_atom, m.syms), p.terms)
+has_complex_atom(p::Poly) = csr_has_complex_atom(p)
 
 function term_to_num(m::Monomial)
     raw = factors_to_raw(m, num_power)
@@ -28,12 +28,13 @@ function term_to_num(m::Monomial)
     return Complex(re, imag_)
 end
 
-poly_to_num(p::Poly) = terms_to_num(p.terms)
+poly_to_num(p::Poly) = terms_to_num(poly_to_terms(p))
 
 function poly_part(p::Poly, imaginary::Bool)
-    result = monomial_part(p.terms[1], imaginary)
-    @inbounds for i in 2:length(p.terms)
-        result += monomial_part(p.terms[i], imaginary)
+    terms = poly_to_terms(p)
+    result = monomial_part(terms[1], imaginary)
+    @inbounds for i in 2:length(terms)
+        result += monomial_part(terms[i], imaginary)
     end
     return result
 end
@@ -134,7 +135,7 @@ end
 raw_sum(terms::Vector{Monomial{E}}, range::AbstractUnitRange{Int}) where {E} =
     reduce(+, (term_to_raw(terms[i]) for i in range))
 
-poly_to_raw(p::Poly) = terms_to_raw(p.terms)
+poly_to_raw(p::Poly) = terms_to_raw(poly_to_terms(p))
 function terms_to_raw(terms::Vector{Monomial{E}}) where {E}
     const_idx = findfirst(t -> isempty(t.syms), terms)
     const_idx === nothing && return raw_sum(terms, eachindex(terms))

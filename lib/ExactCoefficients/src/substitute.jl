@@ -50,14 +50,14 @@ end
     end
     tail = coeff_tail(c)
     if tail isa Poly
-        for monomial in tail.terms, symbol in monomial.syms
+        for symbol in tail.vars
             has_subterm(check, symbol)
         end
     elseif tail isa RatFunc
-        for monomial in tail.num.terms, symbol in monomial.syms
+        for symbol in tail.num.vars
             has_subterm(check, symbol)
         end
-        for (f, _) in tail.den, monomial in f.terms, symbol in monomial.syms
+        for (f, _) in tail.den, symbol in f.vars
             has_subterm(check, symbol)
         end
     elseif tail isa RawSymbolicCoeff

@@ -131,8 +131,8 @@ end
     real_root && return raw_leaf(x)
     base = to_cnum(basearg)
     is_native(base) && return native(to_float_scalar(native_scalar(base))^r)
-    if base.tail isa Poly && length(base.tail.terms) == 1
-        return monomial_power(only(base.tail.terms), r, x)
+    if base.tail isa Poly && poly_nterms(base.tail) == 1
+        return monomial_power(poly_term(base.tail, 1), r, x)
     end
     return raw_leaf(x)
 end
@@ -274,7 +274,7 @@ end
         t = ca.tail
         if t isa Native
             znative = znative * ca
-        elseif t isa Poly && length(t.terms) == 1
+        elseif t isa Poly && poly_nterms(t) == 1
             push!(monomials, t)
         else
             other = mul_coeff_slow(other, ca)

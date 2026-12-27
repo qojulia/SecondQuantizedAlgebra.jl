@@ -114,10 +114,10 @@ function accumulate!(acc::CoeffAccumulator, c::Coeff)
             acc.native_sum = s
         else
             acc.native_sum = CNUM_ZERO
-            add_poly_terms!(acc, (s.tail::Poly).terms)
+            add_poly_terms!(acc, poly_to_terms(s.tail::Poly))
         end
     elseif t isa Poly
-        add_poly_terms!(acc, t.terms)
+        add_poly_terms!(acc, poly_to_terms(t))
     elseif t isa RatFunc
         acc.rat_sum = acc.has_rat ? acc.rat_sum + c : c
         acc.has_rat = true

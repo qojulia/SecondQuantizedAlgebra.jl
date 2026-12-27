@@ -344,7 +344,7 @@ end
         big_scale = to_cnum(2)^70
         scaled = s2 * big_scale
 
-        @test scaled.tail.terms isa Vector{Monomial{BigExactComplex}}
+        @test scaled.tail.scalars isa Vector{BigExactComplex}
 
         built = sum(
             to_cnum(2)^70 * (to_cnum(sqrt(Num(p))) * to_cnum(sqrt(Num(q))))
@@ -524,7 +524,17 @@ end
         p1 = sum(Coeff(k) * Coeff(x)^k for k in 1:25)
         p2 = sum(Coeff(k) * Coeff(y)^k for k in 1:25)
         prod_xy = p1 * p2
-        @test length(prod_xy.tail.terms) == 625
+        @test length(prod_xy.tail.scalars) == 625
+        @test length(prod_xy.tail.vars) == 2
+        # CSR structural sharing on negation and exact scaling.
+        neg_xy = -prod_xy
+        @test neg_xy.tail.vars === prod_xy.tail.vars
+        @test neg_xy.tail.offsets === prod_xy.tail.offsets
+        @test neg_xy.tail.var_ids === prod_xy.tail.var_ids
+        @test neg_xy.tail.exps === prod_xy.tail.exps
+        scaled_xy = Coeff(3) * prod_xy
+        @test scaled_xy.tail.vars === prod_xy.tail.vars
+        @test scaled_xy.tail.offsets === prod_xy.tail.offsets
         @test isequal(
             SymbolicUtils.substitute(prod_xy, Dict(x => 1, y => 1)),
             Coeff((25 * 26 ÷ 2)^2),

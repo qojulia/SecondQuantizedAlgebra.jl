@@ -59,12 +59,12 @@ end
 function exponential_form(c::Coeff)
     tail = coeff_tail(c)
     tail isa Native && return c
-    tail isa Poly && return map_factors(exponential_factor, tail.terms)
+    tail isa Poly && return map_factors(exponential_factor, poly_to_terms(tail))
     if tail isa RatFunc
-        num = map_factors(exponential_factor, tail.num.terms)
+        num = map_factors(exponential_factor, poly_to_terms(tail.num))
         den = CNUM_ONE
         for (f, e) in tail.den
-            den = den * pow_cnum_integer(map_factors(exponential_factor, f.terms), e)
+            den = den * pow_cnum_integer(map_factors(exponential_factor, poly_to_terms(f)), e)
         end
         return num / den
     end
@@ -95,14 +95,14 @@ function trigonometric_form(c::Coeff)
         expanded = SymbolicUtils.expand(TRIGONOMETRIC_REWRITER(tail.expr))
         return raw_leaf(simplify_raw(expanded))
     elseif tail isa RatFunc
-        num = map_factors(trigonometric_factor, tail.num.terms)
+        num = map_factors(trigonometric_factor, poly_to_terms(tail.num))
         den = CNUM_ONE
         for (f, e) in tail.den
-            den = den * pow_cnum_integer(map_factors(trigonometric_factor, f.terms), e)
+            den = den * pow_cnum_integer(map_factors(trigonometric_factor, poly_to_terms(f)), e)
         end
         return num / den
     end
-    result = map_factors(trigonometric_factor, tail.terms)
+    result = map_factors(trigonometric_factor, poly_to_terms(tail))
     rt = coeff_tail(result)
     return rt isa RawSymbolicCoeff ? raw_leaf(normalize_phase(rt.expr)) : result
 end
@@ -287,10 +287,10 @@ function phase_terms(c::Coeff)
     if tail isa Native
         return iszero(normalized) ? PhaseTerm[] : PhaseTerm[constant_phase_term(normalized)]
     elseif tail isa Poly
-        return merge_phase_terms!(PhaseTerm[monomial_phase_term(monomial) for monomial in tail.terms])
+        return merge_phase_terms!(PhaseTerm[monomial_phase_term(monomial) for monomial in poly_to_terms(tail)])
     elseif tail isa RatFunc
         num_terms = merge_phase_terms!(
-            PhaseTerm[monomial_phase_term(monomial) for monomial in tail.num.terms],
+            PhaseTerm[monomial_phase_term(monomial) for monomial in poly_to_terms(tail.num)],
         )
         out = Vector{PhaseTerm}(undef, length(num_terms))
         @inbounds for i in eachindex(num_terms)

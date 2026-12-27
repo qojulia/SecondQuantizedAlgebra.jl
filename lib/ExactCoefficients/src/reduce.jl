@@ -134,9 +134,9 @@ end
     x isa SymbolicUtils.BasicSymbolic && SymbolicUtils.iscall(x) &&
     length(SymbolicUtils.arguments(x)) == 1
 
-function trig_relations!(rels::Vector{ParamRelation}, terms::Vector{<:Monomial})
+function trig_relations!(rels::Vector{ParamRelation}, p::Poly)
     from = length(rels) + 1
-    trig_relations!(rels, (s for m in terms for s in m.syms))
+    trig_relations!(rels, p.vars)
     return sort_rels!(rels, from)
 end
 
@@ -190,8 +190,8 @@ reduce_tail(t::Poly, rels::Vector{ParamRelation}, gated::Bool) =
 function reduce_trig(c::Coeff)
     t = c.tail
     t isa Poly || return c
-    has_trig_factor(t.terms) || return c
-    rels = trig_relations!(ParamRelation[], t.terms)
+    csr_has_trig_factor(t) || return c
+    rels = trig_relations!(ParamRelation[], t)
     isempty(rels) && return c
     return reduce_tail(t, rels, true)
 end
@@ -290,7 +290,7 @@ function reduce_all(
     empty!(scratch)
     append!(scratch, rels)
     if t isa Poly
-        has_trig_factor(t.terms) && trig_relations!(scratch, t.terms)
+        csr_has_trig_factor(t) && trig_relations!(scratch, t)
         isempty(scratch) && return c
         return reduce_tail(t, scratch, gated)
     elseif t isa RatFunc

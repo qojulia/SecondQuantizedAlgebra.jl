@@ -41,10 +41,7 @@ function is_ufd_monomial(m::Monomial)::Bool
     return true
 end
 
-function is_ufd_poly(p::Poly)::Bool
-    isempty(p.terms) && return false
-    return all(is_ufd_monomial, p.terms)
-end
+is_ufd_poly(p::Poly)::Bool = csr_is_ufd_poly(p)
 
 function downcast_poly(terms::Vector{Monomial{BigExactComplex}})::Poly
     if all(fits_small, terms)
@@ -54,7 +51,7 @@ function downcast_poly(terms::Vector{Monomial{BigExactComplex}})::Poly
 end
 
 function poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly}
-    terms = as_tier(BigExactComplex, p.terms)
+    terms = poly_to_terms(BigExactComplex, p)
     n = length(terms)
     den_lcm = one(BigInt)
     @inbounds for i in 1:n
@@ -179,29 +176,20 @@ end
 
 function poly_divexact(a::Poly, b::Poly)::Union{Nothing, Poly}
     (is_ufd_poly(a) && is_ufd_poly(b)) || return nothing
-    q = poly_divexact_terms(as_tier(BigExactComplex, a.terms), as_tier(BigExactComplex, b.terms))
+    q = poly_divexact_terms(poly_to_terms(BigExactComplex, a), poly_to_terms(BigExactComplex, b))
     q === nothing && return nothing
     return downcast_poly(q)
 end
 
 function single_ufd_var(p::Poly)::Tuple{Bool, Union{Nothing, RawExpression}}
     is_ufd_poly(p) || return (false, nothing)
-    var::Union{Nothing, RawExpression} = nothing
-    for m in p.terms
-        @inbounds for i in eachindex(m.syms)
-            s = m.syms[i]
-            if var === nothing
-                var = s
-            elseif !(var === s)
-                return (false, nothing)
-            end
-        end
-    end
-    return (true, var)
+    length(p.vars) == 0 && return (true, nothing)
+    length(p.vars) == 1 && return (true, p.vars[1])
+    return (false, nothing)
 end
 
 function poly_to_dense_uni(p::Poly, var::RawExpression)::Vector{BigExactComplex}
-    terms = as_tier(BigExactComplex, p.terms)
+    terms = poly_to_terms(BigExactComplex, p)
     max_d = 0
     for m in terms
         isempty(m.syms) && continue
@@ -284,7 +272,7 @@ function poly_gcd_univariate(a::Poly, b::Poly, var::RawExpression)::Poly
     db = poly_to_dense_uni(b, var)
     g = dense_uni_gcd(da, db)
     gp = dense_uni_to_poly(g, var)
-    isempty(gp.terms) && return gp
+    poly_is_empty(gp) && return gp
     _, prim = poly_primitive_content(gp)
     return prim
 end

@@ -26,8 +26,8 @@ Base.isfinite(::GaussianRational) = true
 function Base.isfinite(c::Coeff)
     t = coeff_tail(c)
     t isa Native && return isfinite(native_scalar(c))
-    t isa Poly && return all(m -> isfinite(monomial_scalar(m)), t.terms)
-    t isa RatFunc && return all(m -> isfinite(monomial_scalar(m)), t.num.terms)
+    t isa Poly && return csr_isfinite(t)
+    t isa RatFunc && return csr_isfinite(t.num)
     return !has_subterm(is_nonfinite_const, t.expr)
 end
 
@@ -203,8 +203,8 @@ function print_poly_coeff(io::IO, t::Poly)
 end
 
 function print_ratfunc(io::IO, r::RatFunc)
-    num_c = from_poly(r.num.terms)
-    num_needs_parens = length(r.num.terms) > 1 ||
+    num_c = from_csr_poly(r.num)
+    num_needs_parens = poly_nterms(r.num) > 1 ||
         (is_native(num_c) && !iszero(real(native_scalar(num_c))) && !iszero(imag(native_scalar(num_c))))
     num_needs_parens && write(io, "(")
     if is_native(num_c)
@@ -253,7 +253,7 @@ function Symbolics.expand(c::Coeff; kwargs...)
 end
 
 function collect_get_variables!(vars, p::Poly; kwargs...)
-    for m in p.terms, s in m.syms
+    for s in p.vars
         is_radical_atom(s) && continue
         is_pi_atom(s) && continue
         Symbolics.get_variables!(vars, s; kwargs...)
@@ -324,8 +324,8 @@ Whether `c` contains any inexact floating-point scalar or literal constant.
 function has_float(c::Coeff)::Bool
     t = coeff_tail(c)
     t isa Native && return holds_float(c.slot)
-    t isa Poly && return any(m -> holds_float(m.slot), t.terms)
-    t isa RatFunc && return any(m -> holds_float(m.slot), t.num.terms)
+    t isa Poly && return csr_has_float(t)
+    t isa RatFunc && return csr_has_float(t.num)
     return has_subterm(is_float_literal, t.expr)
 end
 
@@ -391,8 +391,9 @@ function monomials(c::Coeff)
         z = native_scalar(c)
         iszero(z) || push!(out, (z, EMPTY_SYMS, EMPTY_EXPS))
     elseif t isa Poly
-        sizehint!(out, length(t.terms))
-        for m in t.terms
+        terms = poly_to_terms(t)
+        sizehint!(out, length(terms))
+        for m in terms
             z = monomial_scalar(m)
             iszero(z) || push!(out, (z, m.syms, m.exps))
         end
@@ -426,13 +427,13 @@ function monomial_content(lead::Coeff, coeffs)::Coeff
     is_native(lead) && return lead
     tail = lead.tail
     tail isa Poly || return CNUM_ONE
-    m = first(tail.terms)
+    m = poly_term(tail, 1)
     syms = copy(m.syms)
     exps = copy(m.exps)
     for c in coeffs
         ctail = c.tail
         ctail isa Poly || (empty!(syms); break)
-        for term in ctail.terms
+        for term in poly_to_terms(ctail)
             common_powers_in_place!(syms, exps, term)
         end
         isempty(syms) && break
@@ -452,8 +453,8 @@ raw symbolic coefficients.
 function unit_scalar_content(c::Coeff)::Coeff
     is_native(c) && return c
     tail = c.tail
-    if tail isa Poly && length(tail.terms) == 1
-        s = scalar_coeff(monomial_scalar(only(tail.terms)))
+    if tail isa Poly && poly_nterms(tail) == 1
+        s = scalar_coeff(monomial_scalar(poly_term(tail, 1)))
         u = c * inv(s)
         return isequal(u * conj(u), CNUM_ONE) ? c : s
     end
@@ -463,13 +464,6 @@ end
 @inline scalar_magnitude_f64(z::ComplexF64) = abs(z)
 @inline scalar_magnitude_f64(z::GaussianRational) = hypot(Float64(real(z)), Float64(imag(z)))
 
-function magnitude_monomials(terms::Vector{Monomial{E}}) where {E}
-    return Monomial{E}[
-        Monomial{E}(ComplexF64(scalar_magnitude_f64(monomial_scalar(m))), m.syms, m.exps)
-            for m in terms
-    ]
-end
-
 """
     monomial_magnitude(c::Coeff) -> Coeff
 
@@ -478,15 +472,8 @@ Returns `zero(Coeff)` for non-polynomial raw coefficients.
 """
 function monomial_magnitude(c::Coeff)::Coeff
     is_native(c) && return native(ComplexF64(scalar_magnitude_f64(native_scalar(c))))
-    is_poly(c) && return poly_coeff(Poly(magnitude_monomials((c.tail::Poly).terms)))
+    is_poly(c) && return csr_magnitude_poly(c.tail::Poly)
     return CNUM_ZERO
-end
-
-function all_monomials_negative_real(terms::Vector{<:Monomial})::Bool
-    return all(terms) do m
-        s = monomial_scalar(m)
-        iszero(imag(s)) && real(s) < 0
-    end
 end
 
 """
@@ -498,7 +485,7 @@ whether a sum prints `+` or `-`).
 function is_negative_real(c::Coeff)::Bool
     is_native(c) && return iszero(imag(native_scalar(c))) && real(native_scalar(c)) < 0
     t = c.tail
-    t isa Poly && return all_monomials_negative_real(t.terms)
+    t isa Poly && return csr_all_negative_real(t)
     re, im_ = realimag(c)
     iszero_num(im_) || return false
     return const_sign(SymbolicUtils.unwrap(re)) < 0

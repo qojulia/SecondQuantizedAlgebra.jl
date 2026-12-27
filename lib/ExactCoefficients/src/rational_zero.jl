@@ -8,14 +8,14 @@ const RATIONAL_TERM_BUDGET = 256
 const RATIONAL_INNER_SUM_BUDGET = 16
 
 @inline is_failed_form(r::RationalForm) = iszero(r.den)
-@inline polynomial_term_count(c::Coeff) = c.tail isa Poly ? length(c.tail.terms) : 1
+@inline polynomial_term_count(c::Coeff) = c.tail isa Poly ? poly_nterms(c.tail) : 1
 @inline within_term_budget(a::Coeff, b::Coeff, budget::Int = RATIONAL_TERM_BUDGET) =
     polynomial_term_count(a) * polynomial_term_count(b) <= budget
 
 @inline function has_float_scalar(c::Coeff)
     t = c.tail
     t isa Native && return holds_float(c.slot)
-    t isa Poly && return any(m -> holds_float(m.slot), t.terms)
+    t isa Poly && return csr_has_float(t)
     return false
 end
 

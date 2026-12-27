@@ -296,8 +296,8 @@ function is_pure_phase(c::Coeff)
     return tail isa Poly && is_pure_phase(tail)
 end
 function is_pure_phase(tail::Poly)
-    length(tail.terms) == 1 || return false
-    monomial = only(tail.terms)
+    poly_nterms(tail) == 1 || return false
+    monomial = poly_term(tail, 1)
     (length(monomial.syms) == 1 && is_phase(only(monomial.syms))) || return false
     denominator(only(monomial.exps)) == 1 || return false
     return unit_modulus(monomial_scalar(monomial))

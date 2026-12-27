@@ -10,6 +10,7 @@ using Symbolics: Symbolics, Num, expand
 include("gaussian.jl")
 include("exact.jl")
 include("monomial.jl")
+include("csr_poly.jl")
 include("radicals.jl")
 include("poly_ufd.jl")
 include("coeff.jl")

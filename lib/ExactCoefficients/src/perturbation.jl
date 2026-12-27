@@ -78,8 +78,8 @@ function Base.:^(base::Coeff, e::Rational)::Coeff
         end
         return raw_leaf(raw_pow_fallback(base, r))
     elseif t isa Poly
-        if length(t.terms) == 1
-            m = only(t.terms)
+        if poly_nterms(t) == 1
+            m = poly_term(t, 1)
             if r == 1 // 2 && isempty(m.syms)
                 s = monomial_scalar(m)
                 if s isa ExactScalar && !iszero(s.im)
@@ -88,7 +88,7 @@ function Base.:^(base::Coeff, e::Rational)::Coeff
                 end
             end
             return monomial_rational_power(m, r)
-        elseif r == 1 // 2 && length(t.terms) == 2
+        elseif r == 1 // 2 && poly_nterms(t) == 2
             denested = denest_quadratic_sqrt(t)
             denested !== nothing && return denested
         end
@@ -113,7 +113,7 @@ end
 @inline function constant_coeff_scalar(c::Coeff)::CoeffScalar
     t = c.tail
     t isa Native && return native_scalar(c)
-    return monomial_scalar((t::Poly).terms[1])
+    return poly_constant_scalar(t::Poly)
 end
 
 function Base.isless(a::Coeff, b::Coeff)::Bool
@@ -369,10 +369,10 @@ end
 function eval_ratfunc_value(
         ::Type{T}, r::RatFunc, env::Union{Nothing, AbstractDict},
     )::T where {T <: Number}
-    num = eval_poly_value(T, r.num.terms, env)
+    num = csr_eval_poly(T, r.num, env)
     den = one(T)
     for (f, e) in r.den
-        v = eval_poly_value(T, f.terms, env)
+        v = csr_eval_poly(T, f, env)
         den *= e == 1 ? v : v^e
     end
     return num / den
@@ -381,7 +381,7 @@ end
 function scalar_value(::Type{T}, c::Coeff)::T where {T <: Number}
     t = coeff_tail(c)
     t isa Native && return scalar_to_target(T, native_scalar(c))
-    t isa Poly && return eval_poly_value(T, t.terms, nothing)
+    t isa Poly && return csr_eval_poly(T, t, nothing)
     t isa RatFunc && return eval_ratfunc_value(T, t, nothing)
     return eval_raw(T, (t::RawSymbolicCoeff).expr, nothing)
 end
@@ -389,7 +389,7 @@ end
 function scalar_value(::Type{T}, c::Coeff, env::AbstractDict)::T where {T <: Number}
     t = coeff_tail(c)
     t isa Native && return scalar_to_target(T, native_scalar(c))
-    t isa Poly && return eval_poly_value(T, t.terms, env)
+    t isa Poly && return csr_eval_poly(T, t, env)
     t isa RatFunc && return eval_ratfunc_value(T, t, env)
     return eval_raw(T, (t::RawSymbolicCoeff).expr, env)
 end
@@ -405,8 +405,8 @@ end
         return SymbolicUtils.unwrap(v)
     elseif v isa Coeff
         t = v.tail
-        if t isa Poly && length(t.terms) == 1
-            m = only(t.terms)
+        if t isa Poly && poly_nterms(t) == 1
+            m = poly_term(t, 1)
             if length(m.syms) == 1 && isone(m.exps[1]) && isone(monomial_scalar(m))
                 return m.syms[1]
             end
@@ -422,11 +422,10 @@ end
 Return the unique non-radical symbolic variable atoms occurring in `c`.
 """
 function collect_poly_vars!(out::Vector{RawExpression}, p::Poly)
-    for m in p.terms
-        for s in m.syms
-            is_radical_atom(s) && continue
-            any(x -> x === s, out) || push!(out, s)
-        end
+    @inbounds for i in eachindex(p.vars)
+        !iszero(p.var_flags[i] & VAR_RADICAL) && continue
+        s = p.vars[i]
+        any(x -> x === s, out) || push!(out, s)
     end
     return out
 end
@@ -474,7 +473,7 @@ function poly_terms(c::Coeff)::Vector{Coeff}
     iszero(c) && return Coeff[]
     t = c.tail
     t isa Native && return Coeff[c]
-    t isa Poly && return split_poly_terms(t.terms)
+    t isa Poly && return split_poly_terms(poly_to_terms(t))
     return Coeff[c]
 end
 
@@ -521,9 +520,9 @@ function max_exponent(c::Coeff, var)::Rational{Int}
     atom = unwrap_var_atom(var)
     t = coeff_tail(c)
     t isa Native && return 0 // 1
-    t isa Poly && return poly_extremal_exponent(t.terms, atom, true)
+    t isa Poly && return csr_extremal_exponent(t, atom, true)
     if t isa RatFunc && !den_depends_on_atom(t.den, atom)
-        return poly_extremal_exponent(t.num.terms, atom, true)
+        return csr_extremal_exponent(t.num, atom, true)
     end
     return throw(ArgumentError("max_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
 end
@@ -538,9 +537,9 @@ function min_exponent(c::Coeff, var)::Rational{Int}
     atom = unwrap_var_atom(var)
     t = coeff_tail(c)
     t isa Native && return 0 // 1
-    t isa Poly && return poly_extremal_exponent(t.terms, atom, false)
+    t isa Poly && return csr_extremal_exponent(t, atom, false)
     if t isa RatFunc && !den_depends_on_atom(t.den, atom)
-        return poly_extremal_exponent(t.num.terms, atom, false)
+        return csr_extremal_exponent(t.num, atom, false)
     end
     return throw(ArgumentError("min_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
 end
@@ -583,9 +582,9 @@ function truncate_exponent(
         max_r !== nothing && (0 // 1) > max_r && return CNUM_ZERO
         return c
     elseif t isa Poly
-        return truncate_poly_terms(t.terms, atom, min_r, max_r)
+        return csr_truncate_poly(t, atom, min_r, max_r)
     elseif t isa RatFunc && !den_depends_on_atom(t.den, atom)
-        kept = truncate_poly_terms(t.num.terms, atom, min_r, max_r)
+        kept = csr_truncate_poly(t.num, atom, min_r, max_r)
         iszero(kept) && return CNUM_ZERO
         return ratfunc_build(coeff_as_poly(kept), copy(t.den))
     end
@@ -600,8 +599,8 @@ function parse_monomial_pattern(mono)::Tuple{Vector{RawExpression}, Vector{Ratio
             ArgumentError("expected a unit-coefficient monomial pattern, got `$mono`"),
         )
         return (RawExpression[], Rational{Int}[])
-    elseif t isa Poly && length(t.terms) == 1
-        m = only(t.terms)
+    elseif t isa Poly && poly_nterms(t) == 1
+        m = poly_term(t, 1)
         isone(monomial_scalar(m)) || throw(
             ArgumentError("expected a unit-coefficient monomial pattern, got `$mono`"),
         )
@@ -694,9 +693,9 @@ function sector(c::Coeff, mono; vars = nothing)::Coeff
     if t isa Native
         return isempty(pat_syms) ? c : CNUM_ZERO
     elseif t isa Poly
-        return extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, false)
+        return extract_poly_sector(poly_to_terms(t), pat_syms, pat_exps, check_vars, false)
     elseif t isa RatFunc && !any(v -> den_depends_on_atom(t.den, v), check_vars)
-        kept = extract_poly_sector(t.num.terms, pat_syms, pat_exps, check_vars, false)
+        kept = extract_poly_sector(poly_to_terms(t.num), pat_syms, pat_exps, check_vars, false)
         iszero(kept) && return CNUM_ZERO
         return ratfunc_build(coeff_as_poly(kept), copy(t.den))
     end
@@ -717,9 +716,9 @@ function coeff(c::Coeff, mono; vars = nothing)::Coeff
     if t isa Native
         return isempty(pat_syms) ? c : CNUM_ZERO
     elseif t isa Poly
-        return extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, true)
+        return extract_poly_sector(poly_to_terms(t), pat_syms, pat_exps, check_vars, true)
     elseif t isa RatFunc && !any(v -> den_depends_on_atom(t.den, v), check_vars)
-        kept = extract_poly_sector(t.num.terms, pat_syms, pat_exps, check_vars, true)
+        kept = extract_poly_sector(poly_to_terms(t.num), pat_syms, pat_exps, check_vars, true)
         iszero(kept) && return CNUM_ZERO
         return ratfunc_build(coeff_as_poly(kept), copy(t.den))
     end

@@ -12,7 +12,7 @@ function coeff_as_poly(c::Coeff)::Poly
 end
 
 function poly_mul_exact(a::Poly, b::Poly)::Poly
-    res = tiered(poly_mul, a, b)
+    res = csr_poly_mul(a, b)
     return coeff_as_poly(res)
 end
 
@@ -148,11 +148,11 @@ end
 
 function poly_divexact_by_ufd(num::Poly, f::Poly)::Union{Nothing, Poly}
     is_ufd_poly(num) && return poly_divexact(num, f)
-    any(m -> holds_float(m.slot), num.terms) && return nothing
+    csr_has_float(num) && return nothing
     # Group numerator terms by their non-UFD cofactor signature (phases, radicals, negative powers).
     groups = Dict{MonomialKey, Vector{Monomial{BigExactComplex}}}()
     keys_order = MonomialKey[]
-    for m in as_tier(BigExactComplex, num.terms)
+    for m in poly_to_terms(BigExactComplex, num)
         k, ufd_m = split_nonufd_monomial(m)
         bucket = get(groups, k, nothing)
         if bucket === nothing
@@ -162,7 +162,7 @@ function poly_divexact_by_ufd(num::Poly, f::Poly)::Union{Nothing, Poly}
             push!(bucket, ufd_m)
         end
     end
-    f_big = as_tier(BigExactComplex, f.terms)
+    f_big = poly_to_terms(BigExactComplex, f)
     out = Monomial{BigExactComplex}[]
     for k in keys_order
         bucket = canonical_terms!(groups[k])
@@ -181,11 +181,11 @@ function poly_divexact_by_ufd(num::Poly, f::Poly)::Union{Nothing, Poly}
 end
 
 function cancel_ratfunc(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
-    isempty(num.terms) && return (num, DenFactors())
+    poly_is_empty(num) && return (num, DenFactors())
     scale, den = refine_den_coprime!(den)
     if !isone(scale)
         inv_scale = inv(scale)
-        num = coeff_as_poly(tiered(poly_scale, num, inv_scale))
+        num = coeff_as_poly(csr_poly_scale(num, inv_scale))
     end
     changed = true
     passes = 0
@@ -200,7 +200,7 @@ function cancel_ratfunc(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
                 q === nothing && break
                 num = q
                 e -= 1
-                isempty(num.terms) && return (num, DenFactors())
+                poly_is_empty(num) && return (num, DenFactors())
             end
             if e != den[i].second
                 den[i] = f => e
@@ -239,30 +239,31 @@ function cancel_ratfunc(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
 end
 
 function ratfunc_build(num::Poly, den::DenFactors)::Coeff
-    isempty(num.terms) && return CNUM_ZERO
-    isempty(den) && return from_poly(num.terms)
+    poly_is_empty(num) && return CNUM_ZERO
+    isempty(den) && return from_csr_poly(num)
     cnum_p, cden = cancel_ratfunc(num, den)
-    isempty(cnum_p.terms) && return CNUM_ZERO
-    isempty(cden) && return from_poly(cnum_p.terms)
+    poly_is_empty(cnum_p) && return CNUM_ZERO
+    isempty(cden) && return from_csr_poly(cnum_p)
     return ratfunc_coeff(RatFunc(cnum_p, cden))
 end
 
 function extract_ufd_denominator(p::Poly)::Tuple{Bool, Coeff, Poly}
-    any(m -> holds_float(m.slot), p.terms) && return (false, CNUM_ONE, p)
-    first_m = p.terms[1]
+    csr_has_float(p) && return (false, CNUM_ONE, p)
+    terms = poly_to_terms(p)
+    first_m = terms[1]
     common_syms = RawExpression[]
     common_exps = Rational{Int}[]
     @inbounds for i in eachindex(first_m.syms)
         s = first_m.syms[i]
         e_min = first_m.exps[i]
         in_all = true
-        for k in 2:length(p.terms)
-            idx = find_factor(p.terms[k], s)
+        for k in 2:length(terms)
+            idx = find_factor(terms[k], s)
             if iszero(idx)
                 in_all = false
                 break
             end
-            ek = p.terms[k].exps[idx]
+            ek = terms[k].exps[idx]
             if ek < e_min
                 e_min = ek
             end
@@ -279,7 +280,7 @@ function extract_ufd_denominator(p::Poly)::Tuple{Bool, Coeff, Poly}
         coeff_as_poly(tiered(poly_mul, p, inv_common.tail::Poly))
     end
     is_ufd_poly(rem_poly) || return (false, CNUM_ONE, p)
-    length(rem_poly.terms) >= 2 || return (false, CNUM_ONE, p)
+    poly_nterms(rem_poly) >= 2 || return (false, CNUM_ONE, p)
     content, prim = poly_primitive_content(rem_poly)
     inv_content = inv(content)
     inv_prefactor = if isempty(common_syms)
@@ -291,7 +292,7 @@ function extract_ufd_denominator(p::Poly)::Tuple{Bool, Coeff, Poly}
 end
 
 function ratfunc_neg(r::RatFunc)::Coeff
-    return ratfunc_coeff(RatFunc(Poly(negated_terms(r.num.terms)), r.den))
+    return ratfunc_coeff(RatFunc(csr_poly_neg(r.num), r.den))
 end
 
 function ratfunc_scale_native(r::RatFunc, c::Coeff)::Coeff
@@ -379,7 +380,7 @@ function ratfunc_inv(r::RatFunc)::Coeff
     if is_constant_poly(r.num)
         inv_s = inv_poly_constant(r.num)
         return poly_or_native_mul(inv_s, poly_coeff(dp))
-    elseif length(r.num.terms) == 1
+    elseif poly_nterms(r.num) == 1
         inv_m = tiered(inverse_terms, r.num)
         return poly_or_native_mul(inv_m, poly_coeff(dp))
     end
@@ -394,7 +395,7 @@ function ratfunc_inv(r::RatFunc)::Coeff
 end
 
 function inv_poly_constant(p::Poly)::Coeff
-    s = monomial_scalar(p.terms[1])
+    s = poly_constant_scalar(p)
     s isa ComplexF64 && return native(inv(s))
     return scalar_coeff(inv(as_tier(BigExactComplex, s)))
 end
@@ -426,7 +427,7 @@ function ratfunc_div(a::Coeff, b::RatFunc)::Coeff
         inv_b = poly_or_native_mul(inv_s, poly_coeff(den_product_poly(b.den)))
         ta isa RatFunc && return ratfunc_mul_poly(ta, coeff_as_poly(inv_b))
         return poly_or_native_mul(a, inv_b)
-    elseif length(b.num.terms) == 1
+    elseif poly_nterms(b.num) == 1
         inv_m = tiered(inverse_terms, b.num)
         inv_b = poly_or_native_mul(inv_m, poly_coeff(den_product_poly(b.den)))
         ta isa RatFunc && return ratfunc_mul_poly(ta, coeff_as_poly(inv_b))
@@ -621,22 +622,35 @@ function fp_atom_point(s::RawExpression, shift::Int64)::Int64
 end
 
 function fp2_eval_poly(p::Poly, shift::Int64)::Tuple{Bool, Tuple{Int64, Int64}}
+    return fp2_eval_poly_typed(p, p.scalars, shift)
+end
+
+function fp2_eval_poly_typed(
+        p::Poly, scalars::Vector{E}, shift::Int64,
+    )::Tuple{Bool, Tuple{Int64, Int64}} where {E <: ExactScalar}
     acc = (Int64(0), Int64(0))
-    for m in p.terms
-        ok, term = fp2_scalar(monomial_scalar(m))
+    nv = length(p.vars)
+    pts = Vector{Int64}(undef, nv)
+    @inbounds for v in 1:nv
+        pts[v] = fp_atom_point(p.vars[v], shift)
+    end
+    @inbounds for i in eachindex(scalars)
+        ok, term = fp2_scalar(unpack_scalar(scalars[i]))
         ok || return (false, (Int64(0), Int64(0)))
-        @inbounds for i in eachindex(m.syms)
-            s = m.syms[i]
-            e = m.exps[i]
+        lo = Int(p.offsets[i])
+        hi = Int(p.offsets[i + 1]) - 1
+        for k in lo:hi
+            vid = p.var_ids[k]
+            e = p.exps[k]
             q = fld(numerator(e), denominator(e))
             rem_num = mod(numerator(e), denominator(e))
             if !iszero(q)
-                v = fp_atom_point(s, shift)
+                v = pts[vid]
                 pw = q > 0 ? powermod(v, q, HASH_MOD_P) : invmod(powermod(v, -q, HASH_MOD_P), HASH_MOD_P)
                 term = (fp_mul(term[1], pw), fp_mul(term[2], pw))
             end
             if !iszero(rem_num)
-                frac_v = Int64(mod(hash((s, rem_num // denominator(e)), UInt(0x517cc1b727220a95)), UInt(HASH_MOD_P - 1))) + Int64(1)
+                frac_v = Int64(mod(hash((p.vars[vid], rem_num // denominator(e)), UInt(0x517cc1b727220a95)), UInt(HASH_MOD_P - 1))) + Int64(1)
                 term = (fp_mul(term[1], frac_v), fp_mul(term[2], frac_v))
             end
         end
@@ -711,7 +725,7 @@ end
 
 function Base.numerator(c::Coeff)::Coeff
     t = coeff_tail(c)
-    t isa RatFunc && return from_poly(t.num.terms)
+    t isa RatFunc && return from_csr_poly(t.num)
     return c
 end
 
@@ -738,8 +752,9 @@ end
 #########################
 
 function poly_to_coeff_uni(p::Poly, var::RawExpression)::Tuple{Bool, Vector{Coeff}}
+    terms = poly_to_terms(p)
     max_d = 0
-    for m in p.terms
+    for m in terms
         idx = find_factor(m, var)
         iszero(idx) && continue
         e = m.exps[idx]
@@ -748,7 +763,7 @@ function poly_to_coeff_uni(p::Poly, var::RawExpression)::Tuple{Bool, Vector{Coef
         d > max_d && (max_d = d)
     end
     buckets = [CoeffAccumulator() for _ in 0:max_d]
-    for m in p.terms
+    for m in terms
         idx = find_factor(m, var)
         if iszero(idx)
             accumulate!(buckets[1], monomial_coeff(m))
@@ -975,7 +990,7 @@ function partial_fractions(c::Coeff, var)::Vector{Coeff}
         # Handle Laurent polynomials in `var` (negative integer powers of `var`).
         ok, _ = poly_to_coeff_uni(t, atom)
         ok && return Coeff[c]
-        min_e = poly_extremal_exponent(t.terms, atom, false)
+        min_e = csr_extremal_exponent(t, atom, false)
         (isone(denominator(min_e)) && numerator(min_e) < 0) ||
             throw(ArgumentError("partial_fractions requires integer powers of `$var`, got `$c`"))
         k = -Int(numerator(min_e))
@@ -993,7 +1008,7 @@ function partial_fractions(c::Coeff, var)::Vector{Coeff}
         var_factors = Pair{Vector{Coeff}, Int}[]
         lead_scale = CNUM_ONE
         for (f, e) in t.den
-            if any(m -> !iszero(find_factor(m, atom)), f.terms)
+            if !iszero(find_var_id(f, atom))
                 ok, fu = poly_to_coeff_uni(f, atom)
                 ok || throw(ArgumentError("denominator factor is not polynomial in `$var`"))
                 lead_scale = lead_scale * (fu[end]^e)
@@ -1008,7 +1023,7 @@ function partial_fractions(c::Coeff, var)::Vector{Coeff}
         num_poly = t.num
         ok_num, _ = poly_to_coeff_uni(num_poly, atom)
         if !ok_num
-            min_e = poly_extremal_exponent(num_poly.terms, atom, false)
+            min_e = csr_extremal_exponent(num_poly, atom, false)
             (isone(denominator(min_e)) && numerator(min_e) < 0) ||
                 throw(ArgumentError("numerator is not Laurent polynomial in `$var`"))
             k = -Int(numerator(min_e))

@@ -6,14 +6,13 @@ const RADICAL_2 = radical_atom(2)
 const RADICAL_3 = radical_atom(3)
 
 @noinline function poly_scale_native(p::Poly, c::Coeff)::Coeff
-    z = native_scalar(c)
-    return z isa ExactComplex ? tiered(poly_scale, p, z) : tiered(poly_scale, p, z)
+    return csr_poly_scale(p, native_scalar(c))
 end
 
 function scale_exact_unit(c::Coeff, unit::Union{ExactComplex, ComplexF64})::Coeff
     t = c.tail
     t isa Native && return native(scalar_mul(native_scalar(c)::ExactComplex, unit))
-    terms = (t::Poly).terms::Vector{Monomial{ExactComplex}}
+    terms = poly_to_terms(ExactComplex, t::Poly)
     out = Vector{Monomial{ExactComplex}}(undef, length(terms))
     @inbounds for i in eachindex(terms)
         m = terms[i]
@@ -37,7 +36,7 @@ function attach_phase_atom(folded::Coeff, atom::RawExpression, exp::Rational{Int
             ),
         )
     end
-    terms = (t::Poly).terms::Vector{Monomial{ExactComplex}}
+    terms = poly_to_terms(ExactComplex, t::Poly)
     out = Vector{Monomial{ExactComplex}}(undef, length(terms))
     @inbounds for i in eachindex(terms)
         m = terms[i]
@@ -255,8 +254,8 @@ Exact square root of a 2-term real quadratic surd `a + b*sqrt(c)` with `a > 0` w
 `a^2 - b^2 * c` is a positive rational square `d^2`.
 """
 function denest_quadratic_sqrt(p::Poly)
-    length(p.terms) == 2 || return nothing
-    t1, t2 = p.terms[1], p.terms[2]
+    poly_nterms(p) == 2 || return nothing
+    t1, t2 = poly_term(p, 1), poly_term(p, 2)
     if isempty(t1.syms) && !isempty(t2.syms)
         const_m, surd_m = t1, t2
     elseif isempty(t2.syms) && !isempty(t1.syms)
@@ -302,7 +301,7 @@ function collect_sqrt_radical_primes(terms::Vector{<:Monomial})::Tuple{Bool, Vec
 end
 
 function flip_radical_sign(p::Poly, prime::RawExpression)::Coeff
-    return flip_radical_terms(p.terms, prime)
+    return flip_radical_terms(poly_to_terms(p), prime)
 end
 
 function flip_radical_terms(terms::Vector{Monomial{E}}, prime::RawExpression)::Coeff where {E}
@@ -325,14 +324,14 @@ Exact norm-based denominator rationalization for an exact polynomial over at mos
 `MAX_RATIONALIZE_PRIMES` (= 4) distinct prime square roots (`1 / (1 + √2) -> √2 - 1`).
 """
 function try_rationalize_radical(p::Poly)
-    ok, primes = collect_sqrt_radical_primes(p.terms)
+    ok, primes = collect_sqrt_radical_primes(poly_to_terms(p))
     ok || return nothing
     num = CNUM_ONE
     den = poly_coeff(p)
     for prime in primes
         dt = den.tail
         dt isa Poly || break
-        any(m -> !iszero(find_factor(m, prime)), dt.terms) || continue
+        !iszero(find_var_id(dt, prime)) || continue
         conj_factor = flip_radical_sign(dt, prime)
         num = poly_or_native_mul(num, conj_factor)
         den = poly_or_native_mul(den, conj_factor)
@@ -344,7 +343,7 @@ function try_rationalize_radical(p::Poly)
         inv_s = s isa ComplexF64 ? native(inv(s)) : scalar_coeff(inv(BigExactComplex(s)))
         return poly_or_native_mul(num, inv_s)
     elseif dt isa Poly && is_constant_poly(dt)
-        s = monomial_scalar(dt.terms[1])
+        s = poly_constant_scalar(dt)
         inv_s = s isa ComplexF64 ? native(inv(s)) : scalar_coeff(inv(s))
         return poly_or_native_mul(num, inv_s)
     end
