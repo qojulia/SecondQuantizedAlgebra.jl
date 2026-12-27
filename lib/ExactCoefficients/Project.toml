@@ -4,6 +4,7 @@ version = "0.1.0"
 
 [deps]
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Primes = "27ebfcd6-29c5-5fa9-bf4b-fb8fc14df3ae"
 SciMLPublic = "431bcebd-1456-4ced-9d72-93c2757fff0b"
 SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
@@ -20,6 +21,7 @@ ExactCoefficientsLatexifyExt = ["Latexify", "LaTeXStrings"]
 LaTeXStrings = "1"
 Latexify = "0.13, 0.14, 0.15, 0.16"
 LinearAlgebra = "1"
+PrecompileTools = "1"
 Primes = "0.5"
 SciMLPublic = "1"
 SymbolicUtils = "4.30"

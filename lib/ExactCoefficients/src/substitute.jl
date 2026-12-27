@@ -50,7 +50,9 @@ end
     end
     tail = c.tail
     if tail isa Poly
-        foreach(check, (symbol for monomial in tail.terms for symbol in monomial.syms))
+        for monomial in tail.terms, symbol in monomial.syms
+            has_subterm(check, symbol)
+        end
     elseif tail isa RawSymbolicCoeff
         has_subterm(check, tail.expr)
     end

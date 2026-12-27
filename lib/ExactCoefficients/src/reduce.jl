@@ -113,11 +113,13 @@ function reduce_terms(::Type{E}, terms::Vector{Monomial{E}}, rels::Vector{ParamR
                 cur, SymbolicUtils.unwrap(r.hi), SymbolicUtils.unwrap(r.lo), r.sign,
             )
             changed || continue
-            (gated && length(new) >= length(cur)) && continue
             cur = new
             progress = true
         end
         progress || break
+    end
+    if gated && !isempty(cur) && length(cur) >= length(terms)
+        return terms
     end
     return cur
 end
@@ -222,17 +224,23 @@ function reduce_raw_via_transient(
     raw = tail.expr
     fwd = Dict{Num, Num}()
     back = Dict{Num, Num}()
+    seen_hi = Set{Num}()
     trels = ParamRelation[]
     occupied = RawExpression[]
     append!(occupied, Symbolics.get_variables(Num(raw)))
     for r in rels
-        haskey(fwd, r.hi) && continue
-        th = fresh_transient!(occupied)
-        tl = fresh_transient!(occupied)
-        fwd[r.hi] = th
-        fwd[r.lo] = tl
-        back[th] = r.hi
-        back[tl] = r.lo
+        r.hi in seen_hi && continue
+        push!(seen_hi, r.hi)
+        th = get!(fwd, r.hi) do
+            t = fresh_transient!(occupied)
+            back[t] = r.hi
+            return t
+        end
+        tl = get!(fwd, r.lo) do
+            t = fresh_transient!(occupied)
+            back[t] = r.lo
+            return t
+        end
         push!(trels, ParamRelation(th, tl, r.sign))
     end
     substituted = SymbolicUtils.unwrap(Symbolics.substitute(Num(raw), fwd))
@@ -242,8 +250,7 @@ function reduce_raw_via_transient(
     isequal(reduced, sub) && return c
     reduced.tail isa Native && return reduced
     result = SymbolicUtils.unwrap(Symbolics.substitute(Num(raw_tail(reduced)), back))
-    result isa RawExpression || return c
-    return raw_coeff(result, tail.known_real)
+    return to_cnum(result)
 end
 
 is_trig_call(x::SymbolicUtils.BasicSymbolic) = SymbolicUtils.iscall(x) && is_trig(SymbolicUtils.operation(x))

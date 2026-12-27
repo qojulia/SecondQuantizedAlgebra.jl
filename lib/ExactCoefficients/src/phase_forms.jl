@@ -39,7 +39,7 @@ function exponential_leaf(u::RawExpression)
 end
 
 function exponential_factor(symbol::RawExpression, exponent::Rational{Int})
-    (denominator(exponent) == 1 && (is_call_of(symbol, cos) || is_call_of(symbol, sin))) ||
+    (denominator(exponent) == 1 && (is_call_of(symbol, cos) || is_call_of(symbol, sin) || is_call_of(symbol, cis))) ||
         return factor_cnum(symbol, exponent)
     return pow_cnum_integer(exponential_leaf(symbol), numerator(exponent))
 end

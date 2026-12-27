@@ -1,6 +1,7 @@
 module ExactCoefficients
 
 using LinearAlgebra: LinearAlgebra, istriu, istril
+using PrecompileTools: @compile_workload, @setup_workload
 using Primes: isprime
 using SciMLPublic: @public
 using SymbolicUtils: SymbolicUtils
@@ -19,6 +20,7 @@ include("rational_zero.jl")
 include("reduce.jl")
 include("substitute.jl")
 include("perturbation.jl")
+include("precompile.jl")
 
 export expim
 

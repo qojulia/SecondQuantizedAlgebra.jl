@@ -1,6 +1,10 @@
 @inline num_from_scalar(x::Union{Int, Float64}) = Num(x)
 @inline num_from_scalar(x::Rational{Int}) =
     denominator(x) == 1 ? Num(Int(numerator(x))) : Num(x)
+function num_from_scalar(x::Rational{Int128})
+    fits_small(x) && return num_from_scalar(Rational{Int}(x))
+    return denominator(x) == 1 ? Num(BigInt(numerator(x))) : Num(Rational{BigInt}(x))
+end
 function num_from_scalar(x::Rational{BigInt})
     fits_small(x) && return num_from_scalar(Rational{Int}(x))
     return denominator(x) == 1 ? Num(numerator(x)) : Num(x)
@@ -132,11 +136,12 @@ raw_sum(terms::Vector{Monomial{E}}, range::AbstractUnitRange{Int}) where {E} =
 
 poly_to_raw(p::Poly) = terms_to_raw(p.terms)
 function terms_to_raw(terms::Vector{Monomial{E}}) where {E}
-    isempty(first(terms).syms) || return raw_sum(terms, eachindex(terms))
-    constant = monomial_scalar(first(terms))
+    const_idx = findfirst(t -> isempty(t.syms), terms)
+    const_idx === nothing && return raw_sum(terms, eachindex(terms))
+    constant = monomial_scalar(terms[const_idx])
     length(terms) == 1 &&
         return with_raw_number(SymbolicUtils.Const{SymbolicUtils.SymReal}, constant)
-    variable = raw_sum(terms, 2:lastindex(terms))
+    variable = reduce(+, (term_to_raw(terms[i]) for i in eachindex(terms) if i != const_idx))
     return with_raw_number(v -> variable + v, constant)
 end
 
@@ -169,7 +174,14 @@ function raw_realimag(x::RawExpression)
     if SymbolicUtils.iscall(x)
         op = SymbolicUtils.operation(x)
         args = SymbolicUtils.arguments(x)
-        op === complex && return (args[1], args[2])
+        if op === complex
+            if SymbolicUtils.symtype(args[1]) <: Real && SymbolicUtils.symtype(args[2]) <: Real
+                return (args[1], args[2])
+            end
+            r1, i1 = raw_realimag(args[1])
+            r2, i2 = raw_realimag(args[2])
+            return (r1 - i2, i1 + r2)
+        end
         if op === (+)
             re, im = RAW_ZERO, RAW_ZERO
             for argument in args

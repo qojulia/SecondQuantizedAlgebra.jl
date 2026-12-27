@@ -46,6 +46,8 @@ end
 @inline normalize_scalar(z::ComplexF64) = z + complex(0.0, 0.0)
 @inline normalize_scalar(z::ExactScalar) = z
 
+@inline fits_small(x::Int128) = typemin(Int) < x <= typemax(Int)
+@inline fits_small(x::Rational{Int128}) = fits_small(numerator(x)) && fits_small(denominator(x))
 @inline fits_small(x::BigInt) = typemin(Int) < x <= typemax(Int)
 @inline fits_small(x::Rational{BigInt}) = fits_small(numerator(x)) && fits_small(denominator(x))
 @inline fits_small(z::BigExactComplex) = fits_small(z.re) && fits_small(z.im) && fits_small(z.den)

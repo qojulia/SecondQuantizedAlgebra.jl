@@ -85,6 +85,11 @@ function leading_sign(u::RawExpression)
                 iszero(s) || return s
             end
             return 0
+        elseif op === (/) && length(args) == 2
+            s_num = leading_sign(args[1])
+            iszero(s_num) && return 0
+            s_den = leading_sign(args[2])
+            return iszero(s_den) ? s_num : s_num * s_den
         end
     end
     return const_sign(u)
@@ -93,6 +98,12 @@ end
 function scale_expanded(a::Num, n::Int)
     isone(n) && return a
     raw = SymbolicUtils.unwrap(a)
+    if is_call_of(raw, /)
+        args = SymbolicUtils.arguments(raw)
+        if length(args) == 2
+            return scale_expanded(Num(args[1]), n) / Num(args[2])
+        end
+    end
     is_call_of(raw, +) || return n * a
     terms = SymbolicUtils.arguments(raw)
     result = n * Num(first(terms))
@@ -177,7 +188,10 @@ function rewrite_phase(x::RawExpression)
         isempty(ordinary) && return no_phase ? RAW_ONE : expim_expanded(expanded_angle)
         amplitude = foldl(*, ordinary; init = RAW_ONE)
         no_phase && return amplitude
-        return raw_complex(amplitude, 0 // 1) * expim_expanded(expanded_angle)
+        if SymbolicUtils.symtype(amplitude) <: Real
+            return raw_complex(amplitude, 0 // 1) * expim_expanded(expanded_angle)
+        end
+        return amplitude * expim_expanded(expanded_angle)
     elseif op === (^) && length(args) == 2 && is_phase(args[1])
         is_const_int(args[2]) || return x
         exponent = const_int(args[2])
@@ -238,7 +252,7 @@ end
     )
 end
 
-@inline unit_modulus(z::ComplexF64) = abs2(z) == 1.0
+@inline unit_modulus(z::ComplexF64) = abs(abs2(z) - 1.0) <= 4 * eps(1.0)
 @inline unit_modulus(z::ExactComplex) =
     widemul(z.re, z.re) + widemul(z.im, z.im) == widemul(z.den, z.den)
 @inline unit_modulus(z::BigExactComplex) = isone(abs2(z))

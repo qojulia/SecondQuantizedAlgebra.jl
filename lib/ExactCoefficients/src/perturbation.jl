@@ -18,35 +18,43 @@ function expim(c::Coeff)::Coeff
     return phase_coeff(raw_tail(c))
 end
 
-function _monomial_rational_power(m::Monomial, r::Rational{Int})::Coeff
+function raw_pow_fallback(base::Coeff, r::Rational{Int})::RawExpression
+    return SymbolicUtils.term(^, raw_tail(base), r; type = Complex{Real}, shape = SCALAR_SHAPE)
+end
+
+function monomial_rational_power(m::Monomial, r::Rational{Int})::Coeff
     scalar = monomial_scalar(m)
+    fb = raw_power(term_to_raw(m), r)
     if any(is_phase, m.syms)
         length(m.syms) == 1 && isone(scalar) && fractional_phase_error()
-        return raw_leaf(raw_power(term_to_raw(m), r))
+        return raw_leaf(fb)
     end
-    iszero(imag(scalar)) || return raw_leaf(raw_power(term_to_raw(m), r))
+    iszero(imag(scalar)) || return raw_leaf(fb)
     value = real(scalar)
     if value < 0
-        # Handle negative real scalar on even/odd denominator
-        if denominator(r) == 2 && isempty(m.syms)
-            pos = _monomial_rational_power(with_scalar(m, -scalar), r)
-            return mul_by_im(pos)
+        if isempty(m.syms) && denominator(r) == 2
+            value isa Float64 && return native(ComplexF64(value)^Float64(r))
+            return negative_radical(Rational{BigInt}(value), r, fb, false)
         end
-        return raw_leaf(raw_power(term_to_raw(m), r))
+        return raw_leaf(fb)
     end
     magnitude = if value isa Float64
         native(ComplexF64(value^Float64(r)))
     else
-        numeric_radical(Rational{BigInt}(value), r, raw_power(term_to_raw(m), r))
+        numeric_radical(Rational{BigInt}(value), r, fb)
     end
-    magnitude.tail isa RawSymbolicCoeff && return raw_leaf(raw_power(term_to_raw(m), r))
+    magnitude.tail isa RawSymbolicCoeff && return raw_leaf(fb)
     isempty(m.syms) && return magnitude
+    # Distributing a fractional power is sound over positive prime radical atoms and at
+    # most one bare unit-exponent symbolic factor (matching recognize.jl:145-160).
+    nonradical_count = 0
+    @inbounds for i in eachindex(m.syms)
+        is_radical_atom(m.syms[i]) && continue
+        nonradical_count += 1
+        (nonradical_count > 1 || m.exps[i] != 1) && return raw_leaf(fb)
+    end
     new_exps = Rational{Int}[e * r for e in m.exps]
     return magnitude * tiered(monomial_terms, EXACT_ONE, copy(m.syms), new_exps)
-end
-
-function _raw_pow_fallback(base::Coeff, r::Rational{Int})::RawExpression
-    return SymbolicUtils.term(^, raw_tail(base), r; type=Complex{Real}, shape=SCALAR_SHAPE)
 end
 
 function Base.:^(base::Coeff, e::Rational)::Coeff
@@ -56,22 +64,19 @@ function Base.:^(base::Coeff, e::Rational)::Coeff
     t = base.tail
     if t isa Native
         z = native_scalar(base)
-        if z isa ExactComplex
-            if iszero(z.im)
-                q = Rational{BigInt}(z.re, z.den)
-                fb = _raw_pow_fallback(base, r)
-                if q >= 0
-                    return numeric_radical(q, r, fb)
-                elseif denominator(r) == 2
-                    return negative_radical(q, r, fb, false)
-                end
-            end
+        z isa ComplexF64 && return native(z^Float64(r))
+        if iszero(z.im)
+            q = Rational{BigInt}(z.re, z.den)
+            fb = raw_pow_fallback(base, r)
+            q >= 0 && return numeric_radical(q, r, fb)
+            denominator(r) == 2 && return negative_radical(q, r, fb, false)
+            return raw_leaf(fb)
         end
-        return native(to_float_scalar(z)^Float64(r))
+        return raw_leaf(raw_pow_fallback(base, r))
     elseif t isa Poly && length(t.terms) == 1
-        return _monomial_rational_power(only(t.terms), r)
+        return monomial_rational_power(only(t.terms), r)
     end
-    return raw_leaf(_raw_pow_fallback(base, r))
+    return raw_leaf(raw_pow_fallback(base, r))
 end
 
 Base.sqrt(c::Coeff)::Coeff = c^(1 // 2)
@@ -80,71 +85,79 @@ Base.sqrt(c::Coeff)::Coeff = c^(1 // 2)
 #  Deterministic Total Ordering (`Base.isless`)
 #########################
 
-@inline function _scalar_tuple(z::ExactComplex)
-    return (0, z.re // z.den, z.im // z.den, 0.0, 0.0)
-end
-@inline function _scalar_tuple(z::BigExactComplex)
-    return (0, real(z), imag(z), 0.0, 0.0)
-end
-@inline function _scalar_tuple(z::ComplexF64)
-    return (1, 0 // 1, 0 // 1, real(z), imag(z))
+@inline real_less(a::Float64, b::Float64) = isless(a, b)
+@inline real_less(a::Rational, b::Float64) = isless(a, b)
+@inline real_less(a::Float64, b::Rational) = isless(a, b)
+@inline real_less(a::Rational, b::Rational) = isless(a, b)
+
+@inline real_eq(a::Float64, b::Float64) = isequal(a, b)
+@inline real_eq(a::Rational, b::Float64) = isequal(a, b)
+@inline real_eq(a::Float64, b::Rational) = isequal(a, b)
+@inline real_eq(a::Rational, b::Rational) = isequal(a, b)
+
+@inline function scalar_isless(a::ExactComplex, b::ExactComplex)::Bool
+    lhs_re, rhs_re = widemul(a.re, b.den), widemul(b.re, a.den)
+    lhs_re != rhs_re && return lhs_re < rhs_re
+    return widemul(a.im, b.den) < widemul(b.im, a.den)
 end
 
-function _scalar_isless(a::CoeffScalar, b::CoeffScalar)::Bool
-    ta, tb = _scalar_tuple(a), _scalar_tuple(b)
-    ta[1] == tb[1] || return ta[1] < tb[1]
-    if ta[1] == 0
-        ta[2] == tb[2] || return ta[2] < tb[2]
-        return ta[3] < tb[3]
-    else
-        ta[4] == tb[4] || return ta[4] < tb[4]
-        return ta[5] < tb[5]
-    end
+@inline function scalar_isless(a::CoeffScalar, b::CoeffScalar)::Bool
+    ra, rb = real(a), real(b)
+    real_eq(ra, rb) || return real_less(ra, rb)
+    return real_less(imag(a), imag(b))
 end
 
-function _monomial_isless(a::Monomial, b::Monomial)::Bool
-    if !same_factors(a, b)
-        return term_less(a, b)
-    end
-    return _scalar_isless(monomial_scalar(a), monomial_scalar(b))
+function monomial_isless(a::Monomial, b::Monomial)::Bool
+    same_factors(a, b) || return term_less(a, b)
+    return scalar_isless(monomial_scalar(a), monomial_scalar(b))
 end
 
-function _poly_isless(a::Poly, b::Poly)::Bool
+function poly_isless(a::Poly, b::Poly)::Bool
     ta, tb = a.terms, b.terms
     na, nb = length(ta), length(tb)
     n = min(na, nb)
     @inbounds for i in 1:n
         if !same_factors(ta[i], tb[i]) || !scalar_isequal(ta[i], tb[i])
-            return _monomial_isless(ta[i], tb[i])
+            return monomial_isless(ta[i], tb[i])
         end
     end
     return na < nb
 end
 
+@inline function coeff_order_rank(c::Coeff)::Int
+    t = c.tail
+    t isa Native && return 0
+    t isa Poly && return is_constant_poly(t) ? 0 : 1
+    return 2
+end
+
+@inline function constant_coeff_scalar(c::Coeff)::CoeffScalar
+    t = c.tail
+    t isa Native && return native_scalar(c)
+    return monomial_scalar((t::Poly).terms[1])
+end
+
 function Base.isless(a::Coeff, b::Coeff)::Bool
-    ta, tb = a.tail, b.tail
-    ra = ta isa Native ? 0 : (ta isa Poly ? 1 : 2)
-    rb = tb isa Native ? 0 : (tb isa Poly ? 1 : 2)
+    ra, rb = coeff_order_rank(a), coeff_order_rank(b)
     ra == rb || return ra < rb
-    if ta isa Native && tb isa Native
-        return _scalar_isless(native_scalar(a), native_scalar(b))
-    elseif ta isa Poly && tb isa Poly
-        return _poly_isless(ta, tb)
-    else
-        ra_e = (ta::RawSymbolicCoeff).expr
-        rb_e = (tb::RawSymbolicCoeff).expr
-        isequal(ra_e, rb_e) && return (ta::RawSymbolicCoeff).known_real < (tb::RawSymbolicCoeff).known_real
-        return fkey(ra_e) < fkey(rb_e)
+    if ra == 0
+        return scalar_isless(constant_coeff_scalar(a), constant_coeff_scalar(b))
+    elseif ra == 1
+        return poly_isless(a.tail::Poly, b.tail::Poly)
     end
+    ta, tb = a.tail::RawSymbolicCoeff, b.tail::RawSymbolicCoeff
+    isequal(ta.expr, tb.expr) && return ta.known_real < tb.known_real
+    return atom_less(ta.expr, tb.expr)
 end
 
 #########################
 #  AD-Safe Numeric Lowering (`scalar_value`)
 #########################
 
-@inline function _exact_real_to(::Type{R}, num::Integer, den::Integer)::R where {R<:Real}
-    return convert(R, num) / convert(R, den)
-end
+@inline exact_real_to(::Type{R}, num::Integer, den::Integer) where {R <: Base.IEEEFloat} =
+    R(num // den)
+@inline exact_real_to(::Type{R}, num::Integer, den::Integer) where {R <: Real} =
+    convert(R, num) / convert(R, den)
 
 """
     scalar_value(::Type{T}, x[, env])
@@ -154,126 +167,241 @@ AD-safe, precision-preserving numeric lowering of a [`GaussianRational`](@ref) o
 `Complex{R}`, `ForwardDiff.Dual`, etc.) without intermediate `Float64` casts.
 
 When `env` (an `AbstractDict` mapping variables or `Symbol`s to values) is supplied,
-symbolic variables in polynomial `Coeff` values are evaluated in type `T`.
+symbolic variables in polynomial or raw symbolic `Coeff` values are evaluated directly
+in type `T`.
 """
-@inline function scalar_value(::Type{R}, z::GaussianRational)::R where {R<:Real}
+@inline function scalar_value(::Type{R}, z::GaussianRational)::R where {R <: Real}
     iszero(z.im) || throw(InexactError(:scalar_value, R, z))
-    return _exact_real_to(R, z.re, z.den)
+    return exact_real_to(R, z.re, z.den)
 end
 
-@inline function scalar_value(::Type{Complex{R}}, z::GaussianRational)::Complex{R} where {R<:Real}
-    return Complex{R}(_exact_real_to(R, z.re, z.den), _exact_real_to(R, z.im, z.den))
+@inline function scalar_value(::Type{Complex{R}}, z::GaussianRational)::Complex{R} where {R <: Real}
+    return Complex{R}(exact_real_to(R, z.re, z.den), exact_real_to(R, z.im, z.den))
 end
 
-@inline function _scalar_to_target(::Type{R}, z::ComplexF64)::R where {R<:Real}
+@inline function scalar_to_target(::Type{R}, z::ComplexF64)::R where {R <: Real}
     iszero(imag(z)) || throw(InexactError(:scalar_value, R, z))
     return convert(R, real(z))
 end
-@inline function _scalar_to_target(::Type{Complex{R}}, z::ComplexF64)::Complex{R} where {R<:Real}
+@inline function scalar_to_target(::Type{Complex{R}}, z::ComplexF64)::Complex{R} where {R <: Real}
     return Complex{R}(convert(R, real(z)), convert(R, imag(z)))
 end
-@inline _scalar_to_target(::Type{T}, z::GaussianRational) where {T<:Number} =
+@inline scalar_to_target(::Type{T}, z::GaussianRational) where {T <: Number} =
     scalar_value(T, z)
 
-@inline function _real_base_type(::Type{R}) where {R<:Real}
-    return R
-end
-@inline function _real_base_type(::Type{Complex{R}}) where {R<:Real}
-    return R
-end
+@inline real_base_type(::Type{R}) where {R <: Real} = R
+@inline real_base_type(::Type{Complex{R}}) where {R <: Real} = R
 
-function _eval_radical_power(::Type{T}, p::RadicalPrime, e::Rational{Int})::T where {T<:Number}
-    R = _real_base_type(T)
+function eval_radical_power(::Type{T}, p::RadicalPrime, e::Rational{Int})::T where {T <: Number}
+    R = real_base_type(T)
     base = convert(R, p)
     val = if e == 1 // 2
         sqrt(base)
     elseif e == -1 // 2
         inv(sqrt(base))
+    elseif e == 1 // 3
+        cbrt(base)
     else
-        base^(_exact_real_to(R, numerator(e), denominator(e)))
+        base^exact_real_to(R, numerator(e), denominator(e))
     end
     return convert(T, val)
 end
 
-function _lookup_env_var(env::AbstractDict, sym::RawExpression)
-    haskey(env, sym) && return env[sym]
+function try_lookup_env(env::AbstractDict, sym::RawExpression)
+    haskey(env, sym) && return (true, env[sym])
     n = Num(sym)
-    haskey(env, n) && return env[n]
+    haskey(env, n) && return (true, env[n])
     if SymbolicUtils.issym(sym)
-        sname = Symbol(string(sym))
-        haskey(env, sname) && return env[sname]
+        sname = nameof(sym)
+        haskey(env, sname) && return (true, env[sname])
     end
-    return throw(KeyError(sym))
+    return (false, nothing)
 end
 
-function _eval_monomial_value(
-    ::Type{T}, m::Monomial, env::Union{Nothing,AbstractDict}
-)::T where {T<:Number}
-    acc = _scalar_to_target(T, monomial_scalar(m))
-    R = _real_base_type(T)
+function eval_const_to(::Type{T}, v)::T where {T <: Number}
+    R = real_base_type(T)
+    v isa Rational && return convert(T, exact_real_to(R, numerator(v), denominator(v)))
+    if v isa Complex{<:Rational}
+        re = exact_real_to(R, numerator(real(v)), denominator(real(v)))
+        im_ = exact_real_to(R, numerator(imag(v)), denominator(imag(v)))
+        T <: Real && !iszero(im_) && throw(InexactError(:scalar_value, T, v))
+        return T <: Real ? convert(T, re) : Complex{R}(re, im_)
+    end
+    if v isa Complex && T <: Real
+        iszero(imag(v)) || throw(InexactError(:scalar_value, T, v))
+        return convert(T, real(v))
+    end
+    return convert(T, v)
+end
+
+function eval_power_in_target(::Type{T}, base::T, exponent::Rational{Int})::T where {T <: Number}
+    R = real_base_type(T)
+    isone(denominator(exponent)) && return base^Int(numerator(exponent))
+    exponent == 1 // 2 && return sqrt(base)
+    exponent == -1 // 2 && return inv(sqrt(base))
+    if T <: Real && exponent == 1 // 3
+        return cbrt(base)
+    end
+    return base^exact_real_to(R, numerator(exponent), denominator(exponent))
+end
+
+function eval_raw(::Type{T}, x::RawExpression, env::Union{Nothing, AbstractDict})::T where {T <: Number}
+    if env !== nothing
+        found, val = try_lookup_env(env, x)
+        found && return convert(T, val)
+    end
+    if is_radical_atom(x)
+        return convert(T, convert(real_base_type(T), x.val::RadicalPrime))
+    elseif is_imaginary_unit(x)
+        T <: Real && throw(InexactError(:scalar_value, T, im))
+        return convert(T, im)
+    elseif SymbolicUtils.isconst(x)
+        return with_const(v -> eval_const_to(T, v), x)
+    elseif SymbolicUtils.issym(x)
+        env === nothing && throw(
+            ArgumentError(
+                "cannot lower symbolic variable `$(x)` in `scalar_value` without an `env` dictionary",
+            ),
+        )
+        throw(KeyError(x))
+    end
+    SymbolicUtils.iscall(x) || throw(ArgumentError("cannot evaluate `$(x)` in `scalar_value`"))
+    op = SymbolicUtils.operation(x)
+    args = SymbolicUtils.arguments(x)
+    if op === (+)
+        acc = zero(T)
+        for a in args
+            acc += eval_raw(T, a, env)
+        end
+        return acc
+    elseif op === (*)
+        acc = one(T)
+        for a in args
+            acc *= eval_raw(T, a, env)
+        end
+        return acc
+    elseif op === (-)
+        length(args) == 1 && return -eval_raw(T, args[1], env)
+        return eval_raw(T, args[1], env) - eval_raw(T, args[2], env)
+    elseif op === (/) && length(args) == 2
+        return eval_raw(T, args[1], env) / eval_raw(T, args[2], env)
+    elseif op === (^) && length(args) == 2
+        base = eval_raw(T, args[1], env)
+        if is_const_int(args[2])
+            return base^const_int(args[2])
+        elseif is_rational_exponent(args[2])
+            return eval_power_in_target(T, base, rational_exponent(args[2]))
+        end
+        return base^eval_raw(T, args[2], env)
+    elseif op === expim && length(args) == 1
+        R = real_base_type(T)
+        angle = eval_raw(R, only(args), env)
+        val = complex(cos(angle), sin(angle))
+        if T <: Real
+            iszero(imag(val)) || throw(InexactError(:scalar_value, T, val))
+            return convert(T, real(val))
+        end
+        return convert(T, val)
+    elseif op === complex && length(args) == 2
+        R = real_base_type(T)
+        re = eval_raw(R, args[1], env)
+        im_ = eval_raw(R, args[2], env)
+        if T <: Real
+            iszero(im_) || throw(InexactError(:scalar_value, T, complex(re, im_)))
+            return convert(T, re)
+        end
+        return Complex{R}(re, im_)
+    elseif length(args) == 1
+        arg = only(args)
+        if op === conj
+            return conj(eval_raw(T, arg, env))
+        elseif op === real
+            return convert(T, real(eval_raw(Complex{real_base_type(T)}, arg, env)))
+        elseif op === imag
+            return convert(T, imag(eval_raw(Complex{real_base_type(T)}, arg, env)))
+        elseif op === abs
+            return convert(T, abs(eval_raw(Complex{real_base_type(T)}, arg, env)))
+        elseif op === abs2
+            return convert(T, abs2(eval_raw(Complex{real_base_type(T)}, arg, env)))
+        elseif op === cos
+            return cos(eval_raw(T, arg, env))
+        elseif op === sin
+            return sin(eval_raw(T, arg, env))
+        elseif op === tan
+            return tan(eval_raw(T, arg, env))
+        elseif op === cosh
+            return cosh(eval_raw(T, arg, env))
+        elseif op === sinh
+            return sinh(eval_raw(T, arg, env))
+        elseif op === tanh
+            return tanh(eval_raw(T, arg, env))
+        elseif op === exp
+            return exp(eval_raw(T, arg, env))
+        elseif op === log
+            return log(eval_raw(T, arg, env))
+        elseif op === sqrt
+            return sqrt(eval_raw(T, arg, env))
+        elseif op === cbrt
+            val = eval_raw(T, arg, env)
+            return T <: Real ? cbrt(val) : val^exact_real_to(real_base_type(T), 1, 3)
+        elseif op === cis
+            val = cis(eval_raw(real_base_type(T), arg, env))
+            if T <: Real
+                iszero(imag(val)) || throw(InexactError(:scalar_value, T, val))
+                return convert(T, real(val))
+            end
+            return convert(T, val)
+        end
+    end
+    throw(ArgumentError("unsupported operation `$(op)` in `scalar_value` for `$(x)`"))
+end
+
+function eval_monomial_value(
+        ::Type{T}, m::Monomial, env::Union{Nothing, AbstractDict},
+    )::T where {T <: Number}
+    acc = scalar_to_target(T, monomial_scalar(m))
     @inbounds for i in eachindex(m.syms)
         s = m.syms[i]
         e = m.exps[i]
         if is_radical_atom(s)
-            acc *= _eval_radical_power(T, s.val::RadicalPrime, e)
-        elseif env !== nothing
-            v = convert(T, _lookup_env_var(env, s))
-            if isone(denominator(e))
-                acc *= v^Int(numerator(e))
-            elseif e == 1 // 2
-                acc *= sqrt(v)
-            elseif e == -1 // 2
-                acc *= inv(sqrt(v))
-            else
-                acc *= v^(_exact_real_to(R, numerator(e), denominator(e)))
-            end
+            acc *= eval_radical_power(T, s.val::RadicalPrime, e)
         else
-            throw(
-                ArgumentError(
-                    "cannot lower symbolic variable `$(s)` in `scalar_value` without an `env` dictionary",
-                ),
-            )
+            v = eval_raw(T, s, env)
+            acc *= eval_power_in_target(T, v, e)
         end
     end
     return acc
 end
 
-function _eval_poly_value(
-    ::Type{T}, terms::Vector{Monomial{E}}, env::Union{Nothing,AbstractDict}
-)::T where {T<:Number,E<:ExactScalar}
+function eval_poly_value(
+        ::Type{T}, terms::Vector{Monomial{E}}, env::Union{Nothing, AbstractDict},
+    )::T where {T <: Number, E <: ExactScalar}
     acc = zero(T)
     @inbounds for m in terms
-        acc += _eval_monomial_value(T, m, env)
+        acc += eval_monomial_value(T, m, env)
     end
     return acc
 end
 
-function scalar_value(::Type{T}, c::Coeff)::T where {T<:Number}
+function scalar_value(::Type{T}, c::Coeff)::T where {T <: Number}
     t = c.tail
-    t isa Native && return _scalar_to_target(T, native_scalar(c))
-    if t isa Poly
-        return _eval_poly_value(T, t.terms, nothing)
-    end
-    return throw(
-        ArgumentError("cannot lower raw symbolic Coeff `$(c)` in `scalar_value` without `env`")
-    )
+    t isa Native && return scalar_to_target(T, native_scalar(c))
+    t isa Poly && return eval_poly_value(T, t.terms, nothing)
+    return eval_raw(T, (t::RawSymbolicCoeff).expr, nothing)
 end
 
-function scalar_value(::Type{T}, c::Coeff, env::AbstractDict)::T where {T<:Number}
+function scalar_value(::Type{T}, c::Coeff, env::AbstractDict)::T where {T <: Number}
     t = c.tail
-    t isa Native && return _scalar_to_target(T, native_scalar(c))
-    if t isa Poly
-        return _eval_poly_value(T, t.terms, env)
-    end
-    subbed = substitute_cnum(c, env)
-    return scalar_value(T, subbed)
+    t isa Native && return scalar_to_target(T, native_scalar(c))
+    t isa Poly && return eval_poly_value(T, t.terms, env)
+    return eval_raw(T, (t::RawSymbolicCoeff).expr, env)
 end
 
 #########################
 #  Perturbation & Laurent-Polynomial Inspection API
 #########################
 
-@inline function _unwrap_var_atom(v)::RawExpression
+@inline function unwrap_var_atom(v)::RawExpression
     if v isa RawExpression
         return v
     elseif v isa Num
@@ -309,24 +437,23 @@ function variables(c::Coeff)::Vector{RawExpression}
         end
         return out
     end
-    # Fallback for RawSymbolicCoeff: collect symbolic leaves
-    _collect_raw_vars!(out, t.expr)
+    collect_raw_vars!(out, t.expr)
     return out
 end
 
-function _collect_raw_vars!(out::Vector{RawExpression}, x::RawExpression)
+function collect_raw_vars!(out::Vector{RawExpression}, x::RawExpression)
     if SymbolicUtils.issym(x)
         any(y -> y === x, out) || push!(out, x)
         return out
     elseif SymbolicUtils.iscall(x)
         for arg in SymbolicUtils.arguments(x)
-            arg isa RawExpression && _collect_raw_vars!(out, arg)
+            arg isa RawExpression && collect_raw_vars!(out, arg)
         end
     end
     return out
 end
 
-function _monomial_coeff(m::Monomial{E})::Coeff where {E<:ExactScalar}
+function monomial_coeff(m::Monomial{E})::Coeff where {E <: ExactScalar}
     isempty(m.syms) && return scalar_coeff(monomial_scalar(m))
     return from_poly(Monomial{E}[m])
 end
@@ -340,33 +467,31 @@ function poly_terms(c::Coeff)::Vector{Coeff}
     iszero(c) && return Coeff[]
     t = c.tail
     t isa Native && return Coeff[c]
-    if t isa Poly
-        return _split_poly_terms(t.terms)
-    end
+    t isa Poly && return split_poly_terms(t.terms)
     return Coeff[c]
 end
 
-function _split_poly_terms(terms::Vector{Monomial{E}})::Vector{Coeff} where {E<:ExactScalar}
+function split_poly_terms(terms::Vector{Monomial{E}})::Vector{Coeff} where {E <: ExactScalar}
     out = Vector{Coeff}(undef, length(terms))
     @inbounds for i in eachindex(terms)
-        out[i] = _monomial_coeff(terms[i])
+        out[i] = monomial_coeff(terms[i])
     end
     return out
 end
 
-@inline function _monomial_exponent(m::Monomial, atom::RawExpression)::Rational{Int}
+@inline function monomial_exponent(m::Monomial, atom::RawExpression)::Rational{Int}
     @inbounds for i in eachindex(m.syms)
         m.syms[i] === atom && return m.exps[i]
     end
     return 0 // 1
 end
 
-function _poly_extremal_exponent(
-    terms::Vector{Monomial{E}}, atom::RawExpression, take_max::Bool
-)::Rational{Int} where {E<:ExactScalar}
-    best = _monomial_exponent(terms[1], atom)
+function poly_extremal_exponent(
+        terms::Vector{Monomial{E}}, atom::RawExpression, take_max::Bool,
+    )::Rational{Int} where {E <: ExactScalar}
+    best = monomial_exponent(terms[1], atom)
     @inbounds for i in 2:length(terms)
-        e = _monomial_exponent(terms[i], atom)
+        e = monomial_exponent(terms[i], atom)
         if take_max ? (e > best) : (e < best)
             best = e
         end
@@ -382,10 +507,10 @@ Return the highest exact rational power of `var` appearing in polynomial `Coeff`
 """
 function max_exponent(c::Coeff, var)::Rational{Int}
     iszero(c) && throw(ArgumentError("max_exponent is undefined for zero Coeff"))
-    atom = _unwrap_var_atom(var)
+    atom = unwrap_var_atom(var)
     t = c.tail
     t isa Native && return 0 // 1
-    t isa Poly && return _poly_extremal_exponent(t.terms, atom, true)
+    t isa Poly && return poly_extremal_exponent(t.terms, atom, true)
     return throw(ArgumentError("max_exponent requires a polynomial Coeff, got `$c`"))
 end
 
@@ -396,22 +521,22 @@ Return the lowest exact rational power of `var` appearing in polynomial `Coeff` 
 """
 function min_exponent(c::Coeff, var)::Rational{Int}
     iszero(c) && throw(ArgumentError("min_exponent is undefined for zero Coeff"))
-    atom = _unwrap_var_atom(var)
+    atom = unwrap_var_atom(var)
     t = c.tail
     t isa Native && return 0 // 1
-    t isa Poly && return _poly_extremal_exponent(t.terms, atom, false)
+    t isa Poly && return poly_extremal_exponent(t.terms, atom, false)
     return throw(ArgumentError("min_exponent requires a polynomial Coeff, got `$c`"))
 end
 
-function _truncate_poly_terms(
-    terms::Vector{Monomial{E}},
-    atom::RawExpression,
-    min_exp::Union{Nothing,Rational{Int}},
-    max_exp::Union{Nothing,Rational{Int}},
-)::Coeff where {E<:ExactScalar}
+function truncate_poly_terms(
+        terms::Vector{Monomial{E}},
+        atom::RawExpression,
+        min_exp::Union{Nothing, Rational{Int}},
+        max_exp::Union{Nothing, Rational{Int}},
+    )::Coeff where {E <: ExactScalar}
     kept = Monomial{E}[]
     @inbounds for m in terms
-        e = _monomial_exponent(m, atom)
+        e = monomial_exponent(m, atom)
         min_exp !== nothing && e < min_exp && continue
         max_exp !== nothing && e > max_exp && continue
         push!(kept, m)
@@ -426,13 +551,13 @@ Retain only monomials of polynomial `Coeff` `c` whose exponent of `var` satisfie
 `min <= exponent <= max`.
 """
 function truncate_exponent(
-    c::Coeff,
-    var;
-    min::Union{Nothing,Integer,Rational}=nothing,
-    max::Union{Nothing,Integer,Rational}=nothing,
-)::Coeff
+        c::Coeff,
+        var;
+        min::Union{Nothing, Integer, Rational} = nothing,
+        max::Union{Nothing, Integer, Rational} = nothing,
+    )::Coeff
     iszero(c) && return CNUM_ZERO
-    atom = _unwrap_var_atom(var)
+    atom = unwrap_var_atom(var)
     min_r = min === nothing ? nothing : Rational{Int}(min)
     max_r = max === nothing ? nothing : Rational{Int}(max)
     t = c.tail
@@ -441,29 +566,29 @@ function truncate_exponent(
         max_r !== nothing && (0 // 1) > max_r && return CNUM_ZERO
         return c
     elseif t isa Poly
-        return _truncate_poly_terms(t.terms, atom, min_r, max_r)
+        return truncate_poly_terms(t.terms, atom, min_r, max_r)
     end
     return throw(ArgumentError("truncate_exponent requires a polynomial Coeff, got `$c`"))
 end
 
-function _parse_monomial_pattern(mono)::Tuple{Vector{RawExpression},Vector{Rational{Int}}}
+function parse_monomial_pattern(mono)::Tuple{Vector{RawExpression}, Vector{Rational{Int}}}
     cm = to_cnum(mono)
     t = cm.tail
     if t isa Native
         isone(native_scalar(cm)) || throw(
-            ArgumentError("expected a unit-coefficient monomial pattern, got `$mono`")
+            ArgumentError("expected a unit-coefficient monomial pattern, got `$mono`"),
         )
         return (RawExpression[], Rational{Int}[])
     elseif t isa Poly && length(t.terms) == 1
         m = only(t.terms)
         isone(monomial_scalar(m)) || throw(
-            ArgumentError("expected a unit-coefficient monomial pattern, got `$mono`")
+            ArgumentError("expected a unit-coefficient monomial pattern, got `$mono`"),
         )
         syms = RawExpression[]
         exps = Rational{Int}[]
         for i in eachindex(m.syms)
             is_radical_atom(m.syms[i]) && throw(
-                ArgumentError("monomial pattern cannot contain numeric radicals: `$mono`")
+                ArgumentError("monomial pattern cannot contain numeric radicals: `$mono`"),
             )
             push!(syms, m.syms[i])
             push!(exps, m.exps[i])
@@ -473,37 +598,37 @@ function _parse_monomial_pattern(mono)::Tuple{Vector{RawExpression},Vector{Ratio
     return throw(ArgumentError("expected a single monomial pattern, got `$mono`"))
 end
 
-function _resolve_check_vars(
-    pat_syms::Vector{RawExpression}, vars
-)::Vector{RawExpression}
+function resolve_check_vars(
+        pat_syms::Vector{RawExpression}, vars,
+    )::Vector{RawExpression}
     vars === nothing && return pat_syms
     out = copy(pat_syms)
     for v in vars
-        a = _unwrap_var_atom(v)
+        a = unwrap_var_atom(v)
         any(x -> x === a, out) || push!(out, a)
     end
     return out
 end
 
-function _monomial_matches_pattern(
-    m::Monomial,
-    pat_syms::Vector{RawExpression},
-    pat_exps::Vector{Rational{Int}},
-    check_vars::Vector{RawExpression},
-)::Bool
+function monomial_matches_pattern(
+        m::Monomial,
+        pat_syms::Vector{RawExpression},
+        pat_exps::Vector{Rational{Int}},
+        check_vars::Vector{RawExpression},
+    )::Bool
     @inbounds for i in eachindex(pat_syms)
-        _monomial_exponent(m, pat_syms[i]) == pat_exps[i] || return false
+        monomial_exponent(m, pat_syms[i]) == pat_exps[i] || return false
     end
     @inbounds for v in check_vars
         any(x -> x === v, pat_syms) && continue
-        iszero(_monomial_exponent(m, v)) || return false
+        iszero(monomial_exponent(m, v)) || return false
     end
     return true
 end
 
-function _strip_monomial_pattern(
-    m::Monomial{E}, pat_syms::Vector{RawExpression}
-)::Monomial{E} where {E<:ExactScalar}
+function strip_monomial_pattern(
+        m::Monomial{E}, pat_syms::Vector{RawExpression},
+    )::Monomial{E} where {E <: ExactScalar}
     isempty(pat_syms) && return m
     nsyms = RawExpression[]
     nexps = Rational{Int}[]
@@ -516,17 +641,17 @@ function _strip_monomial_pattern(
     return Monomial{E}(monomial_scalar(m), nsyms, nexps)
 end
 
-function _extract_poly_sector(
-    terms::Vector{Monomial{E}},
-    pat_syms::Vector{RawExpression},
-    pat_exps::Vector{Rational{Int}},
-    check_vars::Vector{RawExpression},
-    strip::Bool,
-)::Coeff where {E<:ExactScalar}
+function extract_poly_sector(
+        terms::Vector{Monomial{E}},
+        pat_syms::Vector{RawExpression},
+        pat_exps::Vector{Rational{Int}},
+        check_vars::Vector{RawExpression},
+        strip::Bool,
+    )::Coeff where {E <: ExactScalar}
     kept = Monomial{E}[]
     @inbounds for m in terms
-        _monomial_matches_pattern(m, pat_syms, pat_exps, check_vars) || continue
-        push!(kept, strip ? _strip_monomial_pattern(m, pat_syms) : m)
+        monomial_matches_pattern(m, pat_syms, pat_exps, check_vars) || continue
+        push!(kept, strip ? strip_monomial_pattern(m, pat_syms) : m)
     end
     return from_poly(kept)
 end
@@ -540,15 +665,15 @@ Return the sub-expression of polynomial `Coeff` `c` matching the exact variable 
 When `vars` is omitted, matches every variable appearing in `mono`. When `vars` is given,
 every variable in `vars` not in `mono` must appear with exponent `0`.
 """
-function sector(c::Coeff, mono; vars=nothing)::Coeff
+function sector(c::Coeff, mono; vars = nothing)::Coeff
     iszero(c) && return CNUM_ZERO
-    pat_syms, pat_exps = _parse_monomial_pattern(mono)
-    check_vars = _resolve_check_vars(pat_syms, vars)
+    pat_syms, pat_exps = parse_monomial_pattern(mono)
+    check_vars = resolve_check_vars(pat_syms, vars)
     t = c.tail
     if t isa Native
         return isempty(pat_syms) ? c : CNUM_ZERO
     elseif t isa Poly
-        return _extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, false)
+        return extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, false)
     end
     return throw(ArgumentError("sector requires a polynomial Coeff, got `$c`"))
 end
@@ -559,15 +684,15 @@ end
 Extract the coefficient multiplying monomial `mono` in polynomial `Coeff` `c`, stripping
 `mono`. See [`sector`](@ref) for `vars` semantics.
 """
-function coeff(c::Coeff, mono; vars=nothing)::Coeff
+function coeff(c::Coeff, mono; vars = nothing)::Coeff
     iszero(c) && return CNUM_ZERO
-    pat_syms, pat_exps = _parse_monomial_pattern(mono)
-    check_vars = _resolve_check_vars(pat_syms, vars)
+    pat_syms, pat_exps = parse_monomial_pattern(mono)
+    check_vars = resolve_check_vars(pat_syms, vars)
     t = c.tail
     if t isa Native
         return isempty(pat_syms) ? c : CNUM_ZERO
     elseif t isa Poly
-        return _extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, true)
+        return extract_poly_sector(t.terms, pat_syms, pat_exps, check_vars, true)
     end
     return throw(ArgumentError("coeff requires a polynomial Coeff, got `$c`"))
 end

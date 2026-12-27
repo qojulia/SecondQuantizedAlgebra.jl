@@ -474,4 +474,60 @@ end
             @test (@inferred to_num(c)) isa Complex{Num}
         end
     end
+
+    @testset "Tier 0 arithmetic, radical, rational-zero & complexity regressions" begin
+        @variables x::Real y::Real g::Real
+
+        # Fractional-exponent conj/cnum_is_real soundness for unconstrained real variables
+        rx = Coeff(x)^(1 // 2)
+        @test !isequal(conj(rx), rx)
+        @test !ExactCoefficients.cnum_is_real(rx)
+        @test_throws ArgumentError expim(rx)
+        @test isequal(conj(sqrt(Coeff(2))), sqrt(Coeff(2)))
+        @test ExactCoefficients.cnum_is_real(sqrt(Coeff(2)))
+        @test isequal(imag(sqrt(Coeff(2))), 0)
+
+        # Cross-tier isequal & hash + NaN staying Native
+        @test isequal(Coeff(big(2)^100), Coeff(2.0^100))
+        @test hash(Coeff(big(2)^100)) == hash(Coeff(2.0^100))
+        @test is_native(to_cnum(NaN))
+        @test is_native(to_cnum(ComplexF64(NaN, 1.0)))
+
+        # GaussianRational^n with unsigned / BigInt exponents
+        @test ExactComplex(1, 0)^UInt(0) == one(ExactComplex)
+        @test ExactComplex(2, 1)^UInt(3) == ExactComplex(2, 1)^3
+        @test ExactComplex(2, 0)^big(3) == ExactComplex(8, 0)
+
+        # Exact integer_root beyond 512 bits
+        @test isequal(sqrt(Coeff(big(3)^400)), Coeff(big(3)^200))
+        @test isequal(to_cnum(cbrt(Num(big(5)^300))), Coeff(big(5)^100))
+
+        # Int128 intermediate reduction and zero-mul pure-real/pure-imag inv fast paths
+        big_int = 10^12
+        inv_r = inv(ExactComplex(big_int, 0))
+        @test inv_r isa ExactComplex && inv_r == ExactComplex(1 // big_int, 0 // 1)
+        inv_i = inv(ExactComplex(0, big_int))
+        @test inv_i isa ExactComplex && inv_i == ExactComplex(0 // 1, -1 // big_int)
+        # Product whose intermediate exceeds Int64 but reduces cleanly back into Int64
+        a = ExactComplex(2 * 10^9, 0)
+        b = ExactComplex(1 // (2 * 10^9), 0 // 1)
+        @test a * b === one(ExactComplex)
+
+        # Float rejection & fast binary exponentiation in rational_zero_equiv
+        tiny = to_cnum(1.0e-200) * to_cnum(1 / (x + 1)) - to_cnum(1.0e-200) * to_cnum(1 / (x + 2))
+        @test !iszero(tiny)
+        high_pow = to_cnum(1 / (x^10_000_000 + 1)) - to_cnum(1 / (x^10_000_000 + 2))
+        @test !iszero(high_pow)
+        @test iszero(to_cnum(1 / (x^10_000_000 + 1)) - to_cnum(1 / (1 + x^10_000_000)))
+
+        # Hash-accumulated poly_mul on > 64 products and degrevlex multiplicativity
+        p1 = sum(Coeff(k) * Coeff(x)^k for k in 1:25)
+        p2 = sum(Coeff(k) * Coeff(y)^k for k in 1:25)
+        prod_xy = p1 * p2
+        @test length(prod_xy.tail.terms) == 625
+        @test isequal(
+            SymbolicUtils.substitute(prod_xy, Dict(x => 1, y => 1)),
+            Coeff((25 * 26 ÷ 2)^2),
+        )
+    end
 end

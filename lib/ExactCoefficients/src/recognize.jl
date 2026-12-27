@@ -86,7 +86,7 @@ end
 The coefficient of a raw expression that has no polynomial form. Unlike `raw_coeff`, it
 also recognizes a real expression and a lone unit phase.
 """
-function raw_leaf(x::RawExpression, known_real::Bool = false)
+@noinline function raw_leaf(x::RawExpression, known_real::Bool = false)
     is_phase(x) && return phase_coeff(phase_argument(x))
     real_part, imaginary_part = raw_realimag(x)
     is_const_zero(imaginary_part) && return raw_coeff(real_part, true)
@@ -99,7 +99,10 @@ end
     SymbolicUtils.iscall(b) || return false
     op = SymbolicUtils.operation(b)
     op === getindex && return true
-    op === expim && return true
+    if op === expim
+        args = SymbolicUtils.arguments(b)
+        return length(args) == 1 && SymbolicUtils.symtype(only(args)) <: Real
+    end
     (op === (+) || op === (*) || op === (^) || op === (/) || op === complex) &&
         return false
     args = SymbolicUtils.arguments(b)
@@ -119,7 +122,7 @@ end
     ),
 )
 
-function rational_power(basearg, r::Rational{Int}, x, real_root::Bool)
+@noinline function rational_power(basearg, r::Rational{Int}, x, real_root::Bool)
     if is_exact_number(basearg)
         value = exact_number(basearg)
         value >= 0 && return numeric_radical(value, r, x)
@@ -220,7 +223,7 @@ function fold_tree(leaf::F, x::RawExpression) where {F}
     return leaf(x)
 end
 
-function recognize_sum(args)
+@noinline function recognize_sum(args)
     polys = Poly[]
     znative = CNUM_ZERO
     sym = CNUM_ZERO
@@ -250,7 +253,7 @@ function summed_terms(::Type{E}, polys::Vector{Poly}, constant) where {E}
     return canonical_terms!(terms)
 end
 
-function recognize_prod(args)
+@noinline function recognize_prod(args)
     monomials = Poly[]
     znative = CNUM_ONE
     other = CNUM_ONE

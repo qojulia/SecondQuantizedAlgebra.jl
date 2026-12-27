@@ -74,7 +74,26 @@ Base.isreal(z::GaussianRational) = iszero(z.im)
 Base.real(z::GaussianRational) = z.re // z.den
 Base.imag(z::GaussianRational) = z.im // z.den
 
-@inline function mul_checked(a::GaussianRational{T}, b::GaussianRational{T}) where {T}
+@inline function reduce_int128(re::Int128, im::Int128, den::Int128)
+    if den < 0
+        re = -re
+        im = -im
+        den = -den
+    end
+    g = gcd(gcd(re, im), den)
+    if !isone(g)
+        re = div(re, g)
+        im = div(im, g)
+        den = div(den, g)
+    end
+    if typemin(Int) < re <= typemax(Int) && typemin(Int) < im <= typemax(Int) &&
+            typemin(Int) < den <= typemax(Int)
+        return (unsafe_gaussian(Int(re), Int(im), Int(den)), false)
+    end
+    return (unsafe_gaussian(0, 0, 1), true)
+end
+
+@inline function mul_checked(a::GaussianRational{Int}, b::GaussianRational{Int})
     rr, o1 = Base.mul_with_overflow(a.re, b.re)
     ii, o2 = Base.mul_with_overflow(a.im, b.im)
     ri, o3 = Base.mul_with_overflow(a.re, b.im)
@@ -83,17 +102,28 @@ Base.imag(z::GaussianRational) = z.im // z.den
     im, o6 = Base.add_with_overflow(ri, ir)
     den, o7 = Base.mul_with_overflow(a.den, b.den)
     overflow = o1 | o2 | o3 | o4 | o5 | o6 | o7 | is_edge(re) | is_edge(im) | is_edge(den)
-    overflow && return (a, true)
+    overflow || return (normalized(re, im, den), false)
+    return reduce_int128(
+        widemul(a.re, b.re) - widemul(a.im, b.im),
+        widemul(a.re, b.im) + widemul(a.im, b.re),
+        widemul(a.den, b.den),
+    )
+end
+
+@inline function mul_checked(a::GaussianRational{BigInt}, b::GaussianRational{BigInt})
+    re = a.re * b.re - a.im * b.im
+    im = a.re * b.im + a.im * b.re
+    den = a.den * b.den
     return (normalized(re, im, den), false)
 end
 
-@inline function add_checked(a::GaussianRational{T}, b::GaussianRational{T}) where {T}
+@inline function add_checked(a::GaussianRational{Int}, b::GaussianRational{Int})
     if a.den == b.den
         re, o1 = Base.add_with_overflow(a.re, b.re)
         im, o2 = Base.add_with_overflow(a.im, b.im)
         overflow = o1 | o2 | is_edge(re) | is_edge(im)
-        overflow && return (a, true)
-        return (normalized(re, im, a.den), false)
+        overflow || return (normalized(re, im, a.den), false)
+        return reduce_int128(Int128(a.re) + Int128(b.re), Int128(a.im) + Int128(b.im), Int128(a.den))
     end
     g = gcd(a.den, b.den)
     da, db = div(a.den, g), div(b.den, g)
@@ -105,8 +135,21 @@ end
     im, o6 = Base.add_with_overflow(y1, y2)
     den, o7 = Base.mul_with_overflow(a.den, db)
     overflow = o1 | o2 | o3 | o4 | o5 | o6 | o7 | is_edge(re) | is_edge(im) | is_edge(den)
-    overflow && return (a, true)
-    return (normalized(re, im, den), false)
+    overflow || return (normalized(re, im, den), false)
+    return reduce_int128(
+        widemul(a.re, db) + widemul(b.re, da),
+        widemul(a.im, db) + widemul(b.im, da),
+        widemul(a.den, db),
+    )
+end
+
+@inline function add_checked(a::GaussianRational{BigInt}, b::GaussianRational{BigInt})
+    if a.den == b.den
+        return (normalized(a.re + b.re, a.im + b.im, a.den), false)
+    end
+    g = gcd(a.den, b.den)
+    da, db = div(a.den, g), div(b.den, g)
+    return (normalized(a.re * db + b.re * da, a.im * db + b.im * da, a.den * db), false)
 end
 
 @inline Base.:*(a::GaussianRational{T}, b::GaussianRational{T}) where {T} =
@@ -117,22 +160,49 @@ end
 @inline Base.:-(a::GaussianRational{T}, b::GaussianRational{T}) where {T} = a + (-b)
 @inline Base.conj(z::GaussianRational) = unsafe_gaussian(z.re, -z.im, z.den)
 
-for T in (Int, BigInt)
-    @eval function Base.inv(z::GaussianRational{$T})
-        iszero(z) && throw(DivideError())
-        r2, o1 = Base.mul_with_overflow(z.re, z.re)
-        i2, o2 = Base.mul_with_overflow(z.im, z.im)
-        den, o3 = Base.add_with_overflow(r2, i2)
-        re, o4 = Base.mul_with_overflow(z.den, z.re)
-        im, o5 = Base.mul_with_overflow(z.den, z.im)
-        overflow = o1 | o2 | o3 | o4 | o5 | is_edge(den) | is_edge(re) | is_edge(im)
-        return overflow_result(overflow ? z : normalized(re, -im, den), overflow)
+function Base.inv(z::GaussianRational{Int})
+    iszero(z) && throw(DivideError())
+    if iszero(z.im)
+        return z.re > 0 ? unsafe_gaussian(z.den, 0, z.re) : unsafe_gaussian(-z.den, 0, -z.re)
+    elseif iszero(z.re)
+        return z.im > 0 ? unsafe_gaussian(0, -z.den, z.im) : unsafe_gaussian(0, z.den, -z.im)
     end
+    r2, o1 = Base.mul_with_overflow(z.re, z.re)
+    i2, o2 = Base.mul_with_overflow(z.im, z.im)
+    den, o3 = Base.add_with_overflow(r2, i2)
+    re, o4 = Base.mul_with_overflow(z.den, z.re)
+    im, o5 = Base.mul_with_overflow(z.den, z.im)
+    overflow = o1 | o2 | o3 | o4 | o5 | is_edge(den) | is_edge(re) | is_edge(im)
+    overflow || return normalized(re, -im, den)
+    res, still_overflow = reduce_int128(
+        widemul(z.den, z.re),
+        -widemul(z.den, z.im),
+        widemul(z.re, z.re) + widemul(z.im, z.im),
+    )
+    return overflow_result(res, still_overflow)
+end
+
+function Base.inv(z::GaussianRational{BigInt})
+    iszero(z) && throw(DivideError())
+    if iszero(z.im)
+        return z.re > 0 ? unsafe_gaussian(z.den, zero(BigInt), z.re) :
+            unsafe_gaussian(-z.den, zero(BigInt), -z.re)
+    elseif iszero(z.re)
+        return z.im > 0 ? unsafe_gaussian(zero(BigInt), -z.den, z.im) :
+            unsafe_gaussian(zero(BigInt), z.den, -z.im)
+    end
+    den = z.re * z.re + z.im * z.im
+    return normalized(z.den * z.re, -(z.den * z.im), den)
 end
 
 function Base.:^(z::GaussianRational, n::Integer)
-    n == typemin(n) && throw(OverflowError("exact power with exponent typemin"))
-    n < 0 && return inv(z)^(-n)
+    if n < 0
+        if n isa Base.BitSigned && n == typemin(n)
+            throw(OverflowError("exact power with exponent typemin"))
+        end
+        return inv(z)^(-n)
+    end
+    n == 0 && return one(z)
     result = isodd(n) ? z : one(z)
     base = z
     n >>= 1
@@ -154,7 +224,9 @@ Base.isequal(a::ComplexF64, b::GaussianRational) = isequal(b, a)
 Base.hash(z::GaussianRational, h::UInt) =
     isone(z.den) ? hash(Complex(z.re, z.im), h) : hash(Complex(real(z), imag(z)), h)
 
-Base.abs2(z::GaussianRational) = (big(z.re)^2 + big(z.im)^2) // big(z.den)^2
+Base.abs2(z::GaussianRational{Int}) =
+    (widemul(z.re, z.re) + widemul(z.im, z.im)) // widemul(z.den, z.den)
+Base.abs2(z::GaussianRational{BigInt}) = (z.re^2 + z.im^2) // z.den^2
 Base.abs(z::GaussianRational) = abs(ComplexF64(z))
 Base.Complex{Float64}(z::GaussianRational) =
     ComplexF64(Float64(z.re // z.den), Float64(z.im // z.den))

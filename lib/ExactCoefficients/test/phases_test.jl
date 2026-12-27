@@ -502,4 +502,37 @@ using Test
         differentiated = Symbolics.derivative(phase, θ)
         @test Symbolics.simplify(differentiated - im * phase) == 0
     end
+
+    @testset "Tier 0 phase algebra & nested validation regressions" begin
+        @variables θ::Real ω::Real t::Real Δ::Real
+
+        # Complex amplitude in rewrite_phase preserves imaginary part
+        c_amp = (1 + im) * expim(θ)
+        pt = phase_terms(c_amp)
+        @test length(pt) == 1
+        @test isequal(pt[1].amplitude, Coeff(1 + im))
+        @test isequal(pt[1].phase, θ)
+
+        # mul_coeff_slow cancels opposite phases attached to raw quotients
+        quot_phase = (expim(ω * t) / (Δ + ω)) * expim(-ω * t)
+        @test isequal(quot_phase, to_cnum(1 / (Δ + ω)))
+
+        # leading_sign / scale_expanded handles division angles
+        @test isequal(expim(-θ / ω), conj(expim(θ / ω)))
+        @test isone(expim(-θ / ω) * expim(θ / ω))
+
+        # Float unit_modulus tolerance on cis(1.6)
+        @test ExactCoefficients.unit_modulus(cis(1.6))
+
+        # exponential_form handles cis wrapped in Coeff
+        @test isequal(exponential_form(to_cnum(cis(θ))), expim(θ))
+
+        # Nested Poly phase substitution validation
+        raw_phase = SymbolicUtils.term(
+            expim, SymbolicUtils.unwrap(θ);
+            type = Complex{Real}, shape = UnitRange{Int}[],
+        )
+        nested = to_cnum(sin(Num(raw_phase)))
+        @test_throws ArgumentError substitute(nested, Dict(θ => im))
+    end
 end

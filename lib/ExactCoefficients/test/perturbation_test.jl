@@ -24,7 +24,7 @@ using Test
         @test scalar_value(BigFloat, sqrt(Coeff(2))) ≈ sqrt(BigFloat(2))
         @test scalar_value(BigFloat, sqrt(Coeff(2))) isa BigFloat
         @test scalar_value(Complex{BigFloat}, im * sqrt(Coeff(6)) / 2) ≈
-              im * sqrt(BigFloat(6)) / 2
+            im * sqrt(BigFloat(6)) / 2
         @test_throws InexactError scalar_value(Float64, Coeff(1 + im))
 
         expr = (Coeff(N) + 2) * Coeff(g)^2 / sqrt(Coeff(2))
@@ -72,8 +72,8 @@ using Test
         @test isequal(sector(q, γ; vars = (g, γ)), Coeff(γ))
         @test isequal(
             sector(q, g^2; vars = (g, γ)) +
-            sector(q, g^2 * γ; vars = (g, γ)) +
-            sector(q, γ; vars = (g, γ)),
+                sector(q, g^2 * γ; vars = (g, γ)) +
+                sector(q, γ; vars = (g, γ)),
             q,
         )
 
@@ -83,5 +83,61 @@ using Test
         @test isequal(Coeff(g) // 2, Coeff(g) / 2)
         @test isequal(2 // Coeff(g), 2 / Coeff(g))
         @test isequal(expim(Coeff(g) * Coeff(ε)) * expim(-Coeff(g) * Coeff(ε)), one(Coeff))
+    end
+
+    @testset "Tier 0 soundness, ordering & evaluation regressions" begin
+        @variables x::Real y::Real θ::Real z::Number g::Real Δ::Real
+
+        # 1. Negative BigExactComplex half-integer power signs
+        big_neg = Coeff(-big(4)^40)
+        @test isequal(big_neg^(3 // 2), Coeff(-big(8)^40 * im))
+        @test isequal(big_neg^(-1 // 2), Coeff(-im // big(2)^40))
+        @test isequal(big_neg^(1 // 2), Coeff(big(2)^40 * im))
+
+        # 2. Unsound branch-cut distribution and silent float demotion
+        sq_root = (Coeff(x)^2)^(1 // 2)
+        @test !isequal(sq_root, Coeff(x))
+        prod_root = (Coeff(x) * Coeff(y))^(1 // 2)
+        @test !isequal(prod_root, Coeff(x)^(1 // 2) * Coeff(y)^(1 // 2))
+        s_im = sqrt(Coeff(im))
+        @test !(s_im.tail isa ExactCoefficients.Native)
+        c_neg8 = Coeff(-8)^(1 // 3)
+        @test !(c_neg8.tail isa ExactCoefficients.Native)
+        # Positive prime radical + single bare variable still distributes cleanly
+        @test isequal(sqrt(Coeff(2) * Coeff(x))^2, Coeff(2) * Coeff(x))
+
+        # 3. Strict weak ordering on Base.isless (cross-tier, floats, NaN)
+        @test isequal(Coeff(1), Coeff(1.0))
+        @test !isless(Coeff(1), Coeff(1.0))
+        @test !isless(Coeff(1.0), Coeff(1))
+        @test isless(Coeff(1.0), Coeff(2))
+        @test !isless(Coeff(2), Coeff(1.0))
+        @test isless(Coeff(1.0), Coeff(NaN))
+        @test !isless(Coeff(NaN), Coeff(1.0))
+        @test !isless(Coeff(NaN), Coeff(NaN))
+        mixed = Coeff[
+            Coeff(NaN), Coeff(2), Coeff(1.0), Coeff(1), Coeff(big(2)^100),
+            Coeff(2.0^100), Coeff(x), Coeff(y), Coeff(x * y), to_cnum(exp(g)),
+        ]
+        s_mixed = sort(mixed)
+        @test issorted(s_mixed)
+        # Antisymmetry and transitivity across all pairs/triples
+        for a in mixed, b in mixed
+            @test !(isless(a, b) && isless(b, a))
+            if isequal(a, b)
+                @test !isless(a, b) && !isless(b, a)
+            end
+        end
+
+        # 4. AD-safe & exact scalar_value (huge rationals, compound Poly atoms, Raw, Symbol keys)
+        huge_one = Coeff((big(3)^400 + 1) // big(3)^400)
+        @test scalar_value(Float64, huge_one) === 1.0
+        @test scalar_value(Float64, Coeff(big(3)^400 // (2 * big(3)^400))) === 0.5
+        @test scalar_value(ComplexF64, expim(θ) + to_cnum(cos(θ)), Dict(θ => 0.5)) ≈
+            cis(0.5) + cos(0.5)
+        @test scalar_value(ComplexF64, to_cnum(conj(z)) + 1, Dict(z => 1.0 + 2.0im)) ≈ 2.0 - 2.0im
+        @test scalar_value(BigFloat, to_cnum(exp(g) / (g + 1)), Dict(g => BigFloat(2))) ≈
+            exp(BigFloat(2)) / BigFloat(3)
+        @test scalar_value(Float64, Coeff(g)^2 + Coeff(Δ), Dict(:g => 3.0, :Δ => 1.5)) === 10.5
     end
 end

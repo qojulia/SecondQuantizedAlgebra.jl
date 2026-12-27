@@ -14,6 +14,8 @@ using Test
         (to_cnum(im * g), L"g ~ \mathit{i}"),
         (to_cnum(g + im * κ), L"g + \kappa ~ \mathit{i}"),
         (expim(θ), L"e^{i \theta}"),
+        (expim(g + κ), L"e^{i \left( g + \kappa \right)}"),
+        (expim(-g - κ), L"e^{-i \left( g + \kappa \right)}"),
     ]
 
     for (c, expected) in cases

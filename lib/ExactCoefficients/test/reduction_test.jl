@@ -57,4 +57,16 @@ using Test
         expr = to_cnum((cos(θ)^2 + sin(θ)^2) * g)
         @test isequal(simplify(simplify(expr)), simplify(expr))
     end
+
+    @testset "Tier 0 multi-angle post-NF gating & raw transient reduction" begin
+        # 2-angle identity whose first step grows before the second step cancels
+        two_angle = to_cnum(
+            cos(θ)^2 * cos(φ)^2 + cos(θ)^2 * sin(φ)^2 + sin(θ)^2 - 1,
+        )
+        @test iszero(simplify(two_angle))
+
+        # Raw quotient reduction returns canonical Coeff (not raw_coeff)
+        raw_quot = simplify(to_cnum((cos(θ)^2 + sin(θ)^2) / (g + cos(θ)^2 + sin(θ)^2)))
+        @test isequal(raw_quot, to_cnum(1 / (g + 1)))
+    end
 end

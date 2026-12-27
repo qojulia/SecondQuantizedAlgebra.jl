@@ -61,6 +61,26 @@ to_complex(c::Coeff) = is_native(c) ? to_float_scalar(native_scalar(c)) :
         # Exact phases cancel through the expansion instead of expanding to trigonometry.
         @test isone(det(Coeff[expim(θ) to_cnum(0); to_cnum(0) expim(-θ)]))
 
+        # 5x5 and 7x7 determinants exercise O(n^4) Bird algorithm cleanly
+        numeric5 = ComplexF64[
+            2 1 0 3 1
+            1 3 2 0 1
+            0 1 4 2 0
+            2 0 1 5 2
+            1 2 0 1 3
+        ]
+        sym5 = Coeff[to_cnum(numeric5[i, j]) for i in 1:5, j in 1:5]
+        @test to_complex(det(sym5)) ≈ det(numeric5)
+        @test isequal(det(sym5), Coeff(round(Int, real(det(numeric5)))))
+
+        @variables a b
+        M7 = fill(to_cnum(0), 7, 7)
+        for i in 1:7
+            M7[i, i] = to_cnum(a)
+            M7[i, mod1(i + 1, 7)] = to_cnum(b)
+        end
+        @test isequal(det(M7), to_cnum(a^7 + b^7))
+
         @test isequal(tr(Coeff[to_cnum(x) to_cnum(1); to_cnum(2) to_cnum(y)]), to_cnum(x + y))
     end
 

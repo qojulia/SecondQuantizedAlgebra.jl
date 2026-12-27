@@ -1,7 +1,7 @@
 module ExactCoefficientsLatexifyExt
 
 using ExactCoefficients: Coeff, GaussianRational, Poly, expim,
-    has_complex_atom, is_native, iszero_num, native_scalar, poly_to_raw,
+    has_complex_atom, is_call_of, is_native, iszero_num, native_scalar, poly_to_raw,
     realimag, split_phase_sign
 using LaTeXStrings: LaTeXString
 using Latexify: Latexify, @latexrecipe, latexify
@@ -39,7 +39,11 @@ latex_inline(x) = latex_body(latexify(x; env = :inline))
 
 function Symbolics._toexpr_op(::typeof(expim), args; kwargs...)
     neg, body = split_phase_sign(only(args))
-    return "e^{$(neg ? "-" : "")i $(latex_inline(body))}"
+    tex = latex_inline(body)
+    if is_call_of(body, +)
+        tex = "\\left( $(tex) \\right)"
+    end
+    return "e^{$(neg ? "-" : "")i $(tex)}"
 end
 
 Base.show(io::IO, ::MIME"text/latex", x::Coeff) = write(io, latex_string(latexify(x)))

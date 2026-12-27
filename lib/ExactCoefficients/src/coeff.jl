@@ -96,13 +96,15 @@ to_cnum(x::ExactScalar) = scalar_coeff(x)
 @inline to_cnum(x::Int) = is_edge(x) ? exact_coeff(x) : native(unsafe_gaussian(x, 0, 1))
 to_cnum(x::ExactReal) = exact_coeff(x)
 to_cnum(x::Complex{<:ExactReal}) = exact_coeff(x)
+@inline to_cnum(x::Union{Float16, Float32, Float64}) = native(ComplexF64(x))
+@inline to_cnum(x::Complex{<:Union{Float16, Float32, Float64}}) = native(ComplexF64(x))
 function to_cnum(x::Real)
     z = ComplexF64(x)
-    return z == x ? native(z) : symbolic_coeff(SymbolicUtils.unwrap(Num(x)), false)
+    return isequal(z, x) ? native(z) : symbolic_coeff(SymbolicUtils.unwrap(Num(x)), false)
 end
 function to_cnum(x::Complex)
     z = ComplexF64(x)
-    z == x && return native(z)
+    isequal(z, x) && return native(z)
     raw_re = SymbolicUtils.unwrap(Num(real(x)))
     raw_im = SymbolicUtils.unwrap(Num(imag(x)))
     return symbolic_coeff(raw_re + im * raw_im, false)
@@ -166,12 +168,20 @@ Base.convert(::Type{Coeff}, x::Number) = to_cnum(x)
 
 Coeff(x::Number) = to_cnum(x)
 
+@inline is_constant_poly(p::Poly) = length(p.terms) == 1 && isempty(p.terms[1].syms)
+
 function Base.isequal(a::Coeff, b::Coeff)
     ta, tb = a.tail, b.tail
     if ta isa Native
-        return tb isa Native && isequal(native_scalar(a), native_scalar(b))
+        tb isa Native && return isequal(native_scalar(a), native_scalar(b))
+        tb isa Poly && is_constant_poly(tb) &&
+            return isequal(native_scalar(a), monomial_scalar(tb.terms[1]))
+        return false
     elseif ta isa Poly
-        return tb isa Poly && isequal(ta, tb)
+        tb isa Poly && return isequal(ta, tb)
+        tb isa Native && is_constant_poly(ta) &&
+            return isequal(monomial_scalar(ta.terms[1]), native_scalar(b))
+        return false
     else
         return tb isa RawSymbolicCoeff && ta.known_real == tb.known_real &&
             isequal(ta.expr, tb.expr)
@@ -181,7 +191,10 @@ Base.:(==)(a::Coeff, b::Coeff) = isequal(a, b)
 function Base.hash(c::Coeff, h::UInt)
     t = c.tail
     t isa Native && return hash(native_scalar(c), hash(:CoeffNative, h))
-    t isa Poly && return hash(t, hash(:CoeffSym, h))
+    if t isa Poly
+        is_constant_poly(t) && return hash(monomial_scalar(t.terms[1]), hash(:CoeffNative, h))
+        return hash(t, hash(:CoeffSym, h))
+    end
     return hash(t.known_real, hash(t.expr, hash(:CoeffRaw, h)))
 end
 
@@ -267,7 +280,24 @@ function conj_leaf(x::RawExpression)
     return conj(x)
 end
 
-conj_poly(p::Poly) = tiered(conj_terms, p)
+function has_nonradical_fractional_exp(terms::Vector{<:Monomial})
+    @inbounds for m in terms, i in eachindex(m.syms)
+        isone(denominator(m.exps[i])) && continue
+        is_radical_atom(m.syms[i]) || return true
+    end
+    return false
+end
+
+function conj_poly(p::Poly)
+    if has_nonradical_fractional_exp(p.terms)
+        raw = poly_to_raw(p)
+        conjugated = SymbolicUtils.symtype(raw) <: Real ?
+            SymbolicUtils.term(conj, raw; type = Complex{Real}, shape = SCALAR_SHAPE) :
+            raw_conj(raw)
+        return raw_coeff(normalize_phase(conjugated), false)
+    end
+    return tiered(conj_terms, p)
+end
 
 function conj_terms(::Type{E}, source::Vector{Monomial{E}}) where {E}
     terms = Vector{Monomial{E}}(undef, length(source))
@@ -341,7 +371,7 @@ end
     else
         raw_product(raw_tail(a), raw_tail(b))
     end
-    return raw_coeff(raw, cnum_is_real(a) && cnum_is_real(b))
+    return raw_leaf(normalize_phase(raw), cnum_is_real(a) && cnum_is_real(b))
 end
 
 @inline is_polynomial_coeff(c::Coeff) = !(c.tail isa RawSymbolicCoeff)
@@ -403,9 +433,13 @@ poly_is_real(p::Poly) = terms_are_real(p.terms)
 function terms_are_real(terms::Vector{<:Monomial})
     for monomial in terms
         scalar_is_real(monomial) || return false
-        for symbol in monomial.syms
+        @inbounds for i in eachindex(monomial.syms)
+            symbol = monomial.syms[i]
             (is_phase(symbol) || is_imaginary_unit(symbol)) && return false
             SymbolicUtils.symtype(symbol) <: Real || return false
+            if !isone(denominator(monomial.exps[i])) && !is_radical_atom(symbol)
+                return false
+            end
         end
     end
     return true
@@ -438,23 +472,59 @@ LinearAlgebra.hermitian_type(::Type{Coeff}) = Coeff
 LinearAlgebra.rmul!(A::AbstractArray{Coeff}, b::Coeff) = (A .= A .* b)
 LinearAlgebra.lmul!(a::Coeff, B::AbstractArray{Coeff}) = (B .= a .* B)
 
+function bird_det(A::Matrix{Coeff})
+    n = size(A, 1)
+    X = copy(A)
+    M = Matrix{Coeff}(undef, n, n)
+    next_X = Matrix{Coeff}(undef, n, n)
+    for _ in 1:(n - 1)
+        @inbounds for i in 1:n
+            s = CNUM_ZERO
+            for k in (i + 1):n
+                s = s + X[k, k]
+            end
+            M[i, i] = -s
+            for j in (i + 1):n
+                M[i, j] = X[i, j]
+            end
+        end
+        @inbounds for j in 1:n, i in 1:n
+            acc = CNUM_ZERO
+            for k in i:n
+                m_ik = M[i, k]
+                iszero(m_ik) && continue
+                a_kj = A[k, j]
+                iszero(a_kj) && continue
+                acc = acc + m_ik * a_kj
+            end
+            next_X[i, j] = acc
+        end
+        X, next_X = next_X, X
+    end
+    return iseven(n) ? -X[1, 1] : X[1, 1]
+end
+
 function LinearAlgebra.det(A::AbstractMatrix{Coeff})
     LinearAlgebra.checksquare(A)
     rows, cols = axes(A)
-    isempty(rows) && return CNUM_ONE
-    length(rows) == 1 && return A[first(rows), first(cols)]
+    n = length(rows)
+    n == 0 && return CNUM_ONE
+    n == 1 && return A[first(rows), first(cols)]
     if istriu(A) || istril(A)
         return foldl((acc, ij) -> acc * A[ij[1], ij[2]], zip(rows, cols); init = CNUM_ONE)
     end
-    top = first(rows)
-    rest = rows[(begin + 1):end]
-    acc = CNUM_ZERO
-    for (k, j) in enumerate(cols)
-        iszero(A[top, j]) && continue
-        term = A[top, j] * LinearAlgebra.det(A[rest, filter(!=(j), cols)])
-        acc = isodd(k) ? acc + term : acc - term
+    if n == 2
+        r1, r2 = rows[1], rows[2]
+        c1, c2 = cols[1], cols[2]
+        return A[r1, c1] * A[r2, c2] - A[r1, c2] * A[r2, c1]
+    elseif n == 3
+        r1, r2, r3 = rows[1], rows[2], rows[3]
+        c1, c2, c3 = cols[1], cols[2], cols[3]
+        return A[r1, c1] * (A[r2, c2] * A[r3, c3] - A[r2, c3] * A[r3, c2]) -
+            A[r1, c2] * (A[r2, c1] * A[r3, c3] - A[r2, c3] * A[r3, c1]) +
+            A[r1, c3] * (A[r2, c1] * A[r3, c2] - A[r2, c2] * A[r3, c1])
     end
-    return acc
+    return bird_det(Matrix{Coeff}(A))
 end
 
 @inline function raw_depends_on(x, variable)

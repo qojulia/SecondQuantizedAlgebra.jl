@@ -1,0 +1,24 @@
+@setup_workload begin
+    @compile_workload begin
+        Symbolics.@variables g::Real Δ::Real ω::Real t::Real θ::Real
+        c1 = to_cnum(g)
+        c2 = to_cnum(Δ)
+        p = (c1 + c2)^2 - c1 * c2 + sqrt(Coeff(2)) * c1 + Coeff(1 // 3 + 2im // 5)
+        _ = to_num(p)
+        _ = conj(p)
+        _ = real(p)
+        _ = imag(p)
+        _ = p / 2
+        _ = p / c1
+        ph = expim(ω * t) * expim(θ)
+        _ = exponential_form(cos(ω * t))
+        _ = trigonometric_form(ph)
+        _ = phase_terms(exponential_form(g * cos(ω * t)))
+        _ = SymbolicUtils.substitute(p, Dict(g => 2))
+        _ = SymbolicUtils.simplify(to_cnum(cos(θ)^2 + sin(θ)^2))
+        _ = scalar_value(Float64, sqrt(Coeff(2)))
+        _ = max_exponent(p, g)
+        _ = sector(p, g^2)
+        _ = coeff(p, g^2)
+    end
+end

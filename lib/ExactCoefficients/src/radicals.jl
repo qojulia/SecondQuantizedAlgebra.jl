@@ -58,11 +58,23 @@ end
 
 function integer_root(n::Integer, q::Int)
     target = BigInt(n)
-    guess = round(BigInt, BigFloat(target)^(one(BigFloat) / q))
-    for m in (guess - 1, guess, guess + 1)
-        m >= 0 && m^q == target && return m
+    if target < 0
+        isodd(q) || return zero(BigInt)
+        return -integer_root(-target, q)
     end
-    return guess
+    q == 1 && return target
+    iszero(target) && return zero(BigInt)
+    isone(target) && return one(BigInt)
+    q == 2 && return isqrt(target)
+    bits = ndigits(target; base = 2)
+    x = one(BigInt) << cld(bits, q)
+    qm1 = q - 1
+    while true
+        y = div(qm1 * x + div(target, x^qm1), q)
+        y >= x && return x
+        x = y
+    end
+    return
 end
 
 const RADICAL_TRIAL_BOUND = 1 << 16
@@ -104,11 +116,15 @@ function split_cofactor!(primes::Vector{BigInt}, n::BigInt, budget::Base.RefValu
         push!(primes, n)
         return true
     end
-    for k in 2:(ndigits(n; base = 2) ÷ 16)
+    max_k = ndigits(n; base = 2) ÷ 16
+    for k in 2:max_k
+        isprime(k) || continue
         r = integer_root(n, k)
         if r^k == n
+            sub = BigInt[]
+            split_cofactor!(sub, r, budget) || return false
             for _ in 1:k
-                split_cofactor!(primes, r, budget) || return false
+                append!(primes, sub)
             end
             return true
         end

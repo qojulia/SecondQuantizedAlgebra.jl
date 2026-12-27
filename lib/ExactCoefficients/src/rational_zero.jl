@@ -12,8 +12,16 @@ const RATIONAL_INNER_SUM_BUDGET = 16
 @inline within_term_budget(a::Coeff, b::Coeff, budget::Int = RATIONAL_TERM_BUDGET) =
     polynomial_term_count(a) * polynomial_term_count(b) <= budget
 
+@inline function has_float_scalar(c::Coeff)
+    t = c.tail
+    t isa Native && return holds_float(c.slot)
+    t isa Poly && return any(m -> holds_float(m.slot), t.terms)
+    return false
+end
+
 function checked_rational_form(num::Coeff, den::Coeff)
     (is_polynomial_coeff(num) && is_polynomial_coeff(den)) || return RATIONAL_FAIL
+    (has_float_scalar(num) || has_float_scalar(den)) && return RATIONAL_FAIL
     polynomial_term_count(num) <= RATIONAL_TERM_BUDGET || return RATIONAL_FAIL
     polynomial_term_count(den) <= RATIONAL_TERM_BUDGET || return RATIONAL_FAIL
     return RationalForm(num, den)
@@ -43,10 +51,20 @@ end
 function Base.:^(base::RationalForm, n::Int)
     n == typemin(Int) && return RATIONAL_FAIL
     n < 0 && return inv(base)^(-n)
+    n == 0 && return is_failed_form(base) ? RATIONAL_FAIL : RationalForm(CNUM_ONE, CNUM_ONE)
     result = RationalForm(CNUM_ONE, CNUM_ONE)
-    for _ in 1:n
-        result *= base
-        is_failed_form(result) && return RATIONAL_FAIL
+    power = base
+    k = n
+    while k > 0
+        if isodd(k)
+            result *= power
+            is_failed_form(result) && return RATIONAL_FAIL
+        end
+        k >>= 1
+        if k > 0
+            power *= power
+            is_failed_form(power) && return RATIONAL_FAIL
+        end
     end
     return result
 end
