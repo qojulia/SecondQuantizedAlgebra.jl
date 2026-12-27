@@ -120,9 +120,37 @@ function phase_coeff_expanded(a::Num)
         return iszero(v) ? CNUM_ONE : native(cis(v))
     end
     SymbolicUtils.symtype(u) <: Real || return nonreal_phase_argument(a)
+    pi_q, rest = split_pi_offset(u)
+    if !iszero(pi_q)
+        folded = expim_pi(pi_q)
+        is_const_zero(rest) && return folded
+        if is_real_const(rest)
+            v = real_const_float(rest)
+            return iszero(v) ? folded : scale_exact_unit(folded, cis(v))
+        end
+        angle, flipped = canonical_angle(Num(rest), 1)
+        return attach_phase_atom(folded, expim_expanded(angle), flipped ? (-1 // 1) : (1 // 1))
+    end
+    return phase_coeff_no_pi(a)
+end
+
+function phase_coeff_no_pi(a::Num)
+    u = SymbolicUtils.unwrap(a)
+    if is_real_const(u)
+        v = real_const_float(u)
+        return iszero(v) ? CNUM_ONE : native(cis(v))
+    end
+    SymbolicUtils.symtype(u) <: Real || return nonreal_phase_argument(a)
     angle, flipped = canonical_angle(a, 1)
-    c = atom_coeff(expim_expanded(angle))
-    return flipped ? conj(c) : c
+    atom = expim_expanded(angle)
+    exp = flipped ? (-1 // 1) : (1 // 1)
+    return poly_coeff(
+        Poly(
+            Monomial{ExactComplex}[
+                Monomial{ExactComplex}(EXACT_ONE, RawExpression[atom], Rational{Int}[exp]),
+            ],
+        ),
+    )
 end
 
 function canonical_angle(argument::Num, n::Int)
@@ -238,7 +266,13 @@ end
     end
     resize!(syms, kept)
     resize!(exps, kept)
-    phase = phase_coeff_expanded(angle)
+    u = SymbolicUtils.unwrap(angle)
+    ok_pi, pi_q = pi_multiple(u)
+    phase = if ok_pi && 4 % denominator(pi_q) == 0
+        expim_pi(pi_q)
+    else
+        phase_coeff_no_pi(angle)
+    end
     if phase.tail isa Native
         unit = flip ? conj(native_scalar(phase)) : native_scalar(phase)
         return Monomial{E}(scalar_mul(scalar, as_tier(E, unit)), syms, exps)

@@ -101,7 +101,7 @@ apply_parameter(S::SuperOperator, r::SubstitutionRules) = substitute_with(S, r)
 apply_parameter(L::Lindbladian{<:QAdd}, r::SubstitutionRules) = apply_parameter(SuperOperator(L), r)
 apply_parameter(X::FormalMap, ::SubstitutionRules) = X
 
-function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::AbstractDict) where {A}
+function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::Union{AbstractDict, CompiledRules}) where {A}
     terms = SandwichTerm{A}[]
     foreach_unrolled(S, sites, split_scalar_subs(scalar_subs)) do t, c, sub_op
         push!(terms, (to_complex(c), relabel(t.left, sub_op), relabel(t.right, sub_op)))

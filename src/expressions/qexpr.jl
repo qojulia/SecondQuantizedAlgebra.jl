@@ -214,51 +214,9 @@ function qexpr_sum(raw::Vector{QExprArg{A}}) where {A}
     return QExpr(QEXPR_ADD, CNUM_ONE, args)
 end
 
-"""
-    monomial_content(lead, coeffs)
-
-Leading scalar of `lead` times each parameter's lowest power across `coeffs`, so dividing
-every coefficient by it stays exact. A raw symbolic lead has no canonical scalar and
-yields `CNUM_ONE`, which extracts nothing.
-"""
-function monomial_content(lead::CNum, coeffs)
-    is_native(lead) && return lead
-    tail = lead.tail
-    tail isa Poly || return CNUM_ONE
-    m = first(tail.terms)
-    syms = copy(m.syms)
-    exps = copy(m.exps)
-    for c in coeffs
-        ctail = c.tail
-        ctail isa Poly || (empty!(syms); break)
-        for term in ctail.terms
-            common_powers!(syms, exps, term)
-        end
-        isempty(syms) && break
-    end
-    scalar = scalar_coeff(monomial_scalar(m))
-    isempty(syms) && return scalar
-    return scalar * tiered(monomial_terms, EXACT_ONE, syms, exps)
-end
-
-function common_powers!(
-        syms::Vector{RawExpression}, exps::Vector{Rational{Int}}, term::Monomial,
-    )
-    for k in reverse(eachindex(syms))
-        j = position_of(t -> t === syms[k], term.syms)
-        if iszero(j)
-            deleteat!(syms, k)
-            deleteat!(exps, k)
-        else
-            exps[k] = min(exps[k], term.exps[j])
-        end
-    end
-    return syms
-end
-
 function depends_on_any_index(c::CNum, indices::Vector{Index})
     for idx in indices
-        coefficient_depends_on(c, SymbolicUtils.unwrap(index_sym(idx))) && return true
+        depends_on(c, index_sym(idx)) && return true
     end
     return false
 end
@@ -274,10 +232,7 @@ function qexpr_split_content(q::QAdd{A}) where {A}
     isequal(content, CNUM_ONE) && return (CNUM_ONE, q)
     depends_on_any_index(content, q.indices) && return (CNUM_ONE, q)
     scale = uniform ? CNUM_ONE : inv(content)
-    if !uniform && is_native(scale)
-        z = native_scalar(scale)
-        z isa ComplexF64 && !isfinite(z) && return (CNUM_ONE, q)
-    end
+    (!uniform && !isfinite(scale)) && return (CNUM_ONE, q)
     d = QTermDict{A}()
     sizehint!(d, length(q.arguments))
     for (term, c) in q.arguments

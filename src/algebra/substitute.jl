@@ -42,12 +42,10 @@ replacement is not provably real, which must not reach the argument of a phase.
 """
 struct SubstitutionRules{A}
     ops::OpRules{A}
-    scalars::ScalarRules
-    phases::PhaseRules
+    scalars::CompiledRules
 end
-SubstitutionRules(
-    ops::OpRules{A} = OpRules{BuiltinAlgebras}(), scalars::ScalarRules = ScalarRules(),
-) where {A} = SubstitutionRules(ops, scalars, nonreal_phase_substitutions(scalars))
+SubstitutionRules() = SubstitutionRules(OpRules{BuiltinAlgebras}(), compile_rules())
+SubstitutionRules(ops::OpRules{A}) where {A} = SubstitutionRules(ops, compile_rules())
 
 algebras(::SubstitutionRules{A}) where {A} = A
 
@@ -58,12 +56,12 @@ end
 
 function substitution_rules(::Type{A}, rules::AbstractDict, replace_adjoint::Bool) where {A}
     op_rules = OpRules{A}()
-    scalar_rules = ScalarRules()
+    scalar_pairs = Dict{Any, Any}()
     for (k, v) in rules
-        add_substitution_rule!(op_rules, scalar_rules, k, v)
+        add_substitution_rule!(op_rules, scalar_pairs, k, v)
     end
     replace_adjoint && add_adjoint_rules!(op_rules)
-    return SubstitutionRules(op_rules, scalar_rules)
+    return SubstitutionRules(op_rules, compile_rules(scalar_pairs))
 end
 
 with_algebras(::Type{A}, r::SubstitutionRules{A}) where {A} = r
@@ -73,12 +71,12 @@ function with_algebras(::Type{A}, r::SubstitutionRules) where {A}
     for (k, v) in r.ops
         ops[retag(A, k)] = with_algebras(A, v)
     end
-    return SubstitutionRules(ops, r.scalars, r.phases)
+    return SubstitutionRules(ops, r.scalars)
 end
 
 Base.isempty(r::SubstitutionRules) = isempty(r.ops) && isempty(r.scalars)
 
-substitute_cnum(c::CNum, r::SubstitutionRules) = substitute_cnum(c, r.scalars, r.phases)
+substitute_cnum(c::CNum, r::SubstitutionRules) = substitute(c, r.scalars)
 
 substitute_with(q::QAdd, r::SubstitutionRules) = with_joint(substitute_with, q, r)
 
@@ -95,12 +93,12 @@ function substitute_with(q::QAdd{A}, r::SubstitutionRules{A}) where {A}
     return QAdd(out, drop_unused_indices(out, indices))
 end
 
-function add_substitution_rule!(op_rules::OpRules{A}, scalar_rules::ScalarRules, k::Op, v) where {A}
+function add_substitution_rule!(op_rules::OpRules{A}, scalar_pairs::Dict{Any, Any}, k::Op, v) where {A}
     op_rules[retag(A, k)] = with_algebras(A, replacement_qadd(k, v))
     return op_rules
 end
-function add_substitution_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k, v)
-    add_scalar_rule!(scalar_rules, k, v)
+function add_substitution_rule!(op_rules::OpRules, scalar_pairs::Dict{Any, Any}, k, v)
+    scalar_pairs[k] = v
     return op_rules
 end
 

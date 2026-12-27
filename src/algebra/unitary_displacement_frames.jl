@@ -51,7 +51,7 @@ function harmonic_drives(drive::Vector{CNum}, t::Num)
     variable = SymbolicUtils.unwrap(t)
     components = Tuple{CNum, Vector{CNum}}[]
     for (row, entry) in enumerate(drive), term in phase_terms(entry)
-        coefficient_depends_on(term.amplitude, variable) && unitary_error(
+        depends_on(term.amplitude, variable) && unitary_error(
             "`DisplacementFrame` supports finite harmonic drives, not the " *
                 "time-dependent envelope `$(to_num(term.amplitude))`",
         )
@@ -59,7 +59,7 @@ function harmonic_drives(drive::Vector{CNum}, t::Num)
         raw_depends_on(SymbolicUtils.unwrap(frequency), variable) && unitary_error(
             "`DisplacementFrame` requires a phase linear in `$t`; got `$(term.phase)`",
         )
-        component = iszero(term.phase) ? term.amplitude : term.amplitude * phase_coeff(term.phase)
+        component = iszero(term.phase) ? term.amplitude : term.amplitude * expim(term.phase)
         k = frequency_slot(components, to_cnum(frequency), length(drive))
         rhs = last(components[k])
         rhs[row] = rhs[row] + component
@@ -132,7 +132,7 @@ function displacement_frame(drift::LinearDrift, t::Num)
     tt = time_or_throw(t)
     variable = SymbolicUtils.unwrap(tt)
     for entry in drift.rate
-        coefficient_depends_on(entry, variable) && unitary_error(
+        depends_on(entry, variable) && unitary_error(
             "`DisplacementFrame` requires a time-independent linear response; " *
                 "got `$(to_num(entry))`",
         )

@@ -98,6 +98,7 @@ to_cnum(x::ExactReal) = exact_coeff(x)
 to_cnum(x::Complex{<:ExactReal}) = exact_coeff(x)
 @inline to_cnum(x::Union{Float16, Float32, Float64}) = native(ComplexF64(x))
 @inline to_cnum(x::Complex{<:Union{Float16, Float32, Float64}}) = native(ComplexF64(x))
+@inline to_cnum(::Irrational{:π}) = atom_coeff(PI_ATOM)
 function to_cnum(x::Real)
     z = ComplexF64(x)
     return isequal(z, x) ? native(z) : symbolic_coeff(SymbolicUtils.unwrap(Num(x)), false)
@@ -238,6 +239,8 @@ function Base.inv(c::Coeff)
     tail isa Native && return native_div(EXACT_ONE, native_scalar(c))
     if tail isa Poly
         length(tail.terms) == 1 && return tiered(inverse_terms, tail)
+        rat = try_rationalize_radical(tail)
+        rat !== nothing && return rat
         return CNUM_ONE / c
     end
     return raw_leaf(normalize_phase(inv(tail.expr)), tail.known_real)
@@ -248,18 +251,23 @@ function Base.:/(a::Coeff, b::Coeff)
     (is_native(a) && is_native(b)) && return native_div(native_scalar(a), native_scalar(b))
     ta, tb = a.tail, b.tail
     tb isa Native && ta isa Poly && return tiered(divided_terms, ta, native_scalar(b))
-    if tb isa Poly && length(tb.terms) == 1
-        inverse = inv(b)
-        inverse_tail = inverse.tail
-        inverse_tail isa Poly || return a * inverse
-        ta isa Native && return tiered(poly_scale, inverse_tail, native_scalar(a))
-        ta isa Poly && return tiered(poly_mul, ta, inverse_tail)
-        any(is_radical_atom, only(inverse_tail.terms).syms) && return a * inverse
+    if tb isa Poly
+        if length(tb.terms) == 1
+            inverse = inv(b)
+            inverse_tail = inverse.tail
+            inverse_tail isa Poly || return a * inverse
+            ta isa Native && return poly_scale_native(inverse_tail, a)
+            ta isa Poly && return tiered(poly_mul, ta, inverse_tail)
+            any(is_radical_atom, only(inverse_tail.terms).syms) && return a * inverse
+        else
+            rat = try_rationalize_radical(tb)
+            rat !== nothing && return a * rat
+        end
     end
     return raw_leaf(normalize_phase(raw_binary(/, a, b)), cnum_is_real(a) && cnum_is_real(b))
 end
 
-const CoeffOperand = Union{Number, SymbolicUtils.BasicSymbolic}
+const CoeffOperand = Union{Number, SymbolicUtils.BasicSymbolic, GaussianRational}
 for op in (:+, :-, :*, :/)
     @eval begin
         Base.$op(a::Coeff, b::CoeffOperand) = $op(a, to_cnum(b))
@@ -362,9 +370,9 @@ end
     if ta isa Poly && tb isa Poly
         return tiered(poly_mul, ta, tb)
     elseif ta isa Poly && tb isa Native
-        return tiered(poly_scale, ta, native_scalar(b))
+        return poly_scale_native(ta, b)
     elseif tb isa Poly && ta isa Native
-        return tiered(poly_scale, tb, native_scalar(a))
+        return poly_scale_native(tb, a)
     end
     raw = if is_native(a) || is_native(b)
         raw_binary(*, a, b)
@@ -407,8 +415,45 @@ end
     return raw_coeff(raw, cnum_is_real(a) && cnum_is_real(b))
 end
 
-@inline constant_added_terms(::Type{E}, terms::Vector{Monomial{E}}, z::CoeffScalar) where {E} =
-    poly_add(terms, Monomial{E}[constant_term(E, z)])
+function constant_added_terms(::Type{E}, terms::Vector{Monomial{E}}, z::CoeffScalar) where {E}
+    c = constant_term(E, z)
+    n = length(terms)
+    @inbounds for i in 1:n
+        m = terms[i]
+        if isempty(m.syms)
+            s = add_scalars(m, c)
+            if scalar_iszero(s)
+                out = Vector{Monomial{E}}(undef, n - 1)
+                for j in 1:(i - 1)
+                    out[j] = terms[j]
+                end
+                for j in (i + 1):n
+                    out[j - 1] = terms[j]
+                end
+                return out
+            end
+            out = copy(terms)
+            out[i] = s
+            return out
+        elseif term_less(c, m)
+            out = Vector{Monomial{E}}(undef, n + 1)
+            for j in 1:(i - 1)
+                out[j] = terms[j]
+            end
+            out[i] = c
+            for j in i:n
+                out[j + 1] = terms[j]
+            end
+            return out
+        end
+    end
+    out = Vector{Monomial{E}}(undef, n + 1)
+    @inbounds for j in 1:n
+        out[j] = terms[j]
+    end
+    @inbounds out[n + 1] = c
+    return out
+end
 
 @inline function pow_cnum_nonnegative(base::Coeff, n::Int)
     result = CNUM_ONE

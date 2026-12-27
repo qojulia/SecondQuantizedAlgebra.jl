@@ -1,16 +1,21 @@
-using ExactCoefficients: ExactCoefficients, Coeff, expim, exponential_form, phase_terms,
-    to_cnum, to_num, trigonometric_form, scalar_value, variables, poly_terms,
-    max_exponent, min_exponent, truncate_exponent, sector, coeff
+using ExactCoefficients: ExactCoefficients, Coeff, CoeffAccumulator, accumulate!, build,
+    compile_rules, expim, expim_pi, exponential_form, has_float, imag_part, is_exact,
+    is_negative_real, is_polynomial, monomial_content, monomial_magnitude, monomials,
+    phase_terms, real_part, reduce_relations, scalar_value, to_cnum, to_num, to_symbolic,
+    trigonometric_form, try_int, try_rational_sqrt, unit_scalar_content, variables,
+    poly_terms, max_exponent, min_exponent, truncate_exponent, sector, coeff
 using JET: JET
 using LaTeXStrings: LaTeXStrings
 using Latexify: latexify
 using LinearAlgebra: det, dot, norm
+import MutableArithmetics as MA
 using SymbolicUtils: simplify, substitute
 using Symbolics: Num, @variables
 using Test
 
 const EXT = Base.get_extension(ExactCoefficients, :ExactCoefficientsLatexifyExt)
-const TARGETS = (ExactCoefficients, EXT)
+const MA_EXT = Base.get_extension(ExactCoefficients, :ExactCoefficientsMutableArithmeticsExt)
+const TARGETS = (ExactCoefficients, EXT, MA_EXT)
 
 report_text(report) = sprint(show, MIME("text/plain"), report)
 
@@ -44,6 +49,11 @@ end
         test_no_reports(JET.report_package(EXT; target_modules = (EXT,)))
     end
 
+    @testset "JET report_package (ExactCoefficientsMutableArithmeticsExt)" begin
+        @test MA_EXT isa Module
+        test_no_reports(JET.report_package(MA_EXT; target_modules = (MA_EXT,)))
+    end
+
     @testset "JET per feature" begin
         @variables g::Real Δ::Real ω::Real t::Real θ::Real
         c = to_cnum(g)
@@ -75,6 +85,31 @@ end
                     ),
                 ),
                 ("latexify", () -> (latexify(Coeff(1 // 2 + 2im)), latexify(expim(ω * t)), repr(MIME("text/latex"), c), repr(MIME("text/latex"), [c]))),
+                (
+                    "protocol, accumulator & exact angles", () -> (
+                        real_part(c + im),
+                        imag_part(c + im),
+                        to_symbolic(c),
+                        isreal(c),
+                        isfinite(c),
+                        is_polynomial(c),
+                        is_exact(c),
+                        has_float(c),
+                        try_int(Coeff(3)),
+                        try_rational_sqrt(Coeff(9 // 4)),
+                        is_negative_real(Coeff(-2)),
+                        unit_scalar_content(2 * expim(θ)),
+                        monomial_magnitude(c + 2im),
+                        monomials(c + 1),
+                        expim_pi(1 // 4),
+                        expim(ω * t + π / 2),
+                        inv(Coeff(1) + sqrt(Coeff(2))),
+                        sqrt(Coeff(im)),
+                        sum(Coeff[c, Coeff(Δ), Coeff(1)]),
+                        MA.operate(sum, Coeff[c, Coeff(Δ)]),
+                        substitute(c, compile_rules(g => 2)),
+                    ),
+                ),
             ],
         )
     end

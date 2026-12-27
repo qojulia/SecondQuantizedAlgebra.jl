@@ -67,7 +67,7 @@ See also [`normal_order`](@ref), [`expand`](@ref), [`expand_completeness`](@ref)
 SymbolicUtils.simplify(op::QSym; kwargs...) = to_qadd(op)
 
 SymbolicUtils.simplify(q::QAdd; kwargs...) =
-    map_coefficients(simplify_prefactor, normal_order(q))
+    map_coefficients(simplify, normal_order(q))
 
 """
     map_coefficients(f, x)
@@ -190,7 +190,7 @@ See also [`simplify`](@ref), [`taylor`](@ref).
 Symbolics.expand(s::QAdd; kwargs...) = map_coefficients(c -> expand_prefactor(c; kwargs...), s)
 Symbolics.expand(op::QSym; kwargs...) = to_qadd(op)
 
-expand_prefactor(x::CNum; kwargs...) = (is_native(x) || is_poly(x) || iszero(x)) ? x : cnum(Symbolics.expand(real(x)), Symbolics.expand(imag(x)))
+expand_prefactor(x::CNum; kwargs...) = Symbolics.expand(x; kwargs...)
 
 """
     expand_completeness(expr)

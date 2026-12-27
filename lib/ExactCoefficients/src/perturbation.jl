@@ -72,9 +72,26 @@ function Base.:^(base::Coeff, e::Rational)::Coeff
             denominator(r) == 2 && return negative_radical(q, r, fb, false)
             return raw_leaf(fb)
         end
+        if r == 1 // 2
+            denested = denest_gaussian_sqrt(z)
+            denested !== nothing && return denested
+        end
         return raw_leaf(raw_pow_fallback(base, r))
-    elseif t isa Poly && length(t.terms) == 1
-        return monomial_rational_power(only(t.terms), r)
+    elseif t isa Poly
+        if length(t.terms) == 1
+            m = only(t.terms)
+            if r == 1 // 2 && isempty(m.syms)
+                s = monomial_scalar(m)
+                if s isa ExactScalar && !iszero(s.im)
+                    denested = denest_gaussian_sqrt(s)
+                    denested !== nothing && return denested
+                end
+            end
+            return monomial_rational_power(m, r)
+        elseif r == 1 // 2 && length(t.terms) == 2
+            denested = denest_quadratic_sqrt(t)
+            denested !== nothing && return denested
+        end
     end
     return raw_leaf(raw_pow_fallback(base, r))
 end
@@ -313,7 +330,9 @@ function eval_raw(::Type{T}, x::RawExpression, env::Union{Nothing, AbstractDict}
         return Complex{R}(re, im_)
     elseif length(args) == 1
         arg = only(args)
-        if op === conj
+        if op === identity
+            return eval_raw(T, arg, env)
+        elseif op === conj
             return conj(eval_raw(T, arg, env))
         elseif op === real
             return convert(T, real(eval_raw(Complex{real_base_type(T)}, arg, env)))

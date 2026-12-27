@@ -265,9 +265,6 @@ function to_num(c::Coeff)
     return Complex(Num(normalize_phase(re)), Num(normalize_phase(im)))
 end
 
-
-Base.show(io::IO, c::Coeff) = show(io, to_num(c))
-
 @inline function rewrite_complex_slots(x)
     x isa RawExpression || return x
     is_call_of(x, complex) || return x

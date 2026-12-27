@@ -12,6 +12,7 @@ include("exact.jl")
 include("monomial.jl")
 include("radicals.jl")
 include("coeff.jl")
+include("exact_angles.jl")
 include("phase.jl")
 include("recognize.jl")
 include("lowering.jl")
@@ -20,14 +21,22 @@ include("rational_zero.jl")
 include("reduce.jl")
 include("substitute.jl")
 include("perturbation.jl")
+include("accumulate.jl")
+include("protocol.jl")
 include("precompile.jl")
 
 export expim
 
 @public GaussianRational, ExactComplex, BigExactComplex,
-    Coeff, CNum, PhaseTerm, ParamRelation,
-    to_num, to_cnum, scalar_value,
+    Coeff, CNum, PhaseTerm, ParamRelation, CompiledRules, CoeffAccumulator,
+    to_num, to_cnum, to_symbolic, scalar_value,
+    real_part, imag_part, expim_pi,
     exponential_form, trigonometric_form, phase_terms,
+    compile_rules, reduce_relations, is_usable_relation, with_conjugate_rules,
+    accumulate!, build,
+    is_polynomial, is_exact, has_float, has_symbolic_complex, try_int, try_rational_sqrt,
+    depends_on, is_negative_real,
+    monomials, monomial_content, unit_scalar_content, monomial_magnitude,
     variables, poly_terms, max_exponent, min_exponent, truncate_exponent,
     sector, coeff
 

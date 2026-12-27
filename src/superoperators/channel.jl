@@ -126,16 +126,7 @@ end
 drop_identity(H::QAdd) = first(split_constant(H))
 drop_identity(H::QExpr) = first(split_constant(H))
 
-function native_content(c::CNum)
-    is_native(c) && return c
-    tail = c.tail
-    if tail isa Poly && length(tail.terms) == 1
-        s = scalar_coeff(monomial_scalar(only(tail.terms)))
-        u = c * inv(s)
-        return isequal(u * conj(u), CNUM_ONE) ? c : s
-    end
-    return CNUM_ONE
-end
+native_content(c::CNum) = unit_scalar_content(c)
 
 function lead_coefficient(J::QAdd)
     lead = argmin(term_order_key, keys(J.arguments))
@@ -200,7 +191,7 @@ end
 
 function channel_mentions(J, K, γ::CNum, idx::Index)
     return mentions_index(J, idx) || mentions_index(K, idx) ||
-        coefficient_depends_on(γ, SymbolicUtils.unwrap(index_sym(idx)))
+        depends_on(γ, index_sym(idx))
 end
 
 function check_jump(J::QAdd)

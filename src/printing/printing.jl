@@ -80,9 +80,7 @@ function show_part(io::IO, v, brace::Bool)
 end
 
 function show_prefactor(io::IO, c::CNum)
-    tail = c.tail
-    tail isa RawSymbolicCoeff && return print(io, tail.expr)
-    tail isa Poly && has_complex_atom(tail) && return print(io, poly_to_raw(tail))
+    (!is_polynomial(c) || has_symbolic_complex(c)) && return print(io, to_symbolic(c))
     return show_display(io, to_num(c))
 end
 
@@ -112,32 +110,14 @@ end
 is_unit(c::CNum) = isequal(c, CNUM_ONE)
 is_neg_unit(c::CNum) = isequal(c, CNUM_NEG1)
 
-function is_real_negative(c::CNum)
-    is_native(c) && return imag(native_scalar(c)) == 0 && real(native_scalar(c)) < 0
-    t = c.tail
-    t isa Poly &&
-        return all_real_negative(t.terms)
-    return is_real_negative_sym(c)
-end
-all_real_negative(terms::Vector{<:Monomial}) = all(terms) do m
-    scalar = monomial_scalar(m)
-    imag(scalar) == 0 && real(scalar) < 0
-end
-@noinline function is_real_negative_sym(c::CNum)
-    re, im = realimag(c)
-    iszero_num(im) || return false
-    return const_sign(SymbolicUtils.unwrap(re)) < 0
-end
+is_real_negative(c::CNum) = is_negative_real(c)
 needs_pf_parens(c::Complex{Num}) = iszero(imag(c)) && is_loose_head(real(c))
 
 function show_scaled_prefactor(io::IO, c::CNum)
     is_neg_unit(c) && return write(io, "-")
     is_unit(c) && return
-    tail = c.tail
-    if tail isa RawSymbolicCoeff
-        show_part(io, tail.expr, is_call_to(tail.expr, (+, /)))
-    elseif tail isa Poly && has_complex_atom(tail)
-        raw = poly_to_raw(tail)
+    if !is_polynomial(c) || has_symbolic_complex(c)
+        raw = to_symbolic(c)
         show_part(io, raw, is_call_to(raw, (+, /)))
     else
         d = to_num(c)

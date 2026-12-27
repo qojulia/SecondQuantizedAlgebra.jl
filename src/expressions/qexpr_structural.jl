@@ -57,7 +57,7 @@ end
 normal_order(q::QExpr) = map_args(normal_order, q)
 
 SymbolicUtils.simplify(q::QExpr; kwargs...) =
-    map_args(SymbolicUtils.simplify, q, simplify_prefactor(q.coeff; kwargs...); kwargs...)
+    map_args(SymbolicUtils.simplify, q, simplify(q.coeff; kwargs...); kwargs...)
 
 Symbolics.expand(q::QExpr; kwargs...) =
     map_args(Symbolics.expand, q, expand_prefactor(q.coeff; kwargs...); kwargs...)

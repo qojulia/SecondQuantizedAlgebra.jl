@@ -7,21 +7,9 @@ function harmonic_frequency_coeff(ω::Real, t::Num)
         harmonic_error("the time argument must be a symbolic variable; got `$t`")
     frequency = to_cnum(ω)
     iszero(frequency) && harmonic_error("the base frequency must be nonzero")
-    coefficient_depends_on(frequency, SymbolicUtils.unwrap(t)) &&
+    depends_on(frequency, t) &&
         harmonic_error("the base frequency `$ω` depends on `$t`")
     return frequency
-end
-
-function exact_integer(c::CNum)
-    c.tail isa Native || return false, 0
-    z = native_scalar(c.slot)
-    if z isa ComplexF64
-        iszero(imag(z)) && isinteger(real(z)) && abs(real(z)) < 2.0^62 ||
-            return false, 0
-        return true, Int(real(z))
-    end
-    (iszero(z.im) && isone(z.den)) || return false, 0
-    return true, Int(z.re)
 end
 
 function harmonic_order(phase::Num, ω::Num, frequency::CNum, t::Num)
@@ -32,8 +20,8 @@ function harmonic_order(phase::Num, ω::Num, frequency::CNum, t::Num)
     rate_coeff = to_cnum(rate)
     iszero(rate_coeff) && return 0
     ratio = rate_coeff / frequency
-    ok, n = exact_integer(ratio)
-    ok || ((ok, n) = exact_integer(simplify_prefactor(ratio)))
+    ok, n = try_int(ratio)
+    ok || ((ok, n) = try_int(simplify(ratio)))
     (ok && iszero(rate_coeff - n * frequency)) || harmonic_error(
         "the phase `$phase` is not an integer multiple of `$ω * $t`",
     )
@@ -42,9 +30,8 @@ end
 
 function coefficient_harmonics(c::CNum, ω::Num, frequency::CNum, t::Num)
     out = Dict{Int, CNum}()
-    variable = SymbolicUtils.unwrap(t)
     for term in phase_terms(c)
-        coefficient_depends_on(term.amplitude, variable) && harmonic_error(
+        depends_on(term.amplitude, t) && harmonic_error(
             "the amplitude `$(to_num(term.amplitude))` depends on `$t` outside a phase " *
                 "`expim(n*ω*$t)`, so it is not a finite sum of harmonics",
         )

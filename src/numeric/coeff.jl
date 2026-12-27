@@ -1,9 +1,12 @@
-const NO_SCALAR_SUBS = ScalarRules()
+const ScalarRules = Dict{RawExpression, RawExpression}
+const NO_SCALAR_SUBS = compile_rules()
 const NO_TIME_PARAMETER = ()
 const NO_PARAMETER = ()
-const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), ScalarRules())
+const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), NO_SCALAR_SUBS)
 
 expand_parameter(::Tuple{}) = EMPTY_SUBSTITUTION_RULES
+expand_parameter(r::CompiledRules) =
+    isempty(r) ? EMPTY_SUBSTITUTION_RULES : SubstitutionRules(OpRules{BuiltinAlgebras}(), r)
 function expand_parameter(parameter::AbstractDict)
     isempty(parameter) && return EMPTY_SUBSTITUTION_RULES
     A = algebra_union(pair_algebras, parameter)
@@ -12,22 +15,22 @@ end
 
 function expand_parameter(::Type{A}, parameter::AbstractDict) where {A}
     op_rules = OpRules{A}()
-    scalar_rules = ScalarRules()
+    scalar_pairs = Dict{Any, Any}()
     for (k, v) in parameter
-        add_parameter_rule!(op_rules, scalar_rules, k, v)
+        add_parameter_rule!(op_rules, scalar_pairs, k, v)
     end
     add_adjoint_rules!(op_rules)
-    return SubstitutionRules(op_rules, scalar_rules)
+    return SubstitutionRules(op_rules, compile_rules(scalar_pairs))
 end
 
-function add_parameter_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k::Complex, v)
-    scalar_rules[raw_rule(real(k))] = raw_rule(real(v))
+function add_parameter_rule!(op_rules::OpRules, scalar_pairs::Dict{Any, Any}, k::Complex, v)
+    scalar_pairs[raw_rule(real(k))] = raw_rule(real(v))
     ik = raw_rule(imag(k))
-    SymbolicUtils.isconst(ik) || (scalar_rules[ik] = raw_rule(imag(v)))
+    SymbolicUtils.isconst(ik) || (scalar_pairs[ik] = raw_rule(imag(v)))
     return op_rules
 end
-add_parameter_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k, v) =
-    add_substitution_rule!(op_rules, scalar_rules, k, v)
+add_parameter_rule!(op_rules::OpRules, scalar_pairs::Dict{Any, Any}, k, v) =
+    add_substitution_rule!(op_rules, scalar_pairs, k, v)
 
 normalize_time_parameter(::Tuple{}) = NO_TIME_PARAMETER
 function normalize_time_parameter(time_parameter::AbstractDict)
@@ -198,7 +201,7 @@ end
 
 const EMPTY_SPLIT_SCALAR_RULES = SplitScalarRules(ScalarRules(), ScalarRules(), false)
 
-function split_scalar_subs(scalar_subs::AbstractDict)
+function split_scalar_subs(scalar_subs::Union{AbstractDict, CompiledRules})
     isempty(scalar_subs) && return EMPTY_SPLIT_SCALAR_RULES
     sub_re = ScalarRules()
     sub_im = ScalarRules()
@@ -284,7 +287,7 @@ end
 
 @noinline not_const_error(x) = throw(ArgumentError("cannot reduce symbolic expression $x to a concrete number"))
 
-to_complex(c::Coeff) = is_native(c) ? to_float_scalar(native_scalar(c)) : to_complex(to_num(c))
+to_complex(c::Coeff) = is_native(c) ? scalar_value(ComplexF64, c) : to_complex(to_num(c))
 function to_complex(x)
     x isa ComplexF64 && return x
     x isa Complex{Num} && return reduce_const(real(x)) + im * reduce_const(imag(x))

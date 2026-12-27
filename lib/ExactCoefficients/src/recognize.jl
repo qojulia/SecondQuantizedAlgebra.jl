@@ -158,6 +158,7 @@ end
 
 function to_cnum(x::RawExpression)
     is_numeric_const(x) && return const_coeff(x)
+    is_pi_atom(x) && return atom_coeff(PI_ATOM)
     is_imaginary_unit(x) && return CNUM_IM
     SymbolicUtils.issym(x) && return atom_coeff(x)
     SymbolicUtils.iscall(x) || return raw_leaf(x)
@@ -191,9 +192,19 @@ function to_cnum(x::RawExpression)
         length(args) == 2 && return cnum(Num(args[1]), Num(args[2]))
         return raw_leaf(x)
     end
-    if length(args) == 1 && is_const_zero(only(args))
-        is_one_at_zero(op) && return CNUM_ONE
-        is_zero_at_zero(op) && return CNUM_ZERO
+    if length(args) == 1
+        arg = only(args)
+        if is_const_zero(arg)
+            is_one_at_zero(op) && return CNUM_ONE
+            is_zero_at_zero(op) && return CNUM_ZERO
+        end
+        if (op === cos || op === sin || op === cosh || op === sinh) &&
+                SymbolicUtils.symtype(arg) <: Real && leading_sign(arg) < 0
+            pos = SymbolicUtils.unwrap(scale_expanded(Num(arg), -1))
+            normalized = op(pos)
+            c = is_atom(normalized) ? atom_coeff(normalized) : raw_leaf(normalized)
+            return (op === sin || op === sinh) ? -c : c
+        end
     end
     return is_atom(x) ? atom_coeff(x) : raw_leaf(x)
 end

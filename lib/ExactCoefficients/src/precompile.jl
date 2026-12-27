@@ -20,5 +20,18 @@
         _ = max_exponent(p, g)
         _ = sector(p, g^2)
         _ = coeff(p, g^2)
+        _ = real_part(p)
+        _ = imag_part(p)
+        _ = is_polynomial(p)
+        _ = expim_pi(1 // 4)
+        _ = expim(ω * t + π / 2)
+        _ = inv(CNUM_ONE + sqrt(Coeff(2)))
+        _ = sqrt(Coeff(im))
+        acc = CoeffAccumulator()
+        accumulate!(acc, p)
+        accumulate!(acc, c1)
+        _ = build(acc)
+        _ = sum(Coeff[p, c1, c2])
+        _ = SymbolicUtils.substitute(p, compile_rules(g => 2))
     end
 end
