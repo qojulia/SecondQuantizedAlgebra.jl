@@ -82,6 +82,7 @@ end
 
 @inline function op_name(@nospecialize(op))::Symbol
     (op isa Function || op isa DataType) && return nameof(op)
+    op isa RawExpression && SymbolicUtils.issym(op) && return nameof(op)::Symbol
     return Symbol(typeof(op))
 end
 
@@ -93,8 +94,15 @@ end
     return 4
 end
 
-@noinline fallback_arg_less(@nospecialize(a), @nospecialize(b))::Bool =
+@noinline fallback_raw_less(a::RawExpression, b::RawExpression)::Bool =
     sprint(show, a) < sprint(show, b)
+
+@noinline function fallback_arg_less(@nospecialize(a), @nospecialize(b))::Bool
+    a isa Int && b isa Int && return a < b
+    a isa Symbol && b isa Symbol && return a < b
+    a isa RawExpression && b isa RawExpression && return fallback_raw_less(a, b)
+    return hash(a) < hash(b)
+end
 
 function atom_less(a::RawExpression, b::RawExpression)::Bool
     a === b && return false
@@ -112,11 +120,17 @@ function atom_less(a::RawExpression, b::RawExpression)::Bool
         return hash(a) < hash(b)
     elseif ra == 2
         isequal(a, b) && return false
-        return fallback_arg_less(a, b)
+        return fallback_raw_less(a, b)
     elseif ra == 3
-        oa = op_name(SymbolicUtils.operation(a))
-        ob = op_name(SymbolicUtils.operation(b))
+        oa_raw = SymbolicUtils.operation(a)
+        ob_raw = SymbolicUtils.operation(b)
+        oa = op_name(oa_raw)
+        ob = op_name(ob_raw)
         oa != ob && return oa < ob
+        if oa_raw !== ob_raw && oa_raw isa RawExpression && ob_raw isa RawExpression
+            atom_less(oa_raw, ob_raw) && return true
+            atom_less(ob_raw, oa_raw) && return false
+        end
         aa, ab = SymbolicUtils.arguments(a), SymbolicUtils.arguments(b)
         la, lb = length(aa), length(ab)
         la != lb && return la < lb
@@ -131,10 +145,13 @@ function atom_less(a::RawExpression, b::RawExpression)::Bool
                 fallback_arg_less(bi, ai) && return false
             end
         end
-        return false
+        isequal(a, b) && return false
+        fallback_raw_less(a, b) && return true
+        fallback_raw_less(b, a) && return false
+        return hash(a) < hash(b)
     end
     isequal(a, b) && return false
-    return fallback_arg_less(a, b)
+    return fallback_raw_less(a, b)
 end
 
 function sort_factors!(syms::Vector{RawExpression}, exps::Vector{Rational{Int}})

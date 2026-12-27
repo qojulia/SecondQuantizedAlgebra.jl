@@ -205,7 +205,7 @@ function to_numeric_master(
         L::Lindbladian{<:QAdd}, h::HilbertSpace, dims;
         backend::NumericBackend = default_backend(), parameter = NO_PARAMETER,
         time_parameter = NO_TIME_PARAMETER, sites::AbstractDict = EMPTY_SITES,
-        scalar_subs::AbstractDict = NO_SCALAR_SUBS, tol::Real = sqrt(eps()),
+        scalar_subs::Union{AbstractDict, CompiledRules} = NO_SCALAR_SUBS, tol::Real = sqrt(eps()),
     )
     h isa ProductSpace && check_product_dims(h, dims)
     basis = numeric_basis(backend, h, dims)

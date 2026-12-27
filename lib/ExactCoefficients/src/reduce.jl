@@ -317,22 +317,39 @@ end
 
 contains_division(x) = has_subterm(y -> is_call_of(y, /), x)
 
-function poly_has_phase_and_trig(p::Poly)::Bool
-    csr_has_flag(p, VAR_PHASE) || return false
-    return any(is_trig_call, p.vars)
+function poly_has_trig_or_hyp(p::Poly)::Tuple{Bool, Bool}
+    has_circ = false
+    has_hyp = false
+    @inbounds for s in p.vars
+        core = first(strip_conj(s))
+        is_unary_call(core) || continue
+        op = SymbolicUtils.operation(core)
+        if op === cos || op === sin
+            has_circ = true
+        elseif op === cosh || op === sinh
+            has_hyp = true
+        end
+    end
+    return (has_circ, has_hyp)
 end
 
 function simplify_prefactor(x::CNum; kwargs...)
     is_native(x) && return x
     tail = coeff_tail(x)
     if tail isa Poly
-        if poly_has_phase_and_trig(tail) && iszero(exponential_form(x))
-            return CNUM_ZERO
+        r = reduce_trig(x)
+        iszero(r) && return CNUM_ZERO
+        has_circ, has_hyp = poly_has_trig_or_hyp(tail)
+        if has_circ && poly_nterms(tail) <= 64
+            iszero(exponential_form_impl(r, has_hyp)) && return CNUM_ZERO
+        elseif has_hyp && poly_nterms(tail) <= 64
+            iszero(exponential_form_impl(r, true)) && return CNUM_ZERO
         end
-        return reduce_trig(x)
+        return r
     elseif tail isa RatFunc
-        if poly_has_phase_and_trig(tail.num) && iszero(exponential_form(x))
-            return CNUM_ZERO
+        has_circ, has_hyp = poly_has_trig_or_hyp(tail.num)
+        if (has_circ || has_hyp) && poly_nterms(tail.num) <= 64
+            iszero(exponential_form_impl(x, has_hyp)) && return CNUM_ZERO
         end
         num = reduce_trig(poly_coeff(tail.num))
         den = CNUM_ONE
@@ -343,7 +360,7 @@ function simplify_prefactor(x::CNum; kwargs...)
         return num / den
     end
     if contains_phase(tail.expr) && has_symbolic_trig(tail.expr)
-        iszero(exponential_form(x)) && return CNUM_ZERO
+        iszero(exponential_form_impl(x, false)) && return CNUM_ZERO
     end
     if !contains_phase(tail.expr) && !contains_division(tail.expr)
         re, im = raw_realimag(tail.expr)
@@ -356,3 +373,337 @@ function simplify_prefactor(x::CNum; kwargs...)
 end
 
 SymbolicUtils.simplify(c::Coeff; kwargs...) = simplify_prefactor(c; kwargs...)
+
+#########################
+#  Generalized AlgebraicRelation & Bounded Groebner Completion
+#########################
+
+"""
+    AlgebraicRelation
+
+A polynomial identity `poly == 0` oriented under `degrevlex` as a terminating rewrite rule
+`LM(poly) -> tail` (with monic leading monomial `LM(poly)`).
+
+Construct via `AlgebraicRelation(poly)` (for `poly == 0`), `AlgebraicRelation(lhs, rhs)`
+(for `lhs == rhs`), or `AlgebraicRelation(r::ParamRelation)`. Supports Bogoliubov
+`|u|^2 - |v|^2 == 1`, `SU(2)` `|α|^2 + |β|^2 == 1`, dressed-state dispersion
+`Ω^2 == Δ^2 + 4g^2`, and coupled polynomial identities via [`complete_relations`](@ref) and
+[`reduce_relations`](@ref).
+"""
+struct AlgebraicRelation
+    lead_syms::Vector{RawExpression}
+    lead_exps::Vector{Rational{Int}}
+    tail::Coeff
+    poly::Poly
+end
+
+function verify_nonneg_int_poly(p::Poly)::Bool
+    @inbounds for e in p.exps
+        (denominator(e) == 1 && numerator(e) >= 0) || return false
+    end
+    return true
+end
+
+function poly_degrevlex_degree(p::Poly)::Int
+    poly_is_empty(p) && return 0
+    lt = poly_term(p, poly_nterms(p))
+    d = 0
+    @inbounds for e in lt.exps
+        d += Int(numerator(e))
+    end
+    return d
+end
+
+function AlgebraicRelation(c::Coeff)
+    t = coeff_tail(c)
+    t isa Poly || throw(ArgumentError("AlgebraicRelation requires a non-constant polynomial, got `$c`"))
+    csr_has_float(t) && throw(ArgumentError("AlgebraicRelation requires exact polynomial coefficients, got `$c`"))
+    verify_nonneg_int_poly(t) || throw(
+        ArgumentError("AlgebraicRelation requires non-negative integer exponents, got `$c`"),
+    )
+    n = poly_nterms(t)
+    n >= 1 || throw(ArgumentError("AlgebraicRelation cannot be zero"))
+    lt = poly_term(t, n)
+    isempty(lt.syms) && throw(ArgumentError("AlgebraicRelation cannot be a nonzero constant `$c`"))
+    lc = monomial_scalar(lt)
+    monic_c = isone(lc) ? c : c * scalar_coeff(inv(lc))
+    mp = monic_c.tail::Poly
+    mlt = poly_term(mp, poly_nterms(mp))
+    lead_c = from_poly(Monomial{ExactComplex}[Monomial{ExactComplex}(EXACT_ONE, mlt.syms, mlt.exps)])
+    tail_c = lead_c - monic_c
+    return AlgebraicRelation(copy(mlt.syms), copy(mlt.exps), tail_c, mp)
+end
+
+AlgebraicRelation(expr) = AlgebraicRelation(to_cnum(expr))
+AlgebraicRelation(lhs, rhs) = AlgebraicRelation(to_cnum(lhs) - to_cnum(rhs))
+function AlgebraicRelation(r::ParamRelation)
+    hi = to_cnum(r.hi)
+    lo = to_cnum(r.lo)
+    # ParamRelation encodes hi^2 = 1 + sign * lo^2, i.e. hi^2 - sign * lo^2 - 1 == 0.
+    return AlgebraicRelation(hi * hi - Int(r.sign) * lo * lo - CNUM_ONE)
+end
+
+Base.isequal(a::AlgebraicRelation, b::AlgebraicRelation) = isequal(a.poly, b.poly)
+Base.:(==)(a::AlgebraicRelation, b::AlgebraicRelation) = isequal(a, b)
+Base.hash(a::AlgebraicRelation, h::UInt) = hash(:AlgebraicRelation, hash(a.poly, h))
+
+function monomial_divides_lead(
+        m::Monomial, r::AlgebraicRelation,
+    )::Bool
+    @inbounds for i in eachindex(r.lead_syms)
+        j = find_factor(m, r.lead_syms[i])
+        j == 0 && return false
+        em = m.exps[j]
+        (denominator(em) == 1 && em >= r.lead_exps[i]) || return false
+    end
+    return true
+end
+
+function monomial_quotient_by_lead(
+        m::Monomial{E}, r::AlgebraicRelation,
+    )::Coeff where {E <: ExactScalar}
+    nsyms = RawExpression[]
+    nexps = Rational{Int}[]
+    @inbounds for i in eachindex(m.syms)
+        s = m.syms[i]
+        e = m.exps[i]
+        k = 0
+        for j in eachindex(r.lead_syms)
+            if r.lead_syms[j] === s
+                k = j
+                break
+            end
+        end
+        ne = k == 0 ? e : (e - r.lead_exps[k])
+        iszero(ne) && continue
+        push!(nsyms, s)
+        push!(nexps, ne)
+    end
+    if isempty(nsyms)
+        return scalar_coeff(monomial_scalar(m))
+    end
+    return from_poly(Monomial{E}[Monomial{E}(monomial_scalar(m), nsyms, nexps)])
+end
+
+const MAX_ALGEBRAIC_STEPS = 4096
+
+function reduce_poly_mod_relations(
+        p::Poly, rels::Vector{AlgebraicRelation},
+    )::Coeff
+    isempty(rels) && return poly_coeff(p)
+    cur = poly_coeff(p)
+    rem = CNUM_ZERO
+    steps = 0
+    while !iszero(cur) && steps < MAX_ALGEBRAIC_STEPS
+        ct = cur.tail
+        if ct isa Native
+            rem = rem + cur
+            return rem
+        end
+        cp = ct::Poly
+        poly_nterms(cp) > MAX_RELATION_TERMS && return poly_coeff(p)
+        lt = poly_term(cp, poly_nterms(cp))
+        reduced = false
+        for r in rels
+            if monomial_divides_lead(lt, r)
+                q = monomial_quotient_by_lead(lt, r)
+                cur = cur - q * poly_coeff(r.poly)
+                reduced = true
+                steps += 1
+                break
+            end
+        end
+        if !reduced
+            lt_c = monomial_coeff(lt)
+            rem = rem + lt_c
+            cur = cur - lt_c
+        end
+    end
+    return iszero(cur) ? rem : poly_coeff(p)
+end
+
+function leads_are_coprime(a::AlgebraicRelation, b::AlgebraicRelation)::Bool
+    @inbounds for sa in a.lead_syms
+        for sb in b.lead_syms
+            sa === sb && return false
+        end
+    end
+    return true
+end
+
+function lcm_lead_monomial(
+        a::AlgebraicRelation, b::AlgebraicRelation,
+    )::Tuple{Int, Vector{RawExpression}, Vector{Rational{Int}}}
+    syms = copy(a.lead_syms)
+    exps = copy(a.lead_exps)
+    @inbounds for j in eachindex(b.lead_syms)
+        sb = b.lead_syms[j]
+        eb = b.lead_exps[j]
+        idx = 0
+        for i in eachindex(syms)
+            if syms[i] === sb
+                idx = i
+                break
+            end
+        end
+        if idx == 0
+            push!(syms, sb)
+            push!(exps, eb)
+        else
+            exps[idx] = max(exps[idx], eb)
+        end
+    end
+    # Sort ascending by `atom_less` to match canonical Monomial order.
+    perm = sortperm(syms; lt = atom_less)
+    syms = syms[perm]
+    exps = exps[perm]
+    deg = 0
+    @inbounds for e in exps
+        deg += Int(numerator(e))
+    end
+    return (deg, syms, exps)
+end
+
+function s_polynomial(a::AlgebraicRelation, b::AlgebraicRelation, lcm_syms::Vector{RawExpression}, lcm_exps::Vector{Rational{Int}})::Coeff
+    m = Monomial{ExactComplex}(EXACT_ONE, lcm_syms, lcm_exps)
+    qa = monomial_quotient_by_lead(m, a)
+    qb = monomial_quotient_by_lead(m, b)
+    return qa * poly_coeff(a.poly) - qb * poly_coeff(b.poly)
+end
+
+function interreduce_relations(rels::Vector{AlgebraicRelation})::Vector{AlgebraicRelation}
+    cur = copy(rels)
+    changed = true
+    passes = 0
+    while changed && passes < 8
+        changed = false
+        passes += 1
+        i = 1
+        while i <= length(cur)
+            others = AlgebraicRelation[]
+            sizehint!(others, length(cur) - 1)
+            for j in eachindex(cur)
+                j == i && continue
+                push!(others, cur[j])
+            end
+            r = reduce_poly_mod_relations(cur[i].poly, others)
+            if iszero(r)
+                deleteat!(cur, i)
+                changed = true
+                continue
+            end
+            rt = coeff_tail(r)
+            if rt isa Poly && !isequal(rt, cur[i].poly)
+                if !is_constant_poly(rt) && verify_nonneg_int_poly(rt)
+                    cur[i] = AlgebraicRelation(r)
+                    changed = true
+                end
+            end
+            i += 1
+        end
+    end
+    return cur
+end
+
+"""
+    complete_relations(rels::AbstractVector{AlgebraicRelation}; max_rels = 8, max_degree = 4) -> Vector{AlgebraicRelation}
+
+Run bounded Buchberger S-polynomial completion and inter-reduction on `rels` under
+`degrevlex`, producing a compact confluent rewrite system capped at `max_rels` relations
+and total degree `max_degree`.
+"""
+function complete_relations(
+        rels::AbstractVector{AlgebraicRelation};
+        max_rels::Int = 8,
+        max_degree::Int = 4,
+    )::Vector{AlgebraicRelation}
+    isempty(rels) && return AlgebraicRelation[]
+    G = AlgebraicRelation[]
+    for r in rels
+        any(g -> isequal(g, r), G) || push!(G, r)
+    end
+    G = interreduce_relations(G)
+    length(G) <= 1 && return G
+    pairs = Tuple{Int, Int}[]
+    for i in 1:length(G), j in (i + 1):length(G)
+        push!(pairs, (i, j))
+    end
+    idx = 1
+    while idx <= length(pairs) && length(G) < max_rels
+        i, j = pairs[idx]
+        idx += 1
+        ga = G[i]
+        gb = G[j]
+        leads_are_coprime(ga, gb) && continue
+        deg, lsyms, lexps = lcm_lead_monomial(ga, gb)
+        deg > max_degree && continue
+        sp = s_polynomial(ga, gb, lsyms, lexps)
+        iszero(sp) && continue
+        spt = coeff_tail(sp)
+        spt isa Poly || continue
+        rem = reduce_poly_mod_relations(spt, G)
+        iszero(rem) && continue
+        rt = coeff_tail(rem)
+        rt isa Poly || continue
+        (!is_constant_poly(rt) && verify_nonneg_int_poly(rt)) || continue
+        poly_degrevlex_degree(rt) > max_degree && continue
+        new_rel = AlgebraicRelation(rem)
+        any(g -> isequal(g, new_rel), G) && continue
+        push!(G, new_rel)
+        new_idx = length(G)
+        for k in 1:(new_idx - 1)
+            push!(pairs, (k, new_idx))
+        end
+    end
+    return interreduce_relations(G)
+end
+
+@inline function coeff_term_count(c::Coeff)::Int
+    t = coeff_tail(c)
+    t isa Native && return iszero(c) ? 0 : 1
+    t isa Poly && return poly_nterms(t)
+    return typemax(Int)
+end
+
+function reduce_algebraic_impl(
+        c::Coeff, basis::Vector{AlgebraicRelation}, gated::Bool,
+    )::Coeff
+    isempty(basis) && return c
+    t = coeff_tail(c)
+    t isa Native && return c
+    if t isa Poly
+        reduced = reduce_poly_mod_relations(t, basis)
+        if gated && !iszero(reduced) && coeff_term_count(reduced) >= poly_nterms(t)
+            return c
+        end
+        return reduced
+    elseif t isa RatFunc
+        num_r = reduce_algebraic_impl(poly_coeff(t.num), basis, gated)
+        iszero(num_r) && return CNUM_ZERO
+        den = CNUM_ONE
+        for (f, e) in t.den
+            rf = reduce_algebraic_impl(poly_coeff(f), basis, gated)
+            iszero(rf) && (rf = poly_coeff(f))
+            den = den * pow_cnum_integer(rf, e)
+        end
+        return num_r / den
+    end
+    return c
+end
+
+function reduce_relations(
+        c::Coeff,
+        rels::AbstractVector{AlgebraicRelation};
+        gated::Bool = true,
+        complete::Bool = true,
+        max_rels::Int = 8,
+        max_degree::Int = 4,
+    )::Coeff
+    isempty(rels) && return c
+    basis = complete ? complete_relations(rels; max_rels, max_degree) :
+        (rels isa Vector{AlgebraicRelation} ? rels : collect(AlgebraicRelation, rels))
+    return reduce_algebraic_impl(c, basis, gated)
+end
+
+reduce_relations(c::Coeff, rel::AlgebraicRelation; gated::Bool = true)::Coeff =
+    reduce_algebraic_impl(c, AlgebraicRelation[rel], gated)

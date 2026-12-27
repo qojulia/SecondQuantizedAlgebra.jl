@@ -733,3 +733,345 @@ function SymbolicUtils.substitute(c::Coeff, rules::Pair...)
     end
     return substitute_cnum(c, d)
 end
+
+#########################
+#  Weighted Multi-Parameter Power Counting & Truncated Multiplication
+#########################
+
+const WeightTable = Vector{Pair{RawExpression, Rational{Int}}}
+
+function parse_weights(weights)::WeightTable
+    out = WeightTable()
+    if weights isa Pair
+        a = unwrap_var_atom(weights.first)
+        w = Rational{Int}(weights.second)
+        push!(out, Pair{RawExpression, Rational{Int}}(a, w))
+        return out
+    end
+    for pair in weights
+        pair isa Pair || throw(ArgumentError("expected `var => weight` pairs, got `$pair`"))
+        a = unwrap_var_atom(pair.first)
+        w = Rational{Int}(pair.second)
+        idx = 0
+        @inbounds for k in eachindex(out)
+            if out[k].first === a
+                idx = k
+                break
+            end
+        end
+        if idx == 0
+            push!(out, Pair{RawExpression, Rational{Int}}(a, w))
+        else
+            out[idx].second == w || throw(
+                ArgumentError("conflicting weights for variable `$a`: $(out[idx].second) vs $w"),
+            )
+        end
+    end
+    return out
+end
+
+function csr_var_weights(p::Poly, weights::WeightTable)::Vector{Rational{Int}}
+    nv = length(p.vars)
+    vw = Vector{Rational{Int}}(undef, nv)
+    @inbounds for i in 1:nv
+        v = p.vars[i]
+        w = 0 // 1
+        for (a, aw) in weights
+            if v === a
+                w = aw
+                break
+            end
+        end
+        vw[i] = w
+    end
+    return vw
+end
+
+function csr_term_weights(p::Poly, weights::WeightTable)::Vector{Rational{Int}}
+    n = length(p.scalars)
+    vw = csr_var_weights(p, weights)
+    tw = Vector{Rational{Int}}(undef, n)
+    @inbounds for i in 1:n
+        lo = Int(p.offsets[i])
+        hi = Int(p.offsets[i + 1]) - 1
+        acc = 0 // 1
+        for k in lo:hi
+            acc += p.exps[k] * vw[p.var_ids[k]]
+        end
+        tw[i] = acc
+    end
+    return tw
+end
+
+function csr_weighted_bounds(p::Poly, weights::WeightTable)::Tuple{Rational{Int}, Rational{Int}}
+    tw = csr_term_weights(p, weights)
+    lo = tw[1]
+    hi = tw[1]
+    @inbounds for i in 2:length(tw)
+        w = tw[i]
+        w < lo && (lo = w)
+        w > hi && (hi = w)
+    end
+    return (lo, hi)
+end
+
+function den_homogeneous_weight(den::DenFactors, weights::WeightTable)::Tuple{Bool, Rational{Int}}
+    total = 0 // 1
+    for (f, e) in den
+        lo, hi = csr_weighted_bounds(f, weights)
+        lo == hi || return (false, 0 // 1)
+        total += e * lo
+    end
+    return (true, total)
+end
+
+"""
+    weighted_order_bounds(c::Coeff, weights) -> Tuple{Rational{Int}, Rational{Int}}
+
+Return `(min_order, max_order)` of the weighted multi-parameter degree of `c` under
+`weights` (a `Pair`, `Dict`, `Vector{<:Pair}`, or `Tuple` of `var => weight` pairs).
+
+For a `RatFunc`, succeeds whenever every denominator factor is homogeneous in `weights`
+(including denominators independent of all weighted variables).
+"""
+function weighted_order_bounds(c::Coeff, weights)::Tuple{Rational{Int}, Rational{Int}}
+    iszero(c) && throw(ArgumentError("weighted_order_bounds is undefined for zero Coeff"))
+    wt = parse_weights(weights)
+    t = coeff_tail(c)
+    t isa Native && return (0 // 1, 0 // 1)
+    t isa Poly && return csr_weighted_bounds(t, wt)
+    if t isa RatFunc
+        ok, den_w = den_homogeneous_weight(t.den, wt)
+        if ok
+            lo, hi = csr_weighted_bounds(t.num, wt)
+            return (lo - den_w, hi - den_w)
+        end
+    end
+    return throw(
+        ArgumentError(
+            "weighted_order_bounds requires a polynomial Coeff (or a RatFunc with homogeneous denominator in the weighted variables), got `$c`",
+        ),
+    )
+end
+
+function csr_truncate_weighted_typed(
+        p::Poly,
+        scalars::Vector{E},
+        tw::Vector{Rational{Int}},
+        min_w::Union{Nothing, Rational{Int}},
+        max_w::Union{Nothing, Rational{Int}},
+    )::Coeff where {E <: ExactScalar}
+    n = length(scalars)
+    keep = 0
+    @inbounds for i in 1:n
+        w = tw[i]
+        min_w !== nothing && w < min_w && continue
+        max_w !== nothing && w > max_w && continue
+        keep += 1
+    end
+    keep == 0 && return CNUM_ZERO
+    keep == n && return poly_coeff(p)
+    out_scalars = Vector{E}(undef, keep)
+    out_offsets = Vector{Int32}(undef, keep + 1)
+    out_ids = UInt32[]
+    out_exps = Rational{Int}[]
+    idx = 0
+    @inbounds for i in 1:n
+        w = tw[i]
+        min_w !== nothing && w < min_w && continue
+        max_w !== nothing && w > max_w && continue
+        idx += 1
+        out_scalars[idx] = scalars[i]
+        out_offsets[idx] = Int32(length(out_ids) + 1)
+        lo = Int(p.offsets[i])
+        hi = Int(p.offsets[i + 1]) - 1
+        for k in lo:hi
+            push!(out_ids, p.var_ids[k])
+            push!(out_exps, p.exps[k])
+        end
+    end
+    out_offsets[keep + 1] = Int32(length(out_ids) + 1)
+    return from_csr_poly(
+        trim_unused_vars(p.vars, p.var_flags, out_scalars, out_offsets, out_ids, out_exps),
+    )
+end
+
+function csr_truncate_weighted(
+        p::Poly,
+        wt::WeightTable,
+        min_w::Union{Nothing, Rational{Int}},
+        max_w::Union{Nothing, Rational{Int}},
+    )::Coeff
+    tw = csr_term_weights(p, wt)
+    return csr_truncate_weighted_typed(p, p.scalars, tw, min_w, max_w)
+end
+
+"""
+    truncate_order(c::Coeff, weights; min = nothing, max = nothing)::Coeff
+
+Retain only terms of `c` whose weighted order under `weights` satisfies
+`min <= order <= max`.
+"""
+function truncate_order(
+        c::Coeff,
+        weights;
+        min::Union{Nothing, Integer, Rational} = nothing,
+        max::Union{Nothing, Integer, Rational} = nothing,
+    )::Coeff
+    iszero(c) && return CNUM_ZERO
+    wt = parse_weights(weights)
+    min_r = min === nothing ? nothing : Rational{Int}(min)
+    max_r = max === nothing ? nothing : Rational{Int}(max)
+    return truncate_order_parsed(c, wt, min_r, max_r)
+end
+
+function truncate_order_parsed(
+        c::Coeff,
+        wt::WeightTable,
+        min_r::Union{Nothing, Rational{Int}},
+        max_r::Union{Nothing, Rational{Int}},
+    )::Coeff
+    iszero(c) && return CNUM_ZERO
+    t = coeff_tail(c)
+    if t isa Native
+        min_r !== nothing && (0 // 1) < min_r && return CNUM_ZERO
+        max_r !== nothing && (0 // 1) > max_r && return CNUM_ZERO
+        return c
+    elseif t isa Poly
+        return csr_truncate_weighted(t, wt, min_r, max_r)
+    elseif t isa RatFunc
+        ok, den_w = den_homogeneous_weight(t.den, wt)
+        if ok
+            nmin = min_r === nothing ? nothing : min_r + den_w
+            nmax = max_r === nothing ? nothing : max_r + den_w
+            kept = csr_truncate_weighted(t.num, wt, nmin, nmax)
+            iszero(kept) && return CNUM_ZERO
+            return ratfunc_build(coeff_as_poly(kept), copy(t.den))
+        end
+    end
+    return throw(
+        ArgumentError(
+            "truncate_order requires a polynomial Coeff (or a RatFunc with homogeneous denominator in the weighted variables), got `$c`",
+        ),
+    )
+end
+
+@inline promote_exact_tier(::Type{ExactComplex}, ::Type{ExactComplex}) = ExactComplex
+@inline promote_exact_tier(::Type{ExactComplex}, ::Type{BigExactComplex}) = BigExactComplex
+@inline promote_exact_tier(::Type{BigExactComplex}, ::Type{ExactComplex}) = BigExactComplex
+@inline promote_exact_tier(::Type{BigExactComplex}, ::Type{BigExactComplex}) = BigExactComplex
+
+function csr_mul_truncated_typed(
+        a::Poly, sa::Vector{A},
+        b::Poly, sb::Vector{B},
+        wa::Vector{Rational{Int}},
+        wb::Vector{Rational{Int}},
+        max_w::Rational{Int},
+    )::Coeff where {A <: ExactScalar, B <: ExactScalar}
+    return csr_mul_truncated_tier(promote_exact_tier(A, B), a, sa, b, sb, wa, wb, max_w)
+end
+
+@inline function scalar_mul_in_tier(::Type{ExactComplex}, a::ExactScalar, b::ExactScalar)
+    return scalar_mul(as_tier(ExactComplex, a), as_tier(ExactComplex, b))
+end
+@inline function scalar_mul_in_tier(::Type{BigExactComplex}, a::ExactScalar, b::ExactScalar)
+    return scalar_mul(as_tier(BigExactComplex, a), as_tier(BigExactComplex, b))
+end
+
+function csr_mul_truncated_tier(
+        ::Type{E},
+        a::Poly, sa::Vector{A},
+        b::Poly, sb::Vector{B},
+        wa::Vector{Rational{Int}},
+        wb::Vector{Rational{Int}},
+        max_w::Rational{Int},
+    )::Coeff where {E <: ExactScalar, A <: ExactScalar, B <: ExactScalar}
+    ord_b = sortperm(wb)
+    min_wb = wb[ord_b[1]]
+    na = length(sa)
+    nb = length(sb)
+    va, vb = a.vars, b.vars
+    terms = Monomial{E}[]
+    @inbounds for i in 1:na
+        wai = wa[i]
+        wai + min_wb > max_w && continue
+        loa = Int(a.offsets[i])
+        hia = Int(a.offsets[i + 1]) - 1
+        sai = sa[i]
+        for jidx in 1:nb
+            j = ord_b[jidx]
+            wai + wb[j] > max_w && break
+            sprod = scalar_mul_in_tier(E, sai, sb[j])
+            iszero(sprod) && continue
+            lob = Int(b.offsets[j])
+            hib = Int(b.offsets[j + 1]) - 1
+            syms = RawExpression[]
+            exps = Rational{Int}[]
+            sizehint!(syms, (hia - loa + 1) + (hib - lob + 1))
+            sizehint!(exps, (hia - loa + 1) + (hib - lob + 1))
+            for k in loa:hia
+                push!(syms, va[a.var_ids[k]])
+                push!(exps, a.exps[k])
+            end
+            for k in lob:hib
+                push!(syms, vb[b.var_ids[k]])
+                push!(exps, b.exps[k])
+            end
+            push!(terms, monomial(E, sprod, syms, exps))
+        end
+    end
+    isempty(terms) && return CNUM_ZERO
+    return from_poly(canonical_terms!(terms))
+end
+
+function mul_truncated_parsed(
+        a::Coeff, b::Coeff, wt::WeightTable, max_w::Rational{Int},
+    )::Coeff
+    (iszero(a) || iszero(b)) && return CNUM_ZERO
+    ta = coeff_tail(a)
+    tb = coeff_tail(b)
+    if ta isa Poly && tb isa Poly
+        wa = csr_term_weights(ta, wt)
+        wb = csr_term_weights(tb, wt)
+        return csr_mul_truncated_typed(ta, ta.scalars, tb, tb.scalars, wa, wb, max_w)
+    end
+    if ta isa Native
+        tb_tr = truncate_order_parsed(b, wt, nothing, max_w)
+        return iszero(tb_tr) ? CNUM_ZERO : a * tb_tr
+    elseif tb isa Native
+        ta_tr = truncate_order_parsed(a, wt, nothing, max_w)
+        return iszero(ta_tr) ? CNUM_ZERO : ta_tr * b
+    end
+    if (ta isa Poly || ta isa RatFunc) && (tb isa Poly || tb isa RatFunc)
+        ok_a, den_wa = ta isa RatFunc ? den_homogeneous_weight(ta.den, wt) : (true, 0 // 1)
+        ok_b, den_wb = tb isa RatFunc ? den_homogeneous_weight(tb.den, wt) : (true, 0 // 1)
+        if ok_a && ok_b
+            na_poly = ta isa RatFunc ? ta.num : (ta::Poly)
+            nb_poly = tb isa RatFunc ? tb.num : (tb::Poly)
+            wa = csr_term_weights(na_poly, wt)
+            wb = csr_term_weights(nb_poly, wt)
+            prod_num = csr_mul_truncated_typed(
+                na_poly, na_poly.scalars, nb_poly, nb_poly.scalars, wa, wb, max_w + den_wa + den_wb,
+            )
+            iszero(prod_num) && return CNUM_ZERO
+            den = DenFactors()
+            ta isa RatFunc && append!(den, ta.den)
+            tb isa RatFunc && append!(den, tb.den)
+            isempty(den) && return prod_num
+            return ratfunc_build(coeff_as_poly(prod_num), den)
+        end
+    end
+    return truncate_order_parsed(a * b, wt, nothing, max_w)
+end
+
+"""
+    mul_truncated(a::Coeff, b::Coeff, weights, max_order)::Coeff
+
+Compute `truncate_order(a * b, weights; max = max_order)` while skipping over-order
+monomial pairs before allocation.
+"""
+function mul_truncated(
+        a::Coeff, b::Coeff, weights, max_order::Union{Integer, Rational},
+    )::Coeff
+    return mul_truncated_parsed(a, b, parse_weights(weights), Rational{Int}(max_order))
+end

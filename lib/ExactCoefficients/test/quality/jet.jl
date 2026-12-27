@@ -1,11 +1,14 @@
-using ExactCoefficients: ExactCoefficients, Coeff, CoeffAccumulator, ExactLU,
-    ExactHermitianLDLT, accumulate!, build, charpoly, compile_rules, denominator_factors,
-    exact_lu, exact_solve, expim, expim_pi, exponential_form, has_float, hermitian_ldlt,
+using ExactCoefficients: ExactCoefficients, AlgebraicRelation, Coeff, CoeffAccumulator,
+    CoeffProgram, ExactLU, ExactHermitianLDLT, FrequencyTerm, accumulate!, build, charpoly,
+    compile_eval, compile_rules, complete_relations, denominator_factors, eval_program,
+    eval_program!, eval_scalar, eval_scratch, exact_lu, exact_solve, expim, expim_pi,
+    exponential_form, frequency_terms, harmonic, harmonics, has_float, hermitian_ldlt,
     imag_part, is_exact, is_negative_real, is_polynomial, is_ratfunc, monomial_content,
-    monomial_magnitude, monomials, partial_fractions, phase_terms, real_part,
-    reduce_relations, rref, scalar_value, to_cnum, to_num, to_symbolic,
-    trigonometric_form, try_int, try_rational_sqrt, unit_scalar_content, variables,
-    poly_terms, max_exponent, min_exponent, truncate_exponent, sector, coeff
+    monomial_magnitude, monomials, mul_truncated, partial_fractions, phase_terms,
+    real_part, reduce_relations, rref, scalar_value, secular, series, to_cnum, to_num,
+    to_symbolic, trigonometric_form, truncate_order, try_int, try_rational_sqrt,
+    unit_scalar_content, variables, weighted_order_bounds, poly_terms, max_exponent,
+    min_exponent, truncate_exponent, sector, coeff
 using JET: JET
 using LaTeXStrings: LaTeXStrings
 using Latexify: latexify
@@ -130,6 +133,49 @@ end
                         denominator_factors(inv(c + Coeff(Δ))),
                         partial_fractions(inv((c - 1) * (c + 1)), g),
                     ),
+                ),
+                (
+                    "weighted perturbation", () -> begin
+                        p = to_cnum(g^2 + g * Δ + Δ^2)
+                        (
+                            weighted_order_bounds(p, (g => 1, Δ => 2)),
+                            truncate_order(p, (g => 1, Δ => 2); max = 3),
+                            mul_truncated(p, p, (g => 1, Δ => 1), 3),
+                        )
+                    end,
+                ),
+                (
+                    "series", () -> (
+                        series(inv(to_cnum(Δ + g)), g, 3),
+                        series(expim(g * θ), g, 3),
+                    ),
+                ),
+                (
+                    "harmonics & secular", () -> (
+                        frequency_terms(exponential_form(g * cos(ω * t)), t),
+                        harmonics(exponential_form(g * cos(ω * t)), ω, t),
+                        harmonics(exponential_form(cos(ω * t) * cos(Δ * t)), (ω, Δ), t),
+                        secular(exponential_form(cos(ω * t)^2), ω, t),
+                    ),
+                ),
+                (
+                    "AlgebraicRelation & hyperbolic form", () -> begin
+                        rel = AlgebraicRelation(to_cnum(g^2 + Δ^2), Coeff(1))
+                        (
+                            complete_relations(AlgebraicRelation[rel]),
+                            reduce_relations(to_cnum(g^2 + Δ^2), AlgebraicRelation[rel]),
+                            exponential_form(to_cnum(cosh(θ)); hyperbolic = true),
+                        )
+                    end,
+                ),
+                (
+                    "CoeffProgram evaluator", () -> begin
+                        prog = compile_eval(Coeff[inv(to_cnum(Δ + g)), expim(ω * t)], Num[g, Δ, ω, t])
+                        out = Vector{ComplexF64}(undef, 2)
+                        scratch = eval_scratch(ComplexF64, prog)
+                        eval_program!(out, scratch, prog, (0.2, 1.5, 3.0, 0.4))
+                        (out, eval_program(ComplexF64, prog, (0.2, 1.5, 3.0, 0.4)))
+                    end,
                 ),
             ],
         )

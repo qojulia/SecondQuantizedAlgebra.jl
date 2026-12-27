@@ -43,5 +43,12 @@
         _ = exact_solve(M, Coeff[CNUM_ONE, CNUM_ZERO])
         _ = charpoly(M)
         _ = hermitian_ldlt(M)
+        _ = weighted_order_bounds(p, (g => 1, Δ => 2))
+        _ = mul_truncated(p, p, (g => 1, Δ => 1), 2)
+        _ = series(inv(c2 + c1), g, 3)
+        _ = harmonics(exponential_form(c1 * cos(ω * t)), ω, t)
+        _ = reduce_relations(c1^2 + c2^2, AlgebraicRelation(c1^2 + c2^2, CNUM_ONE))
+        prog = compile_eval(Coeff[rf1, ph], Num[g, Δ, ω, t, θ])
+        _ = eval_program(ComplexF64, prog, (0.5, 1.2, 2.0, 0.3, 0.1))
     end
 end

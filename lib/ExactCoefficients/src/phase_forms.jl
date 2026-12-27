@@ -12,6 +12,41 @@ end
     return CNUM_NEG_IM * CNUM_HALF * difference
 end
 
+function hyperbolic_exp_term(m::Monomial)::Coeff
+    s = monomial_scalar(m)
+    if iszero(imag(s)) && s isa ExactScalar && isone(s.den) && !isempty(m.syms)
+        n = Int(s.re)
+        base_m = Monomial{ExactComplex}(EXACT_ONE, m.syms, m.exps)
+        base_exp = to_cnum(exp(term_to_raw(base_m)))
+        return pow_cnum_integer(base_exp, n)
+    end
+    return to_cnum(exp(term_to_raw(m)))
+end
+
+function hyperbolic_exp(argument)::Coeff
+    arg_c = to_cnum(argument)
+    iszero(arg_c) && return CNUM_ONE
+    t = coeff_tail(arg_c)
+    if t isa Poly
+        acc = CNUM_ONE
+        for m in poly_to_terms(t)
+            acc = acc * hyperbolic_exp_term(m)
+        end
+        return acc
+    end
+    return to_cnum(exp(argument))
+end
+
+@inline function euler_cosh(argument)
+    e = hyperbolic_exp(argument)
+    return CNUM_HALF * (e + inv(e))
+end
+
+@inline function euler_sinh(argument)
+    e = hyperbolic_exp(argument)
+    return CNUM_HALF * (e - inv(e))
+end
+
 function exponential_leaf_phase(u::RawExpression, argument)
     real_part, imaginary_part = realimag(to_cnum(argument))
     (iszero_num(real_part) && SymbolicUtils.symtype(SymbolicUtils.unwrap(imaginary_part)) <: Real) ||
@@ -19,10 +54,10 @@ function exponential_leaf_phase(u::RawExpression, argument)
     return phase_coeff(imaginary_part)
 end
 
-function exponential_tree(x)
+function exponential_tree(x, hyperbolic::Bool = false)
     u = SymbolicUtils.unwrap(x)
     u isa RawExpression || return to_cnum(u)
-    return fold_tree(exponential_leaf, u)
+    return hyperbolic ? fold_tree(exponential_leaf_hyperbolic, u) : fold_tree(exponential_leaf, u)
 end
 
 function exponential_leaf(u::RawExpression)
@@ -38,10 +73,35 @@ function exponential_leaf(u::RawExpression)
     return to_cnum(u)
 end
 
+function exponential_leaf_hyperbolic(u::RawExpression)
+    SymbolicUtils.iscall(u) || return to_cnum(u)
+    op = SymbolicUtils.operation(u)
+    args = SymbolicUtils.arguments(u)
+    length(args) == 1 || return to_cnum(u)
+    argument = only(args)
+    op === exp && return exponential_leaf_phase(u, argument)
+    op === cis && return phase_coeff(argument)
+    op === cos && return euler_cos(argument)
+    op === sin && return euler_sin(argument)
+    op === cosh && return euler_cosh(argument)
+    op === sinh && return euler_sinh(argument)
+    return to_cnum(u)
+end
+
 function exponential_factor(symbol::RawExpression, exponent::Rational{Int})
     (denominator(exponent) == 1 && (is_call_of(symbol, cos) || is_call_of(symbol, sin) || is_call_of(symbol, cis))) ||
         return factor_cnum(symbol, exponent)
     return pow_cnum_integer(exponential_leaf(symbol), numerator(exponent))
+end
+
+function exponential_factor_hyperbolic(symbol::RawExpression, exponent::Rational{Int})
+    (
+        denominator(exponent) == 1 && (
+            is_call_of(symbol, cos) || is_call_of(symbol, sin) || is_call_of(symbol, cis) ||
+                is_call_of(symbol, cosh) || is_call_of(symbol, sinh)
+        )
+    ) || return factor_cnum(symbol, exponent)
+    return pow_cnum_integer(exponential_leaf_hyperbolic(symbol), numerator(exponent))
 end
 
 function map_factors(f::F, terms::Vector{<:Monomial}) where {F}
@@ -56,20 +116,23 @@ function map_factors(f::F, terms::Vector{<:Monomial}) where {F}
     return result
 end
 
-function exponential_form(c::Coeff)
+function exponential_form_impl(c::Coeff, hyperbolic::Bool)::Coeff
     tail = coeff_tail(c)
     tail isa Native && return c
-    tail isa Poly && return map_factors(exponential_factor, poly_to_terms(tail))
+    f = hyperbolic ? exponential_factor_hyperbolic : exponential_factor
+    tail isa Poly && return map_factors(f, poly_to_terms(tail))
     if tail isa RatFunc
-        num = map_factors(exponential_factor, poly_to_terms(tail.num))
+        num = map_factors(f, poly_to_terms(tail.num))
         den = CNUM_ONE
-        for (f, e) in tail.den
-            den = den * pow_cnum_integer(map_factors(exponential_factor, poly_to_terms(f)), e)
+        for (fac, e) in tail.den
+            den = den * pow_cnum_integer(map_factors(f, poly_to_terms(fac)), e)
         end
         return num / den
     end
-    return exponential_tree(tail.expr)
+    return exponential_tree(tail.expr, hyperbolic)
 end
+
+exponential_form(c::Coeff; hyperbolic::Bool = false) = exponential_form_impl(c, hyperbolic)
 
 function trigonometric_factor(symbol::RawExpression, exponent::Rational{Int})
     (is_phase(symbol) && denominator(exponent) == 1) || return factor_cnum(symbol, exponent)
@@ -130,10 +193,12 @@ true
 
 See also [`trigonometric_form`](@ref), [`expim`](@ref).
 """
-exponential_form(x::Num) = exponential_tree(x)
-exponential_form(x::SymbolicUtils.BasicSymbolic) = exponential_tree(x)
-exponential_form(x::Number) = x
-exponential_form(x::Complex{Num}) = exponential_form(to_cnum(x))
+exponential_form(x::Num; hyperbolic::Bool = false) = exponential_tree(x, hyperbolic)
+exponential_form(x::SymbolicUtils.BasicSymbolic; hyperbolic::Bool = false) =
+    exponential_tree(x, hyperbolic)
+exponential_form(x::Number; hyperbolic::Bool = false) = x
+exponential_form(x::Complex{Num}; hyperbolic::Bool = false) =
+    exponential_form_impl(to_cnum(x), hyperbolic)
 
 """
     PhaseTerm

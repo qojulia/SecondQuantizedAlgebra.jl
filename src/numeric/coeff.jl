@@ -175,7 +175,39 @@ function check_time_variables(c::Complex{Num}, basevars::Vector{Num})
     )
 end
 
+function try_compile_program(c::Coeff, vars::Vector{Num})::Union{Nothing, CoeffProgram}
+    try
+        return compile_eval(c, vars)
+    catch err
+        err isa ArgumentError && return nothing
+        rethrow()
+    end
+end
+
+function eval_compiled_coeff(prog::CoeffProgram, vals::Tuple)
+    T = isempty(vals) ? ComplexF64 : promote_type(ComplexF64, map(typeof, vals)...)
+    return eval_scalar(T, prog, vals)
+end
+
+function compile_coeff(c::Coeff, vars...)
+    var_vec = Num[Num(v) for v in vars]
+    prog = try_compile_program(c, var_vec)
+    if prog !== nothing
+        return let prog = prog
+            (vals...) -> eval_compiled_coeff(prog, vals)
+        end
+    end
+    return compile_coeff(to_num(c), vars...)
+end
+
 function compile_coeff(c::Complex{Num}, vars...)
+    var_vec = Num[Num(v) for v in vars]
+    prog = try_compile_program(to_cnum(c), var_vec)
+    if prog !== nothing
+        return let prog = prog
+            (vals...) -> eval_compiled_coeff(prog, vals)
+        end
+    end
     f_re = build_function(real(c), vars...; expression = Val(false))
     f_im = build_function(imag(c), vars...; expression = Val(false))
     g_re = f_re isa Tuple ? first(f_re) : f_re
