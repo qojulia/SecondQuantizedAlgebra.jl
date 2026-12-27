@@ -1,9 +1,9 @@
-using SecondQuantizedAlgebra
+using ExactCoefficients
+using ExactCoefficients: Coeff, expim, to_cnum
 using Latexify
 using LaTeXStrings
 using Symbolics: @variables
 using Test
-import SecondQuantizedAlgebra: expim, to_cnum
 
 @testset "Standalone Coeff LaTeX" begin
     @variables g κ θ
@@ -17,9 +17,10 @@ import SecondQuantizedAlgebra: expim, to_cnum
     ]
 
     for (c, expected) in cases
-        @test c isa SecondQuantizedAlgebra.Coeff
+        @test c isa Coeff
         @test latexify(c) == expected
         @test repr(MIME"text/latex"(), c) == expected
+        @test repr(MIME"text/markdown"(), c) == expected
     end
 end
 

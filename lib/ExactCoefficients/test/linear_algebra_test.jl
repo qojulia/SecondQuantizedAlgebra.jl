@@ -1,9 +1,12 @@
-using SecondQuantizedAlgebra
-using Symbolics: @variables
+using ExactCoefficients
+using ExactCoefficients: Coeff, expim, is_native, native_scalar, to_cnum, to_float_scalar, to_num
+using Symbolics: Symbolics, @variables
 using LinearAlgebra: det, tr, dot, norm, rmul!, lmul!,
     Symmetric, Hermitian, issymmetric, ishermitian
 using Test
-import SecondQuantizedAlgebra: Coeff, to_cnum, to_complex, expim
+
+to_complex(c::Coeff) = is_native(c) ? to_float_scalar(native_scalar(c)) :
+    ComplexF64(Symbolics.value(real(to_num(c))), Symbolics.value(imag(to_num(c))))
 
 @testset "Coefficient linear algebra" begin
     @testset "determinant expands by minors" begin
