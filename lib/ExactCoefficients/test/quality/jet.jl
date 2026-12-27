@@ -1,5 +1,6 @@
 using ExactCoefficients: ExactCoefficients, Coeff, expim, exponential_form, phase_terms,
-    to_cnum, to_num, trigonometric_form
+    to_cnum, to_num, trigonometric_form, scalar_value, variables, poly_terms,
+    max_exponent, min_exponent, truncate_exponent, sector, coeff
 using JET: JET
 using LaTeXStrings: LaTeXStrings
 using Latexify: latexify
@@ -58,6 +59,19 @@ end
                 ("phase forms", () -> (exponential_form(cos(ω * t)), trigonometric_form(expim(ω * t)), phase_terms(exponential_form(cos(ω * t))))),
                 ("substitute", () -> substitute(expim(ω * t), Dict(ω => θ))),
                 ("simplify", () -> simplify(to_cnum(cos(θ)^2 + sin(θ)^2))),
+                ("perturbation & scalar_value", () -> (
+                    scalar_value(Float64, sqrt(Coeff(2))),
+                    scalar_value(ComplexF64, Coeff(1 // 2 + im)),
+                    max_exponent(to_cnum(g^2 + g * Δ + 1), g),
+                    min_exponent(to_cnum(g^2 + g * Δ + 1), g),
+                    truncate_exponent(to_cnum(g^2 + g * Δ + 1), g; min=1),
+                    sector(to_cnum(g^2 * Δ + g * Δ^2), g^2),
+                    coeff(to_cnum(g^2 * Δ + g * Δ^2), g^2),
+                    poly_terms(to_cnum(g^2 + Δ)),
+                    variables(to_cnum(g^2 + Δ)),
+                    sqrt(Coeff(2)),
+                    Coeff(g)^(1 // 2),
+                )),
                 ("latexify", () -> (latexify(Coeff(1 // 2 + 2im)), latexify(expim(ω * t)), repr(MIME("text/latex"), c), repr(MIME("text/latex"), [c]))),
             ],
         )

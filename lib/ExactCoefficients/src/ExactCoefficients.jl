@@ -18,11 +18,15 @@ include("phase_forms.jl")
 include("rational_zero.jl")
 include("reduce.jl")
 include("substitute.jl")
+include("perturbation.jl")
 
 export expim
 
 @public GaussianRational, ExactComplex, BigExactComplex,
     Coeff, CNum, PhaseTerm, ParamRelation,
-    to_num, exponential_form, trigonometric_form, phase_terms
+    to_num, to_cnum, scalar_value,
+    exponential_form, trigonometric_form, phase_terms,
+    variables, poly_terms, max_exponent, min_exponent, truncate_exponent,
+    sector, coeff
 
 end
