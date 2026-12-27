@@ -23,7 +23,7 @@ function scalar_substitution_rules(d::AbstractDict)
     return out
 end
 
-function add_scalar_rule!(rules::ScalarRules, from::Union{Number, RawExpression}, to)
+function add_scalar_rule!(rules::ScalarRules, from::Union{Number, RawExpression, Coeff}, to)
     rules[raw_rule(from)] = raw_rule(to)
     return rules
 end

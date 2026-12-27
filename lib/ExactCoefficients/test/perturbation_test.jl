@@ -77,7 +77,11 @@ using Test
             q,
         )
 
-        # Pair-based substitute convenience (including dimensional regularization d => 4 - 2ε)
+        # Pair-based substitute convenience (including Coeff keys and d => 4 - 2ε)
         @test isequal(substitute(Coeff(d)^2 - Coeff(d), d => 4 - 2 * ε), Coeff(12) - 14 * Coeff(ε) + 4 * Coeff(ε)^2)
+        @test isequal(substitute(Coeff(N)^2 - 1, Coeff(N) => 3), Coeff(8))
+        @test isequal(Coeff(g) // 2, Coeff(g) / 2)
+        @test isequal(2 // Coeff(g), 2 / Coeff(g))
+        @test isequal(expim(Coeff(g) * Coeff(ε)) * expim(-Coeff(g) * Coeff(ε)), one(Coeff))
     end
 end

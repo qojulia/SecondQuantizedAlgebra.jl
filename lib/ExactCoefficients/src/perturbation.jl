@@ -9,6 +9,15 @@ Coeff(x::Coeff) = x
 Coeff(x::GaussianRational) = scalar_coeff(x)
 Coeff(x::SymbolicUtils.BasicSymbolic) = to_cnum(x)
 
+Base.://(a::Coeff, b::Coeff) = a / b
+Base.://(a::Coeff, b::CoeffOperand) = a / to_cnum(b)
+Base.://(a::CoeffOperand, b::Coeff) = to_cnum(a) / b
+
+function expim(c::Coeff)::Coeff
+    cnum_is_real(c) || nonreal_phase_argument(c)
+    return phase_coeff(raw_tail(c))
+end
+
 function _monomial_rational_power(m::Monomial, r::Rational{Int})::Coeff
     scalar = monomial_scalar(m)
     if any(is_phase, m.syms)
