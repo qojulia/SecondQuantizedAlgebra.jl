@@ -19,17 +19,19 @@ end
 """
     Coeff
 
-Exact coefficient of an operator term.
+Exact symbolic-numeric coefficient.
 
-Iterating an expression and [`exponential_form`](@ref) return coefficients in this form. It
-holds exact numbers, such as `1//2 + im`, polynomials in the parameters, and any other
-symbolic expression, and it supports the usual arithmetic with numbers, parameters and
-other coefficients. [`to_num`](@ref) converts it to Symbolics. It is public but not
-exported.
+Operations such as [`expim`](@ref) and [`exponential_form`](@ref) return coefficients in
+this form. It holds exact Gaussian rationals, such as `1//2 + im`, polynomials in
+parameters and numeric radicals, and arbitrary symbolic expressions, supporting arithmetic
+with numbers, parameters, and other coefficients. [`to_num`](@ref) converts it to
+Symbolics.
 
 # Examples
 ```jldoctest
-julia> using SecondQuantizedAlgebra: exponential_form, Coeff
+julia> using ExactCoefficients: exponential_form, Coeff
+
+julia> using Symbolics: @variables
 
 julia> @variables θ;
 
@@ -37,7 +39,7 @@ julia> exponential_form(cos(θ)) isa Coeff
 true
 ```
 
-See also [`to_num`](@ref), [`get_prefactor`](@ref).
+See also [`to_num`](@ref), [`expim`](@ref).
 """
 struct Coeff
     slot::NativeSlot
@@ -194,12 +196,6 @@ Base.broadcastable(c::Coeff) = Ref(c)
 Base.copy(c::Coeff) = c
 
 Base.isone(c::Coeff) = isequal(c, CNUM_ONE)
-qadjoint(c::Coeff) = inner_adjoint(c)
-function inner_adjoint(c::Coeff)
-    t = c.tail
-    t isa RawSymbolicCoeff || return conj(c)
-    return to_cnum(inner_adjoint(t.expr))
-end
 Base.adjoint(c::Coeff) = conj(c)
 Base.transpose(c::Coeff) = c
 Base.zero(::Type{Coeff}) = CNUM_ZERO

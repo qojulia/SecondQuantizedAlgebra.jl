@@ -13,18 +13,17 @@ are refused, since they would have to pick a branch.
 # Examples
 
 ```jldoctest
+julia> using ExactCoefficients: expim
+
+julia> using Symbolics: @variables
+
 julia> @variables ω t θ;
 
-julia> expim(ω * t) * expim(θ)
-exp(im*(θ + t*ω))
+julia> isequal(expim(ω * t) * expim(θ), expim(ω * t + θ))
+true
 
-julia> conj(expim(ω * t)) * expim(ω * t)
-1
-
-julia> a = Destroy(FockSpace(:cavity), :a);
-
-julia> expim(ω * t) * expim(-ω * t) * a
-a
+julia> isone(conj(expim(ω * t)) * expim(ω * t))
+true
 ```
 
 See also [`trigonometric_form`](@ref), [`exponential_form`](@ref).
@@ -254,4 +253,20 @@ function is_pure_phase(tail::Poly)
     (length(monomial.syms) == 1 && is_phase(only(monomial.syms))) || return false
     denominator(only(monomial.exps)) == 1 || return false
     return unit_modulus(monomial_scalar(monomial))
+end
+
+function split_phase_sign(arg)
+    neg = leading_sign(arg) < 0
+    return neg, neg ? SymbolicUtils.unwrap(expand(-arg)) : arg
+end
+
+function SymbolicUtils.show_call(io::IO, ::typeof(expim), x::SymbolicUtils.BasicSymbolic; kw...)
+    neg, body = split_phase_sign(only(SymbolicUtils.arguments(x)))
+    write(io, neg ? "exp(-im*" : "exp(im*")
+    brace = is_call_of(body, +)
+    brace && write(io, "(")
+    print(io, body)
+    brace && write(io, ")")
+    write(io, ")")
+    return io
 end

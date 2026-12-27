@@ -658,6 +658,7 @@ function qadjoint(v::SymbolicUtils.BasicSymbolic)
 end
 qadjoint(x::Number) = adjoint(x)
 qadjoint(x::Num) = qadjoint(SymbolicUtils.unwrap(x))
+qadjoint(c::Coeff) = inner_adjoint(c)
 qadjoint(x::QField) = adjoint(x)
 
 const qconj = qadjoint
@@ -708,6 +709,11 @@ julia> inner_adjoint(g * average(a))
 See also [`qadjoint`](@ref), [`average`](@ref).
 """
 inner_adjoint(x::Union{RawExpression, Num, Number, QField}) = qadjoint(x)
+function inner_adjoint(c::Coeff)
+    t = c.tail
+    t isa RawSymbolicCoeff || return conj(c)
+    return to_cnum(inner_adjoint(t.expr))
+end
 
 function adjoint_average(v::RawExpression)
     op = averaged_operator(v)

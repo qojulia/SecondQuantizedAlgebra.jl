@@ -16,6 +16,7 @@ get!(ENV, "GKSwstype", "100")
 # rest of the documentation. Each generated example runs in its own Julia process.
 DRAFT || include("make_md_examples.jl")
 
+using ExactCoefficients
 using SecondQuantizedAlgebra
 using Documenter
 using DocumenterCitations
@@ -30,6 +31,12 @@ using Plots
 gr()
 default(fontfamily = "Computer Modern")
 
+DocMeta.setdocmeta!(
+    ExactCoefficients,
+    :DocTestSetup,
+    :(using ExactCoefficients; using Symbolics: @variables);
+    recursive = true,
+)
 DocMeta.setdocmeta!(
     SecondQuantizedAlgebra,
     :DocTestSetup,

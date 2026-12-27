@@ -1,6 +1,7 @@
 [deps]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 CheckConcreteStructs = "73c92db5-9da6-4938-911a-6443a7e94a58"
+ExactCoefficients = "34ac9117-0330-407c-bcc0-8da5cb478ccf"
 ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 LaTeXStrings = "b964fa9f-0449-5b57-a5c2-d3ea65f4040f"
@@ -21,6 +22,10 @@ Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 TensorCore = "62fd8b95-f654-4bbd-a8a5-9c27f68ccd50"
 TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+ExactCoefficients = { path = "../lib/ExactCoefficients" }
+SecondQuantizedAlgebra = { path = ".." }
 
 [compat]
 Aqua = "0.8"

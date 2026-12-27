@@ -4,7 +4,8 @@ using Symbolics: Symbolics, @variables, Num
 using SymbolicUtils: SymbolicUtils
 using Test
 using LinearAlgebra: I
-import SecondQuantizedAlgebra: Coeff, CNum, to_cnum, to_num, Monomial, ExactComplex, BigExactComplex, expim
+import ExactCoefficients: ExactComplex, BigExactComplex
+import SecondQuantizedAlgebra: Coeff, CNum, to_cnum, to_num, Monomial, expim
 
 @testset "Symbolic coefficients" begin
     h = FockSpace(:coefficients)

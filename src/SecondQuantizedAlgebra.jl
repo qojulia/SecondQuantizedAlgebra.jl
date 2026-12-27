@@ -12,12 +12,25 @@ import TensorCore: ⊗, tensor
 using Combinatorics: combinations, with_replacement_combinations
 using Latexify: Latexify, latexify, @latexrecipe
 using LaTeXStrings: LaTeXString
-using LinearAlgebra: LinearAlgebra, dot, istriu, istril
+using LinearAlgebra: LinearAlgebra, dot
 using PrecompileTools: @setup_workload, @compile_workload
-using Primes: isprime
 using SciMLPublic: @public
 using SparseArrays: SparseMatrixCSC, nnz, nonzeros, nzrange, rowvals, sparse, spzeros
 import MutableArithmetics as MA
+
+import ExactCoefficients: expim, exponential_form, substitute_cnum, trigonometric_form
+using ExactCoefficients: CNUM_HALF, CNUM_IM, CNUM_NEG1, CNUM_NEG_IM, CNUM_ONE, CNUM_ZERO,
+    CNum, Coeff, CoeffScalar, Coefficient, EMPTY_EXPS, EMPTY_SYMS, EXACT_ONE,
+    GaussianRational, Monomial, Native, ParamRelation, PhaseRules, PhaseTerm, Poly,
+    RAW_ZERO, RawExpression, RawSymbolicCoeff, ScalarRules, add_scalar_rule!, as_num, cnum,
+    coefficient_depends_on, const_coeff, const_complex, const_sign, exact_rational_root,
+    expim_symbolic, has_complex_atom, has_subterm, insertion_sort!, is_call_of,
+    is_float_const, is_native,
+    is_numeric_const, is_poly, is_polynomial_coeff, is_usable_rel, iszero_num,
+    monomial_scalar, monomial_terms, native, native_scalar, nonreal_phase_substitutions,
+    phase_coeff, phase_terms, poly_coeff, poly_to_raw, raw_coeff, raw_conj, raw_depends_on,
+    raw_rule, realimag, reduce_all, scalar_coeff, scalar_substitution_rules,
+    simplify_prefactor, tiered, to_cnum, to_float_scalar, to_num
 
 include("types.jl")
 include("operators/hilbertspace.jl")
@@ -31,18 +44,7 @@ include("operators/nlevel.jl")
 include("operators/pauli.jl")
 include("operators/spin.jl")
 include("operators/phase_space.jl")
-include("expressions/gaussian.jl")
-include("expressions/exact.jl")
-include("expressions/monomial.jl")
-include("expressions/radicals.jl")
-include("expressions/coeff.jl")
-include("expressions/phase.jl")
-include("expressions/recognize.jl")
-include("expressions/lowering.jl")
-include("expressions/phase_forms.jl")
 include("operators/operators.jl")
-include("expressions/rational_zero.jl")
-include("expressions/reduce.jl")
 include("expressions/qterm.jl")
 include("expressions/qadd.jl")
 

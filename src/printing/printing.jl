@@ -233,19 +233,6 @@ function show_sum_group(io::IO, terms::Vector{<:QAdd}, indices::Vector{Index}, n
     return io
 end
 
-function SymbolicUtils.show_call(io::IO, ::typeof(expim), x::SymbolicUtils.BasicSymbolic; kw...)
-    neg, body = split_phase_sign(only(SymbolicUtils.arguments(x)))
-    write(io, neg ? "exp(-im*" : "exp(im*")
-    show_part(io, body, is_call_to(body, (+,)))
-    write(io, ")")
-    return io
-end
-
-function split_phase_sign(arg)
-    neg = leading_sign(arg) < 0
-    return neg, neg ? SymbolicUtils.unwrap(expand(-arg)) : arg
-end
-
 function SymbolicUtils.show_call(io::IO, ::SumFunc, x::SymbolicUtils.BasicSymbolic; kw...)
     show_sum_prefix(io, TextStyle(), sum_indices(x), sum_ne(x))
     body = sum_body(x)

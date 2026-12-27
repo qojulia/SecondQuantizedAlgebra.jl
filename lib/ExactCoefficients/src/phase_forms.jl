@@ -102,14 +102,14 @@ exported.
 # Examples
 
 ```jldoctest
-julia> using SecondQuantizedAlgebra: exponential_form
+julia> using ExactCoefficients: exponential_form, expim
+
+julia> using Symbolics: @variables
 
 julia> @variables ω t;
 
-julia> a = Destroy(FockSpace(:cavity), :a);
-
-julia> exponential_form(cos(ω * t) * a)
-((1//2)*exp(im*t*ω) + (1//2)*exp(-im*t*ω)) * a
+julia> isequal(exponential_form(cos(ω * t)), (expim(ω * t) + expim(-ω * t)) / 2)
+true
 ```
 
 See also [`trigonometric_form`](@ref), [`expim`](@ref).
@@ -251,7 +251,9 @@ exported.
 # Examples
 
 ```jldoctest
-julia> using SecondQuantizedAlgebra: phase_terms, exponential_form
+julia> using ExactCoefficients: phase_terms, exponential_form
+
+julia> using Symbolics: @variables
 
 julia> @variables ω t g;
 
@@ -259,9 +261,6 @@ julia> c = exponential_form(g * cos(ω * t));
 
 julia> terms = phase_terms(c); length(terms)
 2
-
-julia> terms[2].amplitude, terms[2].phase
-((1//2)*g, t*ω)
 ```
 
 See also [`exponential_form`](@ref), [`expim`](@ref).
@@ -289,14 +288,14 @@ expression. The function is not exported.
 # Examples
 
 ```jldoctest
-julia> using SecondQuantizedAlgebra: trigonometric_form
+julia> using ExactCoefficients: trigonometric_form, expim
+
+julia> using Symbolics: @variables
 
 julia> @variables ω t;
 
-julia> a = Destroy(FockSpace(:cavity), :a);
-
-julia> trigonometric_form((expim(ω * t) + expim(-ω * t)) * a)
-2cos(t*ω) * a
+julia> isequal(trigonometric_form(expim(ω * t) + expim(-ω * t)), 2 * cos(ω * t))
+true
 ```
 
 See also [`exponential_form`](@ref), [`expim`](@ref).

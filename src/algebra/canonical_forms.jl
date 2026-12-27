@@ -36,28 +36,6 @@ function normal_order(q::QAdd{A}) where {A}
     return QAdd(out, copy(q.indices))
 end
 
-function simplify_raw_component(x; kwargs...)
-    return Num(SymbolicUtils.simplify(SymbolicUtils.expand(x); kwargs...))
-end
-
-contains_division(x) = has_subterm(y -> is_call_of(y, /), x)
-
-function simplify_prefactor(x::CNum; kwargs...)
-    is_native(x) && return x
-    is_poly(x) && return reduce_trig(x)
-    tail = x.tail
-    if !contains_phase(tail.expr) && !contains_division(tail.expr)
-        re, im = raw_realimag(tail.expr)
-        return cnum(
-            simplify_raw_component(re; kwargs...), simplify_raw_component(im; kwargs...),
-        )
-    end
-    expanded = SymbolicUtils.expand(tail.expr)
-    return to_cnum(simplify_raw(expanded; kwargs...))
-end
-
-SymbolicUtils.simplify(c::Coeff; kwargs...) = simplify_prefactor(c; kwargs...)
-
 """
     simplify(expr::QField)
 

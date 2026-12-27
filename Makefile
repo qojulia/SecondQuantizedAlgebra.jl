@@ -9,29 +9,33 @@ setup:
 	${JULIA} -e 'using Pkg; Pkg.Apps.add("Runic")'
 
 format: ## Format all Julia files with Runic
-	runic --inplace src/ ext/ test/ benchmark/ examples/ docs/
+	runic --inplace src/ ext/ lib/ test/ benchmark/ examples/ docs/
 
 servedocs:
 	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=docs docs/make_md_examples.jl
 	${JULIA} --project=docs -e 'using LiveServer; LiveServer.servedocs(skip_files=[joinpath("docs", "src", "changelog.md")])'
 
 test:
-	${JULIA} --project -e 'using Pkg; Pkg.resolve(); Pkg.test()'
+	${JULIA} --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactCoefficients")); Pkg.resolve(); Pkg.test()'
+
+test-exact:
+	${JULIA} --project=lib/ExactCoefficients/test -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactCoefficients")); Pkg.instantiate()'
+	${JULIA} --project=lib/ExactCoefficients/test lib/ExactCoefficients/test/runtests.jl
 
 jet:
-	${JULIA} --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=test -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	${JULIA} --project=test test/quality/JET.jl
 
 docs:
-	${JULIA} --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=docs -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=docs docs/make.jl
 
 bench:
-	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	${JULIA} --project=benchmark benchmark/runbenchmarks.jl
 
 benchlocal: ## Run benchmarks, save to data/, and print changelog
-	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	${JULIA} --project=benchmark benchmark/runbenchmarks_local.jl
 
 changelog: ## Format Changelog.md with Changelog.jl

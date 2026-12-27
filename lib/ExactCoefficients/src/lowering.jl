@@ -233,7 +233,9 @@ Use it to pass a coefficient read from an expression to code built on Symbolics,
 
 # Examples
 ```jldoctest
-julia> using SecondQuantizedAlgebra: exponential_form, to_num
+julia> using ExactCoefficients: exponential_form, to_num
+
+julia> using Symbolics: @variables
 
 julia> @variables θ;
 

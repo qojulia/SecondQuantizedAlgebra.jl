@@ -7,6 +7,7 @@ on:
       - '.github/workflows/Benchmarks.yaml'
       - 'src/**'
       - 'ext/**'
+      - 'lib/**'
       - 'benchmark/**'
       - 'Project.toml'
   pull_request:
@@ -16,6 +17,7 @@ on:
       - '.github/workflows/Benchmarks.yaml'
       - 'src/**'
       - 'ext/**'
+      - 'lib/**'
       - 'benchmark/**'
       - 'Project.toml'
     types:
@@ -72,7 +74,10 @@ jobs:
           cd benchmark
           julia --project --color=yes -e '
             using Pkg;
-            Pkg.develop(PackageSpec(path=joinpath(pwd(), "..")));
+            Pkg.develop([
+              PackageSpec(path=joinpath(pwd(), "..", "lib", "ExactCoefficients")),
+              PackageSpec(path=joinpath(pwd(), "..")),
+            ]);
             Pkg.instantiate();
             include("runbenchmarks.jl")'
       - name: Update the history dashboard
