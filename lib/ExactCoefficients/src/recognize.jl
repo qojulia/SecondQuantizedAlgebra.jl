@@ -111,7 +111,12 @@ end
     is_atom(argument) && return true
     is_call_of(argument, *) || return false
     SymbolicUtils.symtype(argument) <: Real || return false
-    return all(is_atom, SymbolicUtils.arguments(argument))
+    mul_args = SymbolicUtils.arguments(argument)
+    if op === cos || op === sin || op === cosh || op === sinh
+        return any(is_atom, mul_args) &&
+            all(a -> is_atom(a) || (is_exact_number(a) && exact_number(a) > 0), mul_args)
+    end
+    return all(is_atom, mul_args)
 end
 
 @inline atom_coeff(x::SymbolicUtils.BasicSymbolic) = poly_coeff(

@@ -1,14 +1,15 @@
-using ExactCoefficients: ExactCoefficients, Coeff, CoeffAccumulator, accumulate!, build,
-    compile_rules, denominator_factors, expim, expim_pi, exponential_form, has_float,
+using ExactCoefficients: ExactCoefficients, Coeff, CoeffAccumulator, ExactLU,
+    ExactHermitianLDLT, accumulate!, build, charpoly, compile_rules, denominator_factors,
+    exact_lu, exact_solve, expim, expim_pi, exponential_form, has_float, hermitian_ldlt,
     imag_part, is_exact, is_negative_real, is_polynomial, is_ratfunc, monomial_content,
     monomial_magnitude, monomials, partial_fractions, phase_terms, real_part,
-    reduce_relations, scalar_value, to_cnum, to_num, to_symbolic, trigonometric_form,
-    try_int, try_rational_sqrt, unit_scalar_content, variables, poly_terms, max_exponent,
-    min_exponent, truncate_exponent, sector, coeff
+    reduce_relations, rref, scalar_value, to_cnum, to_num, to_symbolic,
+    trigonometric_form, try_int, try_rational_sqrt, unit_scalar_content, variables,
+    poly_terms, max_exponent, min_exponent, truncate_exponent, sector, coeff
 using JET: JET
 using LaTeXStrings: LaTeXStrings
 using Latexify: latexify
-using LinearAlgebra: det, dot, norm
+using LinearAlgebra: det, dot, norm, rank, nullspace
 import MutableArithmetics as MA
 using SymbolicUtils: simplify, substitute
 using Symbolics: Num, @variables
@@ -65,7 +66,14 @@ end
                 ("to_num", () -> to_num(to_cnum(2g))),
                 ("radicals", () -> to_num(to_cnum(sqrt(Num(3)) * sqrt(Num(5)) * g))),
                 ("recognized sum and product", () -> (to_cnum(g * Δ + Δ^2 + 2), to_cnum(3 * g * Δ * sqrt(2) * (g + Δ)))),
-                ("LinearAlgebra", () -> (det(C), norm(Coeff[to_cnum(3), to_cnum(4)]), norm(expim(θ)), dot(c, c))),
+                (
+                    "LinearAlgebra", () -> (
+                        det(C), norm(Coeff[to_cnum(3), to_cnum(4)]), norm(expim(θ)), dot(c, c),
+                        exact_lu(C), exact_solve(C, Coeff[to_cnum(1), to_cnum(0)]),
+                        inv(C), rref(C), rank(C), nullspace(C), charpoly(C),
+                        hermitian_ldlt(Coeff[to_cnum(g) to_cnum(im); to_cnum(-im) to_cnum(Δ)]),
+                    ),
+                ),
                 ("expim arithmetic", () -> (expim(ω * t) * expim(θ), real(expim(θ)), abs2(expim(θ)))),
                 ("phase forms", () -> (exponential_form(cos(ω * t)), trigonometric_form(expim(ω * t)), phase_terms(exponential_form(cos(ω * t))))),
                 ("substitute", () -> substitute(expim(ω * t), Dict(ω => θ))),

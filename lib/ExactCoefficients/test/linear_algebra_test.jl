@@ -1,7 +1,9 @@
 using ExactCoefficients
-using ExactCoefficients: Coeff, expim, is_native, native_scalar, to_cnum, to_float_scalar, to_num
+using ExactCoefficients: Coeff, ExactLU, ExactHermitianLDLT, charpoly, exact_lu,
+    exact_solve, expim, hermitian_ldlt, is_native, native_scalar, rref, to_cnum,
+    to_float_scalar, to_num
 using Symbolics: Symbolics, @variables
-using LinearAlgebra: det, tr, dot, norm, rmul!, lmul!,
+using LinearAlgebra: SingularException, det, tr, dot, norm, rank, nullspace, rmul!, lmul!,
     Symmetric, Hermitian, issymmetric, ishermitian
 using Test
 
@@ -148,5 +150,159 @@ to_complex(c::Coeff) = is_native(c) ? to_float_scalar(native_scalar(c)) :
         @test isequal(A .+ to_cnum(1), Coeff[to_cnum(x + 1) to_cnum(2); to_cnum(3) to_cnum(y + 1)])
         @test isequal(rmul!(copy(A), to_cnum(2)), doubled)
         @test isequal(lmul!(to_cnum(2), copy(A)), doubled)
+    end
+
+    @testset "ExactLU, exact_solve, inv, rref, rank & nullspace" begin
+        @variables x::Real y::Real z::Real a::Real b::Real c::Real d::Real
+
+        # Symbolic 3x3 exact LU factorization: A[p, :] == L * U and det agrees.
+        A3 = Coeff[
+            to_cnum(x) to_cnum(1) to_cnum(0)
+            to_cnum(2) to_cnum(y) to_cnum(1)
+            to_cnum(0) to_cnum(3) to_cnum(z)
+        ]
+        F = exact_lu(A3)
+        @test F isa ExactLU
+        @test isequal(A3[F.p, :], F.L * F.U)
+        @test isequal(F.det, det(A3))
+        @test isequal(F.det, to_cnum(x * y * z - 3x - 2z))
+
+        # Exact solve, \, and inv on symbolic 3x3 and 4x4 matrices.
+        rhs = Coeff[to_cnum(a), to_cnum(b), to_cnum(c)]
+        sol = exact_solve(A3, rhs)
+        @test isequal(A3 * sol, rhs)
+        @test isequal(A3 \ rhs, sol)
+
+        invA3 = inv(A3)
+        I3 = Coeff[i == j ? Coeff(1) : Coeff(0) for i in 1:3, j in 1:3]
+        @test isequal(A3 * invA3, I3)
+        @test isequal(invA3 * A3, I3)
+        @test isequal(A3 \ I3, invA3)
+
+        # 4x4 symbolic Bareiss solve & det.
+        A4 = Coeff[
+            to_cnum(x) to_cnum(1) to_cnum(0) to_cnum(0)
+            to_cnum(0) to_cnum(y) to_cnum(1) to_cnum(0)
+            to_cnum(0) to_cnum(0) to_cnum(x) to_cnum(1)
+            to_cnum(1) to_cnum(0) to_cnum(0) to_cnum(y)
+        ]
+        F4 = exact_lu(A4)
+        @test isequal(A4[F4.p, :], F4.L * F4.U)
+        @test isequal(F4.det, to_cnum(x^2 * y^2 - 1))
+        invA4 = inv(A4)
+        I4 = Coeff[i == j ? Coeff(1) : Coeff(0) for i in 1:4, j in 1:4]
+        @test isequal(A4 * invA4, I4)
+
+        # Singular matrix throws SingularException and has exact nullspace & rank.
+        S = Coeff[
+            to_cnum(1) to_cnum(2) to_cnum(x)
+            to_cnum(2) to_cnum(4) to_cnum(2x)
+            to_cnum(3) to_cnum(6) to_cnum(3x)
+        ]
+        @test_throws SingularException exact_solve(S, rhs)
+        @test_throws SingularException inv(S)
+        @test iszero(exact_lu(S).det)
+        @test rank(S) == 1
+        N = nullspace(S)
+        @test size(N) == (3, 2)
+        @test all(iszero, S * N)
+
+        # Rank-2 symbolic 3x3 matrix.
+        S2 = Coeff[
+            to_cnum(1) to_cnum(0) to_cnum(x)
+            to_cnum(0) to_cnum(1) to_cnum(y)
+            to_cnum(1) to_cnum(1) to_cnum(x + y)
+        ]
+        R, pivots, _ = rref(S2)
+        @test pivots == [1, 2]
+        @test rank(S2) == 2
+        N2 = nullspace(S2)
+        @test size(N2) == (3, 1)
+        @test all(iszero, S2 * N2)
+        @test isequal(N2[:, 1], Coeff[-to_cnum(x), -to_cnum(y), Coeff(1)])
+    end
+
+    @testset "Samuelson-Berkowitz charpoly and Cayley-Hamilton" begin
+        @variables λ::Real a::Real b::Real c::Real d::Real x::Real y::Real
+
+        # 2x2 symbolic characteristic polynomial.
+        M2 = Coeff[to_cnum(a) to_cnum(b); to_cnum(c) to_cnum(d)]
+        p2 = charpoly(M2)
+        @test length(p2) == 3
+        @test isequal(p2[1], det(M2))
+        @test isequal(p2[2], -tr(M2))
+        @test isone(p2[3])
+        @test isequal(charpoly(M2, λ), to_cnum(λ^2 - (a + d) * λ + a * d - b * c))
+
+        # 3x3 Cayley-Hamilton: p(M3) == 0.
+        M3 = Coeff[
+            to_cnum(x) to_cnum(1) to_cnum(0)
+            to_cnum(2) to_cnum(y) to_cnum(im)
+            to_cnum(0) to_cnum(-im) to_cnum(1)
+        ]
+        p3 = charpoly(M3)
+        @test length(p3) == 4
+        @test isequal(p3[1], -det(M3))
+        @test isequal(p3[3], -tr(M3))
+        @test isone(p3[4])
+        I3 = Coeff[i == j ? Coeff(1) : Coeff(0) for i in 1:3, j in 1:3]
+        ch3 = p3[1] .* I3 + p3[2] .* M3 + p3[3] .* (M3 * M3) + p3[4] .* (M3 * M3 * M3)
+        @test all(iszero, ch3)
+
+        # 4x4 numerical/symbolic matrix.
+        M4 = Coeff[
+            to_cnum(x) to_cnum(1) to_cnum(0) to_cnum(0)
+            to_cnum(0) to_cnum(y) to_cnum(1) to_cnum(0)
+            to_cnum(0) to_cnum(0) to_cnum(x) to_cnum(1)
+            to_cnum(1) to_cnum(0) to_cnum(0) to_cnum(y)
+        ]
+        p4 = charpoly(M4)
+        @test isequal(p4[1], det(M4))
+        @test isequal(p4[4], -tr(M4))
+        @test isone(p4[5])
+    end
+
+    @testset "Exact Hermitian LDL' factorization (1x1 and 2x2 Bunch-Kaufman)" begin
+        @variables κ::Real γ::Real g::Real Δ::Real
+
+        # Symbolic 2x2 Hermitian Kossakowski matrix: zero sqrt!
+        K = Coeff[
+            to_cnum(κ) to_cnum(g) + im * to_cnum(Δ)
+            to_cnum(g) - im * to_cnum(Δ) to_cnum(γ)
+        ]
+        F = hermitian_ldlt(K)
+        @test F isa ExactHermitianLDLT
+        @test isequal(K[F.p, F.p], F.L * F.D * F.L')
+        @test F.block_sizes == [1, 1]
+        @test isequal(F.D[1, 1] * F.D[2, 2], det(K))
+
+        # Zero-diagonal indefinite Pauli σ_y: exercises 2x2 Bunch-Kaufman pivot with zero sqrt!
+        σy = Coeff[Coeff(0) Coeff(-im); Coeff(im) Coeff(0)]
+        Fy = hermitian_ldlt(σy)
+        @test isequal(σy[Fy.p, Fy.p], Fy.L * Fy.D * Fy.L')
+        @test Fy.block_sizes == [2]
+
+        # 3x3 Hermitian indefinite with zero diagonal block + third row/col coupling.
+        H3 = Coeff[
+            Coeff(0) to_cnum(g) to_cnum(1)
+            to_cnum(g) Coeff(0) to_cnum(im)
+            to_cnum(1) to_cnum(-im) Coeff(0)
+        ]
+        F3 = hermitian_ldlt(H3)
+        @test isequal(H3[F3.p, F3.p], F3.L * F3.D * F3.L')
+        @test 2 in F3.block_sizes
+
+        # Rank-deficient PSD matrix (singular Kossakowski matrix).
+        K_sing = Coeff[
+            to_cnum(κ) to_cnum(κ)
+            to_cnum(κ) to_cnum(κ)
+        ]
+        Fs = hermitian_ldlt(K_sing)
+        @test isequal(K_sing[Fs.p, Fs.p], Fs.L * Fs.D * Fs.L')
+        @test iszero(Fs.D[2, 2])
+
+        # Non-Hermitian matrix is rejected.
+        @test_throws ArgumentError hermitian_ldlt(Coeff[Coeff(1) Coeff(2); Coeff(3) Coeff(4)])
+        @test_throws ArgumentError hermitian_ldlt(Coeff[Coeff(im) Coeff(0); Coeff(0) Coeff(1)])
     end
 end

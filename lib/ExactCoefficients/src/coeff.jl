@@ -573,61 +573,6 @@ LinearAlgebra.hermitian_type(::Type{Coeff}) = Coeff
 LinearAlgebra.rmul!(A::AbstractArray{Coeff}, b::Coeff) = (A .= A .* b)
 LinearAlgebra.lmul!(a::Coeff, B::AbstractArray{Coeff}) = (B .= a .* B)
 
-function bird_det(A::Matrix{Coeff})
-    n = size(A, 1)
-    X = copy(A)
-    M = Matrix{Coeff}(undef, n, n)
-    next_X = Matrix{Coeff}(undef, n, n)
-    for _ in 1:(n - 1)
-        @inbounds for i in 1:n
-            s = CNUM_ZERO
-            for k in (i + 1):n
-                s = s + X[k, k]
-            end
-            M[i, i] = -s
-            for j in (i + 1):n
-                M[i, j] = X[i, j]
-            end
-        end
-        @inbounds for j in 1:n, i in 1:n
-            acc = CNUM_ZERO
-            for k in i:n
-                m_ik = M[i, k]
-                iszero(m_ik) && continue
-                a_kj = A[k, j]
-                iszero(a_kj) && continue
-                acc = acc + m_ik * a_kj
-            end
-            next_X[i, j] = acc
-        end
-        X, next_X = next_X, X
-    end
-    return iseven(n) ? -X[1, 1] : X[1, 1]
-end
-
-function LinearAlgebra.det(A::AbstractMatrix{Coeff})
-    LinearAlgebra.checksquare(A)
-    rows, cols = axes(A)
-    n = length(rows)
-    n == 0 && return CNUM_ONE
-    n == 1 && return A[first(rows), first(cols)]
-    if istriu(A) || istril(A)
-        return foldl((acc, ij) -> acc * A[ij[1], ij[2]], zip(rows, cols); init = CNUM_ONE)
-    end
-    if n == 2
-        r1, r2 = rows[1], rows[2]
-        c1, c2 = cols[1], cols[2]
-        return A[r1, c1] * A[r2, c2] - A[r1, c2] * A[r2, c1]
-    elseif n == 3
-        r1, r2, r3 = rows[1], rows[2], rows[3]
-        c1, c2, c3 = cols[1], cols[2], cols[3]
-        return A[r1, c1] * (A[r2, c2] * A[r3, c3] - A[r2, c3] * A[r3, c2]) -
-            A[r1, c2] * (A[r2, c1] * A[r3, c3] - A[r2, c3] * A[r3, c1]) +
-            A[r1, c3] * (A[r2, c1] * A[r3, c2] - A[r2, c2] * A[r3, c1])
-    end
-    return bird_det(Matrix{Coeff}(A))
-end
-
 @inline function raw_depends_on(x, variable)
     isequal(x, variable) && return true
     x isa SymbolicUtils.BasicSymbolic || return false

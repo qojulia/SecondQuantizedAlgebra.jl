@@ -21,8 +21,8 @@ import MutableArithmetics as MA
 import ExactCoefficients: expim, exponential_form, has_float, trigonometric_form
 using ExactCoefficients: CNum, Coeff, CoeffScalar, Coefficient, CompiledRules,
     GaussianRational, ParamRelation, PhaseTerm, cnum, compile_rules, const_complex,
-    depends_on, expim_symbolic, has_symbolic_complex, is_float_const, is_native,
-    is_negative_real, is_polynomial, is_usable_relation, monomial_content,
+    depends_on, exact_solve, expim_symbolic, has_symbolic_complex, is_float_const,
+    is_native, is_negative_real, is_polynomial, is_usable_relation, monomial_content,
     monomial_magnitude, monomials, native_scalar, phase_terms, raw_rule, realimag,
     reduce_relations, scalar_value, to_cnum, to_num, to_symbolic, try_int,
     try_rational_sqrt, unit_scalar_content, with_conjugate_rules

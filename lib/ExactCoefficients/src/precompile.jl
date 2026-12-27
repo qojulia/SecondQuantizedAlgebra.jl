@@ -38,5 +38,10 @@
         _ = rf1 + rf2
         _ = rf1 * rf2
         _ = partial_fractions(rf1 * rf2, g)
+        M = Coeff[c1 CNUM_ONE; CNUM_ONE c2]
+        _ = exact_lu(M)
+        _ = exact_solve(M, Coeff[CNUM_ONE, CNUM_ZERO])
+        _ = charpoly(M)
+        _ = hermitian_ldlt(M)
     end
 end

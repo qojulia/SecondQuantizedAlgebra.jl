@@ -317,11 +317,23 @@ end
 
 contains_division(x) = has_subterm(y -> is_call_of(y, /), x)
 
+function poly_has_phase_and_trig(p::Poly)::Bool
+    csr_has_flag(p, VAR_PHASE) || return false
+    return any(is_trig_call, p.vars)
+end
+
 function simplify_prefactor(x::CNum; kwargs...)
     is_native(x) && return x
-    is_poly(x) && return reduce_trig(x)
     tail = coeff_tail(x)
-    if tail isa RatFunc
+    if tail isa Poly
+        if poly_has_phase_and_trig(tail) && iszero(exponential_form(x))
+            return CNUM_ZERO
+        end
+        return reduce_trig(x)
+    elseif tail isa RatFunc
+        if poly_has_phase_and_trig(tail.num) && iszero(exponential_form(x))
+            return CNUM_ZERO
+        end
         num = reduce_trig(poly_coeff(tail.num))
         den = CNUM_ONE
         for (f, e) in tail.den
@@ -329,6 +341,9 @@ function simplify_prefactor(x::CNum; kwargs...)
             den = den * pow_cnum_integer(rf, e)
         end
         return num / den
+    end
+    if contains_phase(tail.expr) && has_symbolic_trig(tail.expr)
+        iszero(exponential_form(x)) && return CNUM_ZERO
     end
     if !contains_phase(tail.expr) && !contains_division(tail.expr)
         re, im = raw_realimag(tail.expr)

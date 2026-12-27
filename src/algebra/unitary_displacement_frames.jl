@@ -67,12 +67,6 @@ function harmonic_drives(drive::Vector{CNum}, t::Num)
     return components
 end
 
-function cramer_column(matrix::Matrix{CNum}, column::Int, rhs::Vector{CNum})
-    replaced = copy(matrix)
-    replaced[:, column] = rhs
-    return LinearAlgebra.det(replaced)
-end
-
 resonance_check(denominator::CNum, frequency::CNum) = iszero(denominator) && unitary_error(
     "`DisplacementFrame` found a resonant drive at frequency `$(to_num(frequency))`",
 )
@@ -97,11 +91,15 @@ function steady_shift(drift::LinearDrift, components::Vector{Tuple{CNum, Vector{
                 (i == j ? drift.scale * frequency : CNUM_ZERO) - drift.rate[i, j]
                     for i in block, j in block
             ]
-            denominator = LinearAlgebra.det(response)
-            resonance_check(denominator, frequency)
+            solution = try
+                exact_solve(response, rhs)
+            catch err
+                err isa LinearAlgebra.SingularException && resonance_check(CNUM_ZERO, frequency)
+                rethrow()
+            end
             for (k, row) in enumerate(block)
                 row <= m || continue
-                shift[row] = shift[row] + cramer_column(response, k, rhs) / denominator
+                shift[row] = shift[row] + solution[k]
             end
         end
     end

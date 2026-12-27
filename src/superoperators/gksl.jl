@@ -33,14 +33,6 @@ const CoeffMatrix = Matrix{CNum}
 
 coeff_zeros(rows::Int, columns::Int) = fill(CNUM_ZERO, rows, columns)
 
-function coeff_identity(n::Int)
-    result = coeff_zeros(n, n)
-    for k in 1:n
-        result[k, k] = CNUM_ONE
-    end
-    return result
-end
-
 function canonical_operator(operator::Union{QSym, QAdd})
     result = simplify(expand_completeness(as_side(operator)))
     isempty(result.indices) || throw(
@@ -73,51 +65,15 @@ end
 
 unit_monomial(term::QTerm) = single_qadd(CNUM_ONE, term.ops, term.ne)
 
-function pivot_row!(work::CoeffMatrix, first_row::Int, column::Int)
-    for row in first_row:size(work, 1)
-        value = simplify(work[row, column])
-        work[row, column] = value
-        iszero(value) || return row
-    end
-    return 0
-end
-
-function swap_rows!(matrix::CoeffMatrix, first_row::Int, second_row::Int)
-    first_row == second_row && return matrix
-    for column in axes(matrix, 2)
-        matrix[first_row, column], matrix[second_row, column] =
-            matrix[second_row, column], matrix[first_row, column]
-    end
-    return matrix
-end
-
 function coeff_inverse(matrix::CoeffMatrix)
-    n = LinearAlgebra.checksquare(matrix)
-    left = copy(matrix)
-    right = coeff_identity(n)
-    for column in 1:n
-        candidate = pivot_row!(left, column, column)
-        iszero(candidate) && throw(ArgumentError("jump-basis pivot block is singular"))
-        swap_rows!(left, column, candidate)
-        swap_rows!(right, column, candidate)
-        scale = inv(left[column, column])
-        for trailing in 1:n
-            left[column, trailing] = simplify(left[column, trailing] * scale)
-            right[column, trailing] = simplify(right[column, trailing] * scale)
-        end
-        for row in 1:n
-            row == column && continue
-            factor = simplify(left[row, column])
-            iszero(factor) && continue
-            for trailing in 1:n
-                left[row, trailing] =
-                    simplify(left[row, trailing] - factor * left[column, trailing])
-                right[row, trailing] =
-                    simplify(right[row, trailing] - factor * right[column, trailing])
-            end
-        end
+    LinearAlgebra.checksquare(matrix)
+    try
+        return map(simplify, inv(map(simplify, matrix)))
+    catch err
+        err isa LinearAlgebra.SingularException &&
+            throw(ArgumentError("jump-basis pivot block is singular"))
+        rethrow()
     end
-    return right
 end
 
 function coeff_product(left::CoeffMatrix, right::CoeffMatrix)
