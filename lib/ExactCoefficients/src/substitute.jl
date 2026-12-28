@@ -10,6 +10,7 @@ const EMPTY_PHASE_SUBSTITUTIONS = PhaseRules()
 
 raw_rule(x::RawExpression) = x
 raw_rule(x::Num) = raw_rule(SymbolicUtils.unwrap(x))
+raw_rule(x::Complex{Num}) = lower_complex_slots(raw_tail(to_cnum(x)))
 raw_rule(x::Coeff) = lower_complex_slots(raw_tail(x))
 raw_rule(x::Number) = SymbolicUtils.Const{SymbolicUtils.SymReal}(x)
 raw_rule(x) = throw(ArgumentError("unsupported scalar substitution `$x` of type $(typeof(x))"))

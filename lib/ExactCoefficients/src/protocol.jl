@@ -16,6 +16,10 @@ Base.promote_rule(::Type{Coeff}, ::Type{Complex{Num}}) = Coeff
 Base.promote_rule(::Type{Complex{Num}}, ::Type{Coeff}) = Coeff
 Base.promote_rule(::Type{Coeff}, ::Type{<:SymbolicUtils.BasicSymbolic}) = Coeff
 Base.promote_rule(::Type{<:SymbolicUtils.BasicSymbolic}, ::Type{Coeff}) = Coeff
+Base.promote_rule(::Type{<:ExactScalar}, ::Type{<:Number}) = Coeff
+Base.promote_rule(::Type{Num}, ::Type{<:ExactScalar}) = Coeff
+Base.promote_rule(::Type{Complex{Num}}, ::Type{<:ExactScalar}) = Coeff
+Base.promote_rule(::Type{<:SymbolicUtils.BasicSymbolic}, ::Type{<:ExactScalar}) = Coeff
 
 Base.eltype(::Type{Coeff}) = Coeff
 Base.eltype(::Coeff) = Coeff
@@ -51,8 +55,21 @@ end
 """
     real_part(c::Coeff) -> Coeff
 
-The real part of `c`, closed in [`Coeff`](@ref). Unlike `real(c)::Num` (which lowers to
-Symbolics), `real_part(c)` stays in the exact `Coeff` representation.
+Return the real part of `c` as a [`Coeff`](@ref). Unlike `real(c)` (which lowers to
+`Symbolics.Num`), `real_part(c)` stays in the exact `Coeff` representation.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: real_part, imag_part
+
+julia> @variables ω t;
+
+julia> real_part(Coeff(1 // 2 + 3im))
+1//2
+```
+
+See also [`imag_part`](@ref), [`Coeff`](@ref).
 """
 function real_part(c::Coeff)::Coeff
     isreal(c) && return c
@@ -68,8 +85,19 @@ end
 """
     imag_part(c::Coeff) -> Coeff
 
-The imaginary part of `c`, closed in [`Coeff`](@ref). Unlike `imag(c)::Num` (which lowers to
-Symbolics), `imag_part(c)` stays in the exact `Coeff` representation.
+Return the imaginary part of `c` as a [`Coeff`](@ref). Unlike `imag(c)` (which lowers to
+`Symbolics.Num`), `imag_part(c)` stays in the exact `Coeff` representation.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: imag_part
+
+julia> imag_part(Coeff(1 // 2 + 3im))
+3
+```
+
+See also [`real_part`](@ref), [`Coeff`](@ref).
 """
 function imag_part(c::Coeff)::Coeff
     isreal(c) && return CNUM_ZERO
@@ -90,7 +118,9 @@ end
     to_symbolic(c::Coeff) -> BasicSymbolic{SymReal}
 
 Lower `c` to a single `SymbolicUtils.BasicSymbolic{SymReal}` expression without splitting
-complex atoms into separate real and imaginary slots.
+complex parameters into separate real and imaginary parts.
+
+See also [`to_num`](@ref), [`Coeff`](@ref).
 """
 function to_symbolic(c::Coeff)::RawExpression
     t = coeff_tail(c)
@@ -332,7 +362,18 @@ end
 """
     is_exact(c::Coeff) -> Bool
 
-Whether `c` contains no floating-point constants (`!has_float(c)`).
+Return `true` when `c` contains no inexact floating-point constants.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: is_exact
+
+julia> is_exact(Coeff(1 // 3) + sqrt(Coeff(2))), is_exact(Coeff(0.5))
+(true, false)
+```
+
+See also [`Coeff`](@ref), [`GaussianRational`](@ref).
 """
 @inline is_exact(c::Coeff)::Bool = !has_float(c)
 
@@ -374,7 +415,20 @@ end
 """
     depends_on(c::Coeff, var) -> Bool
 
-Whether `c` syntactically depends on `var`.
+Return `true` when `c` syntactically depends on `var`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: depends_on
+
+julia> @variables g Δ;
+
+julia> depends_on(Coeff(g^2 / Δ), g), depends_on(Coeff(g^2), Δ)
+(true, false)
+```
+
+See also [`variables`](@ref).
 """
 depends_on(c::Coeff, var)::Bool = coefficient_depends_on(c, SymbolicUtils.unwrap(var))
 
@@ -389,7 +443,7 @@ function monomials(c::Coeff)
     t = c.tail
     if t isa Native
         z = native_scalar(c)
-        iszero(z) || push!(out, (z, EMPTY_SYMS, EMPTY_EXPS))
+        iszero(z) || push!(out, (z, RawExpression[], Rational{Int}[]))
     elseif t isa Poly
         terms = poly_to_terms(t)
         sizehint!(out, length(terms))
@@ -491,13 +545,36 @@ function is_negative_real(c::Coeff)::Bool
     return const_sign(SymbolicUtils.unwrap(re)) < 0
 end
 
+"""
+    is_usable_relation(r::ParamRelation) -> Bool
+
+Whether both `r.hi` and `r.lo` are symbolic atoms or calls that can be matched inside
+polynomial [`Coeff`](@ref) expressions.
+"""
 @inline is_usable_relation(r::ParamRelation)::Bool = is_usable_rel(r)
 
 """
-    reduce_relations(c::Coeff, rels::AbstractVector{ParamRelation}; gated::Bool = true) -> Coeff
+    reduce_relations(c::Coeff, rel::AlgebraicRelation; gated::Bool = true) -> Coeff
+    reduce_relations(c::Coeff, rels::AbstractVector{AlgebraicRelation}; gated::Bool = true, complete::Bool = true, max_rels::Int = 8, max_degree::Int = 4) -> Coeff
 
-Reduce `c` modulo the quadratic [`ParamRelation`](@ref)s in `rels` (plus any built-in
-trigonometric or hyperbolic Pythagorean identities present in `c`).
+Reduce `c` modulo one or more polynomial [`AlgebraicRelation`](@ref)s (optionally completed
+via [`complete_relations`](@ref)). When `gated = true`, a reduction is kept only if it
+simplifies to zero or strictly reduces term count.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: AlgebraicRelation, reduce_relations
+
+julia> @variables u v;
+
+julia> rel = AlgebraicRelation(u^2 - v^2, 1);
+
+julia> reduce_relations(Coeff(u^2 - v^2), rel)
+1
+```
+
+See also [`AlgebraicRelation`](@ref), [`complete_relations`](@ref).
 """
 function reduce_relations(
         c::Coeff, rels::AbstractVector{ParamRelation}; gated::Bool = true,
@@ -511,6 +588,8 @@ end
 
 Pre-parsed scalar substitution rules together with their non-real phase validation table.
 Build with [`compile_rules`](@ref) and apply via `SymbolicUtils.substitute(c, rules)`.
+
+See also [`compile_rules`](@ref).
 """
 struct CompiledRules
     scalars::ScalarRules
@@ -520,24 +599,48 @@ end
 const EMPTY_COMPILED_RULES = CompiledRules(ScalarRules(), EMPTY_PHASE_SUBSTITUTIONS)
 
 """
-    compile_rules(rules) -> CompiledRules
+    compile_rules(rules; conjugates::Bool = false) -> CompiledRules
+    compile_rules(pairs::Pair...; conjugates::Bool = false) -> CompiledRules
 
-Pre-compile a dictionary or collection of `from => to` pairs for repeated substitution on
-[`Coeff`](@ref) values.
+Pre-compile a dictionary or `from => to` pairs for repeated substitution on [`Coeff`](@ref)
+values via `SymbolicUtils.substitute(c, rules)`.
+
+When `conjugates = true`, automatically adds `conj(from) => conj(to)` for every non-real
+key not already present.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: compile_rules
+
+julia> using SymbolicUtils: substitute
+
+julia> @variables g Δ;
+
+julia> rules = compile_rules(g => 1 // 2, Δ => 2);
+
+julia> substitute(Coeff(g^2 / Δ), rules)
+1//8
+```
+
+See also [`CompiledRules`](@ref).
 """
-compile_rules(r::CompiledRules) = r
-function compile_rules(d::AbstractDict)
+compile_rules(r::CompiledRules; conjugates::Bool = false) =
+    conjugates ? with_conjugate_rules(r) : r
+function compile_rules(d::AbstractDict; conjugates::Bool = false)
     isempty(d) && return EMPTY_COMPILED_RULES
     scalars = scalar_substitution_rules(d)
-    return CompiledRules(scalars, nonreal_phase_substitutions(scalars))
+    compiled = CompiledRules(scalars, nonreal_phase_substitutions(scalars))
+    return conjugates ? with_conjugate_rules(compiled) : compiled
 end
-function compile_rules(pairs::Pair...)
+function compile_rules(pairs::Pair...; conjugates::Bool = false)
     isempty(pairs) && return EMPTY_COMPILED_RULES
     scalars = ScalarRules()
     for (from, to) in pairs
         add_scalar_rule!(scalars, from, to)
     end
-    return CompiledRules(scalars, nonreal_phase_substitutions(scalars))
+    compiled = CompiledRules(scalars, nonreal_phase_substitutions(scalars))
+    return conjugates ? with_conjugate_rules(compiled) : compiled
 end
 
 Base.isempty(r::CompiledRules) = isempty(r.scalars)
@@ -548,6 +651,12 @@ Base.length(r::CompiledRules) = length(r.scalars)
 SymbolicUtils.substitute(c::Coeff, r::CompiledRules) = substitute_cnum(c, r.scalars, r.phases)
 SymbolicUtils.substitute(x::RawExpression, r::CompiledRules) = SymbolicUtils.substitute(x, r.scalars)
 
+"""
+    with_conjugate_rules(r::CompiledRules) -> CompiledRules
+
+Return a copy of `r` augmented with conjugate counterparts `conj(from) => conj(to)` for
+every non-real rule key not already present in `r`.
+"""
 function with_conjugate_rules(r::CompiledRules)
     isempty(r) && return r
     closed = copy(r.scalars)

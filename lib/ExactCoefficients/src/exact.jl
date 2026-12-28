@@ -12,6 +12,13 @@ exact type `E` of its tier. Arithmetic in `ExactComplex` is checked and throws
 `ExactComplex` whenever every scalar fits.
 """
 const ExactComplex = GaussianRational{Int}
+
+"""
+    BigExactComplex
+
+Arbitrary-precision Gaussian rational tier `GaussianRational{BigInt}`, used automatically
+when small-tier [`ExactComplex`](@ref) arithmetic overflows `Int`.
+"""
 const BigExactComplex = GaussianRational{BigInt}
 const ExactScalar = Union{ExactComplex, BigExactComplex}
 const CoeffScalar = Union{ComplexF64, ExactComplex, BigExactComplex}

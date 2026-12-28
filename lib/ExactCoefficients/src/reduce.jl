@@ -1,3 +1,10 @@
+"""
+    ParamRelation(hi, lo, sign)
+
+A quadratic parameter relation `hi^2 == 1 + sign * lo^2` (`sign = -1` for circular
+Pythagorean identities such as `cos(θ)^2 + sin(θ)^2 == 1`, `sign = +1` for hyperbolic
+identities such as `cosh(r)^2 - sinh(r)^2 == 1`) used by [`reduce_relations`](@ref).
+"""
 struct ParamRelation
     hi::Num
     lo::Num
@@ -196,16 +203,6 @@ function reduce_trig(c::Coeff)
     return reduce_tail(t, rels, true)
 end
 
-function has_trig_factor(terms::Vector{<:Monomial})
-    for m in terms, s in m.syms
-        core = first(strip_conj(s))
-        is_unary_call(core) || continue
-        op = SymbolicUtils.operation(core)
-        (op === cos || op === cosh) && return true
-    end
-    return false
-end
-
 function fresh_transient!(occupied::Vector{RawExpression})
     while true
         raw = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:sqa_rel); type = Real)
@@ -298,6 +295,7 @@ function reduce_all(
         den = CNUM_ONE
         for (f, e) in t.den
             rf = reduce_all(poly_coeff(f), rels, gated, ParamRelation[])
+            iszero(rf) && (rf = poly_coeff(f))
             den = den * pow_cnum_integer(rf, e)
         end
         return num / den
@@ -319,18 +317,24 @@ contains_division(x) = has_subterm(y -> is_call_of(y, /), x)
 
 function poly_has_trig_or_hyp(p::Poly)::Tuple{Bool, Bool}
     has_circ = false
+    all_circ_real = true
     has_hyp = false
     @inbounds for s in p.vars
         core = first(strip_conj(s))
         is_unary_call(core) || continue
         op = SymbolicUtils.operation(core)
         if op === cos || op === sin
-            has_circ = true
+            arg = only(SymbolicUtils.arguments(core))
+            if SymbolicUtils.symtype(arg) <: Real
+                has_circ = true
+            else
+                all_circ_real = false
+            end
         elseif op === cosh || op === sinh
             has_hyp = true
         end
     end
-    return (has_circ, has_hyp)
+    return (has_circ && all_circ_real, has_hyp)
 end
 
 function simplify_prefactor(x::CNum; kwargs...)
@@ -355,6 +359,7 @@ function simplify_prefactor(x::CNum; kwargs...)
         den = CNUM_ONE
         for (f, e) in tail.den
             rf = reduce_trig(poly_coeff(f))
+            iszero(rf) && (rf = poly_coeff(f))
             den = den * pow_cnum_integer(rf, e)
         end
         return num / den
@@ -379,16 +384,29 @@ SymbolicUtils.simplify(c::Coeff; kwargs...) = simplify_prefactor(c; kwargs...)
 #########################
 
 """
-    AlgebraicRelation
+    AlgebraicRelation(poly)
+    AlgebraicRelation(lhs, rhs)
 
-A polynomial identity `poly == 0` oriented under `degrevlex` as a terminating rewrite rule
-`LM(poly) -> tail` (with monic leading monomial `LM(poly)`).
+Polynomial identity `poly == 0` (or `lhs == rhs`) oriented under `degrevlex` as a
+terminating rewrite rule `LM(poly) -> tail` with monic leading monomial.
 
-Construct via `AlgebraicRelation(poly)` (for `poly == 0`), `AlgebraicRelation(lhs, rhs)`
-(for `lhs == rhs`), or `AlgebraicRelation(r::ParamRelation)`. Supports Bogoliubov
-`|u|^2 - |v|^2 == 1`, `SU(2)` `|α|^2 + |β|^2 == 1`, dressed-state dispersion
-`Ω^2 == Δ^2 + 4g^2`, and coupled polynomial identities via [`complete_relations`](@ref) and
-[`reduce_relations`](@ref).
+Supports Bogoliubov ``|u|^2 - |v|^2 = 1``, ``\\mathrm{SU}(2)`` ``|\\alpha|^2 + |\\beta|^2 = 1``,
+dressed-state dispersion ``\\Omega^2 = \\Delta^2 + 4g^2``, and coupled polynomial identities.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: AlgebraicRelation, reduce_relations
+
+julia> @variables Ω Δ g;
+
+julia> disp = AlgebraicRelation(Ω^2, Δ^2 + 4g^2);
+
+julia> reduce_relations(Coeff(Δ^2 + 4g^2), disp) == Coeff(Ω^2)
+true
+```
+
+See also [`complete_relations`](@ref), [`reduce_relations`](@ref).
 """
 struct AlgebraicRelation
     lead_syms::Vector{RawExpression}
@@ -418,6 +436,7 @@ function AlgebraicRelation(c::Coeff)
     t = coeff_tail(c)
     t isa Poly || throw(ArgumentError("AlgebraicRelation requires a non-constant polynomial, got `$c`"))
     csr_has_float(t) && throw(ArgumentError("AlgebraicRelation requires exact polynomial coefficients, got `$c`"))
+    csr_has_flag(t, VAR_PHASE) && throw(ArgumentError("AlgebraicRelation does not support phase atoms, got `$c`"))
     verify_nonneg_int_poly(t) || throw(
         ArgumentError("AlgebraicRelation requires non-negative integer exponents, got `$c`"),
     )
@@ -426,7 +445,7 @@ function AlgebraicRelation(c::Coeff)
     lt = poly_term(t, n)
     isempty(lt.syms) && throw(ArgumentError("AlgebraicRelation cannot be a nonzero constant `$c`"))
     lc = monomial_scalar(lt)
-    monic_c = isone(lc) ? c : c * scalar_coeff(inv(lc))
+    monic_c = isone(lc) ? c : c * inv(scalar_coeff(lc))
     mp = monic_c.tail::Poly
     mlt = poly_term(mp, poly_nterms(mp))
     lead_c = from_poly(Monomial{ExactComplex}[Monomial{ExactComplex}(EXACT_ONE, mlt.syms, mlt.exps)])
@@ -487,39 +506,55 @@ end
 
 const MAX_ALGEBRAIC_STEPS = 4096
 
+function csr_prefix_poly(p::Poly, n::Int)::Coeff
+    n <= 0 && return CNUM_ZERO
+    n >= poly_nterms(p) && return poly_coeff(p)
+    hi = Int(p.offsets[n + 1]) - 1
+    out_off = p.offsets[1:(n + 1)]
+    out_ids = p.var_ids[1:hi]
+    out_exps = p.exps[1:hi]
+    s = p.scalars
+    out_s = s isa Vector{ExactComplex} ? s[1:n] : (s::Vector{BigExactComplex})[1:n]
+    return from_csr_poly(trim_unused_vars(p.vars, p.var_flags, out_s, out_off, out_ids, out_exps))
+end
+
 function reduce_poly_mod_relations(
         p::Poly, rels::Vector{AlgebraicRelation},
     )::Coeff
     isempty(rels) && return poly_coeff(p)
-    cur = poly_coeff(p)
-    rem = CNUM_ZERO
+    cur_poly = p
+    top = poly_nterms(cur_poly)
+    rem = CoeffAccumulator()
     steps = 0
-    while !iszero(cur) && steps < MAX_ALGEBRAIC_STEPS
-        ct = cur.tail
-        if ct isa Native
-            rem = rem + cur
-            return rem
-        end
-        cp = ct::Poly
-        poly_nterms(cp) > MAX_RELATION_TERMS && return poly_coeff(p)
-        lt = poly_term(cp, poly_nterms(cp))
+    while top >= 1 && steps < MAX_ALGEBRAIC_STEPS
+        top > MAX_RELATION_TERMS && return poly_coeff(p)
+        lt = poly_term(cur_poly, top)
         reduced = false
         for r in rels
             if monomial_divides_lead(lt, r)
                 q = monomial_quotient_by_lead(lt, r)
-                cur = cur - q * poly_coeff(r.poly)
-                reduced = true
+                prefix = top == poly_nterms(cur_poly) ? poly_coeff(cur_poly) : csr_prefix_poly(cur_poly, top)
+                next_c = prefix - q * poly_coeff(r.poly)
                 steps += 1
+                if iszero(next_c)
+                    top = 0
+                elseif next_c.tail isa Native
+                    accumulate!(rem, next_c)
+                    top = 0
+                else
+                    cur_poly = next_c.tail::Poly
+                    top = poly_nterms(cur_poly)
+                end
+                reduced = true
                 break
             end
         end
         if !reduced
-            lt_c = monomial_coeff(lt)
-            rem = rem + lt_c
-            cur = cur - lt_c
+            accumulate!(rem, monomial_coeff(lt))
+            top -= 1
         end
     end
-    return iszero(cur) ? rem : poly_coeff(p)
+    return top == 0 ? build(rem) : poly_coeff(p)
 end
 
 function leads_are_coprime(a::AlgebraicRelation, b::AlgebraicRelation)::Bool
@@ -611,6 +646,8 @@ end
 Run bounded Buchberger S-polynomial completion and inter-reduction on `rels` under
 `degrevlex`, producing a compact confluent rewrite system capped at `max_rels` relations
 and total degree `max_degree`.
+
+See also [`AlgebraicRelation`](@ref), [`reduce_relations`](@ref).
 """
 function complete_relations(
         rels::AbstractVector{AlgebraicRelation};

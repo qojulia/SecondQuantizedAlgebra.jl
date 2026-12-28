@@ -1,8 +1,8 @@
 using ExactCoefficients: AlgebraicRelation, Coeff, CoeffProgram, FrequencyTerm,
-    ParamRelation, compile_eval, complete_relations, eval_program, eval_program!,
-    eval_scalar, eval_scratch, expim, exponential_form, frequency_terms, harmonic,
-    harmonics, mul_truncated, reduce_relations, scalar_value, secular, series, to_cnum,
-    to_num, truncate_order, weighted_order_bounds
+    ParamRelation, compile_eval, complete_relations, eval_scratch, evaluate, evaluate!,
+    evaluate_scalar, expim, exponential_form, frequency_terms, harmonic, harmonics,
+    mul_truncated, order_bounds, reduce_relations, secular, series, to_cnum, to_num,
+    truncate_order
 using Symbolics: Num, @variables
 using Test
 
@@ -35,9 +35,9 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
         c = to_cnum(1 + g + g^2 + κ + g * κ + κ^2 + g^3)
         # g has weight 1, κ has weight 2: orders are 0, 1, 2, 2, 3, 4, 3
         w = (g => 1, κ => 2)
-        @test weighted_order_bounds(c, w) == (0 // 1, 4 // 1)
-        @test weighted_order_bounds(Coeff(5), w) == (0 // 1, 0 // 1)
-        @test_throws ArgumentError weighted_order_bounds(Coeff(0), w)
+        @test order_bounds(c, w) == (0 // 1, 4 // 1)
+        @test order_bounds(Coeff(5), w) == (0 // 1, 0 // 1)
+        @test_throws ArgumentError order_bounds(Coeff(0), w)
 
         @test isequal(truncate_order(c, w; max = 2), to_cnum(1 + g + g^2 + κ))
         @test isequal(truncate_order(c, w; min = 2, max = 3), to_cnum(g^2 + κ + g * κ + g^3))
@@ -45,15 +45,15 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
 
         # RatFunc with homogeneous denominator (independent of weighted vars, or pure power)
         rf = c / to_cnum(Δ)
-        @test weighted_order_bounds(rf, w) == (0 // 1, 4 // 1)
+        @test order_bounds(rf, w) == (0 // 1, 4 // 1)
         @test isequal(truncate_order(rf, w; max = 2), to_cnum(1 + g + g^2 + κ) / to_cnum(Δ))
 
-        rf_hom = to_cnum(g + g^2 + κ) / to_cnum(g)
-        @test weighted_order_bounds(rf_hom, w) == (0 // 1, 1 // 1)
-        @test isequal(truncate_order(rf_hom, w; max = 0), Coeff(1))
+        rf_homogeneous = to_cnum(g + g^2 + κ) / to_cnum(g)
+        @test order_bounds(rf_homogeneous, w) == (0 // 1, 1 // 1)
+        @test isequal(truncate_order(rf_homogeneous, w; max = 0), Coeff(1))
 
         # Inhomogeneous weighted denominator must throw
-        @test_throws ArgumentError weighted_order_bounds(inv(to_cnum(Δ + g)), w)
+        @test_throws ArgumentError order_bounds(inv(to_cnum(Δ + g)), w)
         @test_throws ArgumentError truncate_order(inv(to_cnum(Δ + g)), w; max = 2)
 
         # mul_truncated matches exact truncated product
@@ -64,7 +64,7 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
         end
         # Rational weights
         w_half = Dict(g => 1 // 2, κ => 1)
-        @test weighted_order_bounds(to_cnum(g + κ + g * κ), w_half) == (1 // 2, 3 // 2)
+        @test order_bounds(to_cnum(g + κ + g * κ), w_half) == (1 // 2, 3 // 2)
         @test isequal(mul_truncated(a, b, w_half, 3 // 2), truncate_order(a * b, w_half; max = 3 // 2))
     end
 
@@ -237,23 +237,23 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
         prog_one = compile_eval(c1, vars)
         @test prog_dup.nregs == prog_one.nregs
 
-        # ComplexF64 accuracy vs scalar_value
+        # ComplexF64 accuracy vs evaluate
         vals = (0.35, 2.4, 1.1, 0.7)
         env = Dict(g => vals[1], Δ => vals[2], ω => vals[3], t => vals[4])
-        ref = ComplexF64[scalar_value(ComplexF64, c, env) for c in coeffs]
+        ref = ComplexF64[evaluate(ComplexF64, c, env) for c in coeffs]
         out = Vector{ComplexF64}(undef, 3)
         scratch = eval_scratch(ComplexF64, prog)
-        eval_program!(out, scratch, prog, vals)
+        evaluate!(out, scratch, prog, vals)
         @test out ≈ ref atol = 1.0e-14
 
-        # Zero allocations on steady-state eval_program! with preallocated scratch
-        eval_program!(out, scratch, prog, vals)
-        allocs = @allocated eval_program!(out, scratch, prog, vals)
+        # Zero allocations on steady-state evaluate! with preallocated scratch
+        evaluate!(out, scratch, prog, vals)
+        allocs = @allocated evaluate!(out, scratch, prog, vals)
         @test allocs == 0
 
         # BigFloat full precision (including π and √2)
         bvals = (BigFloat("0.35"), BigFloat("2.4"), BigFloat("1.1"), BigFloat("0.7"))
-        bout = eval_program(Complex{BigFloat}, prog, bvals)
+        bout = evaluate(Complex{BigFloat}, prog, bvals)
         b_expected_3 = Complex{BigFloat}(1 // 3, 2 // 5) * cos(bvals[3] * bvals[4]) +
             BigFloat(pi) * bvals[1]
         @test abs(bout[3] - b_expected_3) < BigFloat("1e-70")
@@ -263,7 +263,7 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
 
         # ForwardDiff-like Dual number AD propagation (derivative w.r.t. g)
         prog_real = compile_eval(to_cnum(g^2 / (Δ - ω) + sqrt(Coeff(2)) * g), Num[g, Δ, ω])
-        d_res = eval_scalar(
+        d_res = evaluate_scalar(
             TinyDual{Float64}, prog_real,
             (TinyDual(0.35, 1.0), TinyDual(2.4, 0.0), TinyDual(1.1, 0.0)),
         )
@@ -272,7 +272,7 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
 
         # Complex Dual propagation through expim(ω*t) w.r.t. t
         prog_ph = compile_eval(expim(ω * t), Num[ω, t])
-        cd_res = eval_scalar(
+        cd_res = evaluate_scalar(
             Complex{TinyDual{Float64}}, prog_ph,
             (Complex(TinyDual(2.0, 0.0)), Complex(TinyDual(0.5, 1.0))),
         )

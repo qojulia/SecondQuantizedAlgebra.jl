@@ -30,5 +30,14 @@ end
 harmonic(L::Lindbladian{QAdd{A}}, ω::Real, t::Num, n::Integer) where {A} =
     get(() -> zero(Lindbladian{QAdd{A}}), harmonics(L, ω, t), Int(n))
 
+"""
+    secular(x::Union{QSym, QAdd, SuperOperator, Lindbladian}, ω::Real, t::Num)
+
+The time-independent (rotating-wave) part of `x`, `harmonic(x, ω, t, 0)`. Every
+oscillating component must be an exact integer harmonic of `ω`; otherwise an
+`ArgumentError` is thrown. For a `Lindbladian` the result is again a `Lindbladian` whose
+rate matrices are time averages of those of `L`, so complete positivity is preserved.
+See [`harmonics`](@ref).
+"""
 secular(x::Union{QSym, QAdd, SuperOperator, Lindbladian{<:QAdd}}, ω::Real, t::Num) =
     harmonic(x, ω, t, 0)

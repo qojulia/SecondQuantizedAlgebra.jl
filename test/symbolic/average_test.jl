@@ -307,6 +307,14 @@ import SecondQuantizedAlgebra:
         phased = average(a) * expim(θ)
         @test isequal(qadjoint(phased), inner_adjoint(phased))
         @test isequal(inner_adjoint(phased), average(ad) * expim(-θ))
+        @test isequal(
+            qadjoint(SecondQuantizedAlgebra.to_cnum(average(a))),
+            SecondQuantizedAlgebra.to_cnum(average(ad)),
+        )
+        @test isequal(
+            inner_adjoint(SecondQuantizedAlgebra.to_cnum(phased)),
+            average(ad) * expim(-θ),
+        )
     end
 
     @testset "public entry points remain inferable" begin

@@ -12,13 +12,7 @@ end
 function scale_exact_unit(c::Coeff, unit::Union{ExactComplex, ComplexF64})::Coeff
     t = c.tail
     t isa Native && return native(scalar_mul(native_scalar(c)::ExactComplex, unit))
-    terms = poly_to_terms(ExactComplex, t::Poly)
-    out = Vector{Monomial{ExactComplex}}(undef, length(terms))
-    @inbounds for i in eachindex(terms)
-        m = terms[i]
-        out[i] = with_scalar(m, scalar_mul(monomial_scalar(m)::ExactComplex, unit))
-    end
-    return poly_coeff(Poly(out))
+    return csr_poly_scale(t::Poly, unit)
 end
 
 function attach_phase_atom(folded::Coeff, atom::RawExpression, exp::Rational{Int})::Coeff
@@ -58,7 +52,7 @@ end
     if ta isa Native && tb isa Native
         return mul_native(native_scalar(a), native_scalar(b))
     elseif ta isa Poly && tb isa Poly
-        return tiered(poly_mul, ta, tb)
+        return csr_poly_mul(ta, tb)
     elseif ta isa Poly && tb isa Native
         return poly_scale_native(ta, b)
     elseif tb isa Poly && ta isa Native
@@ -83,20 +77,21 @@ function pi_multiple(x::RawExpression)::Tuple{Bool, Rational{Int}}
     is_call_of(x, *) || return (false, 0 // 1)
     args = SymbolicUtils.arguments(x)
     found_pi = false
-    coeff = 1 // 1
+    coeff = BigInt(1) // BigInt(1)
     for a in args
         if is_pi_atom(a)
             found_pi && return (false, 0 // 1)
             found_pi = true
         elseif is_exact_number(a)
-            q = exact_number(a)
-            fits_small(q) || return (false, 0 // 1)
-            coeff = coeff * Rational{Int}(q)
+            coeff = coeff * exact_number(a)
         else
             return (false, 0 // 1)
         end
     end
-    return found_pi ? (true, coeff) : (false, 0 // 1)
+    found_pi || return (false, 0 // 1)
+    reduced = mod(coeff, BigInt(2) // BigInt(1))
+    fits_small(reduced) || return (false, 0 // 1)
+    return (true, Rational{Int}(reduced))
 end
 
 function split_pi_offset(u::RawExpression)::Tuple{Rational{Int}, RawExpression}
@@ -106,7 +101,7 @@ function split_pi_offset(u::RawExpression)::Tuple{Rational{Int}, RawExpression}
     end
     is_call_of(u, +) || return (0 // 1, u)
     args = SymbolicUtils.arguments(u)
-    pi_q = 0 // 1
+    pi_q = BigInt(0) // BigInt(1)
     found = false
     rest = RawExpression[]
     for a in args
@@ -119,8 +114,11 @@ function split_pi_offset(u::RawExpression)::Tuple{Rational{Int}, RawExpression}
         end
     end
     found || return (0 // 1, u)
-    isempty(rest) && return (pi_q, RAW_ZERO)
-    return (pi_q, length(rest) == 1 ? rest[1] : reduce(+, rest))
+    reduced = mod(pi_q, BigInt(2) // BigInt(1))
+    fits_small(reduced) || return (0 // 1, u)
+    r_q = Rational{Int}(reduced)
+    isempty(rest) && return (r_q, RAW_ZERO)
+    return (r_q, length(rest) == 1 ? rest[1] : reduce(+, rest))
 end
 
 function first_quadrant_twelfth(m::Int)::Coeff
@@ -198,9 +196,24 @@ end
 """
     expim_pi(r::Union{Integer, Rational}) -> Coeff
 
-Exact value of `exp(i * r * π)`. Whenever `12 % denominator(r) == 0` (all 24th roots of
-unity, covering multiples of `π/12`, `π/6`, `π/4`, `π/3`, `π/2`, `π`), folds directly into
-`ℚ(i)[√2, √3]`; otherwise returns `expim(r * π)`.
+Exact value of ``e^{i r \\pi}``. Whenever `12 % denominator(r) == 0` (all 24th roots of
+unity, covering multiples of ``\\pi/12``, ``\\pi/6``, ``\\pi/4``, ``\\pi/3``, ``\\pi/2``,
+``\\pi``), folds directly into ``\\mathbb{Q}(i)[\\sqrt{2}, \\sqrt{3}]``; otherwise returns
+`expim(r * π)`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: expim_pi
+
+julia> expim_pi(1 // 2) == Coeff(im)
+true
+
+julia> expim_pi(1 // 4) == (1 + im) / sqrt(Coeff(2))
+true
+```
+
+See also [`expim`](@ref).
 """
 function expim_pi(r::Rational)::Coeff
     reduced = mod(r, 2)
@@ -324,6 +337,7 @@ Exact norm-based denominator rationalization for an exact polynomial over at mos
 `MAX_RATIONALIZE_PRIMES` (= 4) distinct prime square roots (`1 / (1 + √2) -> √2 - 1`).
 """
 function try_rationalize_radical(p::Poly)
+    csr_has_flag(p, VAR_RADICAL) || return nothing
     ok, primes = collect_sqrt_radical_primes(poly_to_terms(p))
     ok || return nothing
     num = CNUM_ONE

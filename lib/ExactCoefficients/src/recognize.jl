@@ -13,7 +13,8 @@ const ConstReal = Union{ConstRational, Float64, BigFloat}
     SymbolicUtils.isconst(x) && x.val isa T
 
 const ConstNumber = Union{
-    ConstReal, Complex{Int}, ComplexF64, Complex{Bool}, Complex{Rational{Int}},
+    ConstReal, Complex{Int}, Complex{BigInt}, ComplexF64, Complex{Bool},
+    Complex{Rational{Int}}, Complex{Rational{BigInt}},
 }
 const ConstIrrational = Union{
     Irrational{:π}, Irrational{:ℯ}, Irrational{:γ}, Irrational{:φ}, Irrational{:catalan},
@@ -35,9 +36,11 @@ function with_const(f::F, x::SymbolicUtils.BasicSymbolic) where {F}
     v isa BigFloat && return f(v)
     v isa Bool && return f(v)
     v isa Complex{Int} && return f(v)
+    v isa Complex{BigInt} && return f(v)
     v isa ComplexF64 && return f(v)
     v isa Complex{Bool} && return f(v)
     v isa Complex{Rational{Int}} && return f(v)
+    v isa Complex{Rational{BigInt}} && return f(v)
     v isa Irrational{:π} && return f(v)
     v isa Irrational{:ℯ} && return f(v)
     v isa Irrational{:γ} && return f(v)
@@ -58,7 +61,10 @@ exact_number(x::RawExpression) = with_const(Rational{BigInt}, x)
 @inline is_real_const(x::RawExpression) = const_payload_isa(x, ConstReal)
 real_const_float(x::RawExpression) = with_const(Float64, x)
 
-const_sign(x::RawExpression) = is_real_const(x) ? leading_sign(real_const_float(x)) : 0
+@inline exact_real_sign(x::Real) = x > 0 ? 1 : (x < 0 ? -1 : 0)
+@inline exact_real_sign(_) = 0
+
+const_sign(x::RawExpression) = is_real_const(x) ? with_const(exact_real_sign, x) : 0
 
 is_const_minus_one(x::SymbolicUtils.BasicSymbolic) =
     SymbolicUtils.isconst(x) && x.val isa ConstReal && with_const(==(-1), x)
@@ -135,7 +141,22 @@ end
     end
     real_root && return raw_leaf(x)
     base = to_cnum(basearg)
-    is_native(base) && return native(to_float_scalar(native_scalar(base))^r)
+    if is_native(base)
+        z = native_scalar(base)
+        if z isa ExactComplex
+            if iszero(z.im)
+                q = Rational{BigInt}(z.re, z.den)
+                q >= 0 && return numeric_radical(q, r, x)
+                denominator(r) == 2 && return negative_radical(q, r, x, false)
+                return raw_leaf(x)
+            elseif r == 1 // 2
+                denested = denest_gaussian_sqrt(z)
+                denested !== nothing && return denested
+            end
+            return raw_leaf(x)
+        end
+        return native(z^Float64(r))
+    end
     if base.tail isa Poly && poly_nterms(base.tail) == 1
         return monomial_power(poly_term(base.tail, 1), r, x)
     end
@@ -191,7 +212,10 @@ function to_cnum(x::RawExpression)
     elseif op === (/)
         length(args) == 2 || return raw_leaf(x)
         numerator = to_cnum(args[1])
-        is_const_int(args[2]) && return numerator * to_cnum(1 // const_int(args[2]))
+        if is_const_int(args[2])
+            d = const_int(args[2])
+            return is_edge(d) ? (numerator / exact_coeff(d)) : (numerator * to_cnum(1 // d))
+        end
         return numerator / to_cnum(args[2])
     elseif op === complex
         length(args) == 2 && return cnum(Num(args[1]), Num(args[2]))
@@ -249,6 +273,10 @@ end
         t = ca.tail
         if t isa Native
             znative = znative + ca
+            if znative.tail isa Poly
+                push!(polys, znative.tail)
+                znative = CNUM_ZERO
+            end
         elseif t isa Poly
             push!(polys, t)
         else
@@ -279,6 +307,10 @@ end
         t = ca.tail
         if t isa Native
             znative = znative * ca
+            if znative.tail isa Poly
+                push!(monomials, znative.tail)
+                znative = CNUM_ONE
+            end
         elseif t isa Poly && poly_nterms(t) == 1
             push!(monomials, t)
         else

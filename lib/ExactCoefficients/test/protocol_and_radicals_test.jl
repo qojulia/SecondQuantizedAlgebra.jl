@@ -2,7 +2,7 @@ using ExactCoefficients
 using ExactCoefficients: Coeff, CoeffAccumulator, CompiledRules, ExactComplex, ParamRelation,
     accumulate!, build, compile_rules, depends_on, expim_pi, has_float, imag_part, is_exact,
     is_negative_real, is_polynomial, monomial_content, monomial_magnitude, monomials,
-    real_part, reduce_relations, scalar_value, to_cnum, to_num, to_symbolic, try_int,
+    real_part, reduce_relations, evaluate, to_cnum, to_num, to_symbolic, try_int,
     try_rational_sqrt, unit_scalar_content
 using LinearAlgebra: I
 import MutableArithmetics as MA
@@ -153,8 +153,8 @@ using Test
 
         # Exact π atom
         @test isequal(Coeff(π) + Coeff(π), Coeff(2) * Coeff(π))
-        @test scalar_value(Float64, Coeff(π)) === Float64(π)
-        @test scalar_value(BigFloat, Coeff(π)) == BigFloat(π)
+        @test evaluate(Float64, Coeff(π)) === Float64(π)
+        @test evaluate(BigFloat, Coeff(π)) == BigFloat(π)
 
         # All 24th roots of unity fold into ℚ(i)[√2, √3]
         for k in -24:24
@@ -163,7 +163,7 @@ using Test
             @test is_polynomial(val)
             @test is_exact(val)
             @test isone(val * conj(val))
-            @test scalar_value(ComplexF64, val) ≈ cis(Float64(r) * π) atol = 1.0e-14
+            @test evaluate(ComplexF64, val) ≈ cis(Float64(r) * π) atol = 1.0e-14
         end
         @test isequal(expim_pi(1 // 2), Coeff(im))
         @test isequal(expim_pi(1), Coeff(-1))

@@ -2,7 +2,7 @@
     Monomial{E}
 
 One term of a parameter polynomial: `scalar * ∏ symᵢ^expᵢ`. Factors are sorted by
-`objectid` and deduplicated; `Rational{Int}` exponents let radicals of a single
+`atom_less` and deduplicated; `Rational{Int}` exponents let radicals of a single
 atom merge (`sqrt(p)*sqrt(p) = p`). An exact `scalar` has the type `E` of its tier,
 `ExactComplex` or `BigExactComplex`, and every term of one `Poly` shares that tier.
 The `slot` field stores the scalar as an `E`, with a float packed into it (`pack_scalar`),
@@ -56,9 +56,7 @@ as_tier(::Type{E}, terms::Vector{<:Monomial}) where {E <: ExactScalar} =
     iszero(s.re) && iszero(s.im) && return true
     return holds_float(s) && iszero(monomial_scalar(m))
 end
-@inline scalar_is_real(m::Monomial) = iszero(imag(monomial_scalar(m)))
 @inline scalar_isequal(a::Monomial, b::Monomial) = isequal(monomial_scalar(a), monomial_scalar(b))
-@inline hash_scalar(m::Monomial, h::UInt) = hash(monomial_scalar(m), h)
 @inline function normalize_monomial(m::Monomial{E}) where {E}
     scalar = monomial_scalar(m)
     scalar isa ComplexF64 || return m
@@ -97,11 +95,23 @@ end
 @noinline fallback_raw_less(a::RawExpression, b::RawExpression)::Bool =
     sprint(show, a) < sprint(show, b)
 
+@inline function fallback_arg_rank(@nospecialize(a))::Int
+    a isa Int && return 0
+    a isa Symbol && return 1
+    a isa RawExpression && return 2
+    return 3
+end
+
 @noinline function fallback_arg_less(@nospecialize(a), @nospecialize(b))::Bool
-    a isa Int && b isa Int && return a < b
-    a isa Symbol && b isa Symbol && return a < b
-    a isa RawExpression && b isa RawExpression && return fallback_raw_less(a, b)
-    return hash(a) < hash(b)
+    ra, rb = fallback_arg_rank(a), fallback_arg_rank(b)
+    ra != rb && return ra < rb
+    ra == 0 && return (a::Int) < (b::Int)
+    ra == 1 && return (a::Symbol) < (b::Symbol)
+    ra == 2 && return fallback_raw_less(a::RawExpression, b::RawExpression)
+    isequal(a, b) && return false
+    ha, hb = hash(a), hash(b)
+    ha != hb && return ha < hb
+    return sprint(show, a) < sprint(show, b)
 end
 
 function atom_less(a::RawExpression, b::RawExpression)::Bool
@@ -184,7 +194,7 @@ function merge_factor_list(syms::Vector{RawExpression}, exps::Vector{Rational{In
         s = syms[i]
         e = exps[i]
         j = i + 1
-        while j <= n && syms[j] === s
+        while j <= n && (syms[j] === s || isequal(syms[j], s))
             e += exps[j]
             j += 1
         end
@@ -197,7 +207,7 @@ end
 @inline function is_merged(syms::Vector{RawExpression}, exps::Vector{Rational{Int}})
     @inbounds for i in eachindex(syms)
         iszero(exps[i]) && return false
-        i > 1 && syms[i] === syms[i - 1] && return false
+        i > 1 && (syms[i] === syms[i - 1] || isequal(syms[i], syms[i - 1])) && return false
     end
     return true
 end
@@ -220,13 +230,11 @@ function monomial(
     return Monomial{E}(normalize_scalar(scalar), syms, exps)
 end
 
-@inline fkey(s::SymbolicUtils.BasicSymbolic) = objectid(s)
-
 @inline function same_factors(a::Monomial, b::Monomial)
     length(a.syms) == length(b.syms) || return false
     a.exps == b.exps || return false
     @inbounds for i in eachindex(a.syms)
-        a.syms[i] === b.syms[i] || return false
+        (a.syms[i] === b.syms[i] || isequal(a.syms[i], b.syms[i])) || return false
     end
     return true
 end
@@ -248,7 +256,7 @@ function term_less(a::Monomial, b::Monomial)::Bool
             return a.exps[ia] > 0
         elseif ia < 1
             return b.exps[ib] < 0
-        elseif a.syms[ia] === b.syms[ib]
+        elseif a.syms[ia] === b.syms[ib] || isequal(a.syms[ia], b.syms[ib])
             a.exps[ia] != b.exps[ib] && return a.exps[ia] > b.exps[ib]
             ia -= 1
             ib -= 1
@@ -431,16 +439,6 @@ function terms_isequal(a::Vector{Monomial{A}}, b::Vector{Monomial{B}}) where {A,
     return true
 end
 
-function hash_terms(terms::Vector{<:Monomial}, h::UInt)
-    @inbounds for t in terms
-        h = hash_scalar(t, h)
-        for i in eachindex(t.syms)
-            h = hash(t.exps[i], hash(t.syms[i], h))
-        end
-    end
-    return h
-end
-
 @inline real_less(a::Float64, b::Float64) = isless(a, b)
 @inline real_less(a::Rational, b::Float64) = isless(a, b)
 @inline real_less(a::Float64, b::Rational) = isless(a, b)
@@ -461,9 +459,4 @@ end
     ra, rb = real(a), real(b)
     real_eq(ra, rb) || return real_less(ra, rb)
     return real_less(imag(a), imag(b))
-end
-
-function monomial_isless(a::Monomial, b::Monomial)::Bool
-    same_factors(a, b) || return term_less(a, b)
-    return scalar_isless(monomial_scalar(a), monomial_scalar(b))
 end

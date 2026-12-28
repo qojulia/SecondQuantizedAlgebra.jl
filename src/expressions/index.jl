@@ -125,7 +125,13 @@ end
 
 function change_index(x::CNum, m::IndexMap)
     (is_native(x) || renames_nothing(m)) && return x
-    return substitute(x, index_sym_substitutions(m))
+    if has_symbolic_complex(x)
+        raw = to_symbolic(x)
+        mentions_renamed(raw, m) || return x
+        return to_cnum(check_not_identical(Symbolics.substitute(raw, index_sym_substitutions(m))))
+    end
+    raw_re, raw_im = realimag(x)
+    return cnum(change_index(raw_re, m), change_index(raw_im, m))
 end
 
 function change_index(op::QSym, m::IndexMap)

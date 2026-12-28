@@ -22,6 +22,7 @@ using Test
             ExactCoefficients.GaussianRational{BigInt},
             ExactCoefficients.Monomial{ExactCoefficients.ExactComplex},
             ExactCoefficients.Monomial{ExactCoefficients.BigExactComplex},
+            ExactCoefficients.MultiToneBasis{2},
         )
         @testset "$T" begin
             @test all_concrete(T; verbose = false)

@@ -5,8 +5,10 @@
     FrequencyTerm
 
 One linear-in-`t` Fourier component `amplitude * expim(frequency * t)` returned by
-[`frequency_terms`](@ref). Any `t`-independent phase offset `φ` is absorbed into
-`amplitude` as `expim(φ)`.
+[`frequency_terms`](@ref). Any `t`-independent phase offset is absorbed into `amplitude`
+as an [`expim`](@ref) factor.
+
+See also [`frequency_terms`](@ref), [`PhaseTerm`](@ref).
 """
 struct FrequencyTerm
     amplitude::Coeff
@@ -52,7 +54,7 @@ function extract_linear_phase_coeff(
             end
         end
         freq = coeff(pc, t_atom)
-        offset = truncate_exponent(pc, t_atom; min = 0, max = 0)
+        offset = truncate_order(pc, t_atom; min = 0, max = 0)
         return (freq, offset)
     elseif pt isa RatFunc
         den_depends_on_atom(pt.den, t_atom) &&
@@ -79,10 +81,25 @@ end
     frequency_terms(c, t) -> Vector{FrequencyTerm}
 
 Decompose scalar `c` into linear-in-`t` Fourier components `amplitude * expim(frequency * t)`.
-Any `t`-independent phase offset `φ` is absorbed into `amplitude` via `expim(φ)`.
+Any `t`-independent phase offset is absorbed into `amplitude` via [`expim`](@ref).
 
 Throws an `ArgumentError` if any amplitude depends on `t` outside a phase or if any phase
 is nonlinear in `t`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: frequency_terms
+
+julia> @variables ω t φ;
+
+julia> terms = frequency_terms(expim(ω * t + φ) + expim(-ω * t), t);
+
+julia> length(terms)
+2
+```
+
+See also [`FrequencyTerm`](@ref), [`phase_terms`](@ref), [`harmonics`](@ref).
 """
 function frequency_terms(c::Coeff, t)::Vector{FrequencyTerm}
     t_atom = validate_time_var(t)
@@ -96,7 +113,7 @@ function frequency_terms(c::Coeff, t)::Vector{FrequencyTerm}
                 "`expim(n*ω*$t)`, so it is not a finite sum of harmonics",
         )
         freq, offset = extract_linear_phase(pt.phase, t_atom, t)
-        amp = iszero(offset) ? pt.amplitude : pt.amplitude * expim(offset)
+        amp = iszero(offset) ? pt.amplitude : pt.amplitude * phase_coeff(raw_tail(offset))
         iszero(amp) && continue
         k = get(slots, freq, 0)
         if iszero(k)
@@ -118,6 +135,7 @@ function validate_base_frequency(ω, t_atom::RawExpression, t)::Coeff
     iszero(freq) && harmonic_arg_error("the base frequency must be nonzero")
     depends_on(freq, t_atom) &&
         harmonic_arg_error("the base frequency `$ω` depends on `$t`")
+    cnum_is_real(freq) || harmonic_arg_error("the base frequency `$ω` must be real")
     return freq
 end
 
@@ -137,8 +155,20 @@ end
     harmonics(c, freqs::NTuple{K, Any}, t) -> Dict{NTuple{K, Int}, Coeff}
 
 Decompose scalar `c` into its Fourier harmonics in base frequency `ω` (or linearly
-independent multi-tone base frequencies `freqs = (ω₁, …, ω_K)`). Zero components are
-omitted.
+independent multi-tone base frequencies `freqs`). Zero components are omitted.
+
+# Examples
+
+```jldoctest
+julia> @variables ω t g;
+
+julia> h = harmonics(g * (expim(ω * t) + expim(-ω * t)) / 2 + 1, ω, t);
+
+julia> h[0], h[1]
+(1, (1//2)*g)
+```
+
+See also [`harmonic`](@ref), [`secular`](@ref), [`frequency_terms`](@ref).
 """
 function harmonics(c::Coeff, ω, t)::Dict{Int, Coeff}
     t_atom = validate_time_var(t)
@@ -207,22 +237,46 @@ end
 
 struct MultiToneBasis{K}
     freqs::NTuple{K, Coeff}
+    common_den::Coeff
     monomial_index::Dict{FrequencyMonomialKey, Int}
     pivot_rows::Vector{Int}
     pivot_matrix::Matrix{Coeff}
 end
 
+function common_frequency_denominator(fcoeffs::NTuple{K, Coeff})::Coeff where {K}
+    den_lcm = DenFactors()
+    for j in 1:K
+        t = coeff_tail(fcoeffs[j])
+        t isa RatFunc || continue
+        for (f, e) in t.den
+            found = false
+            for idx in eachindex(den_lcm)
+                if isequal(den_lcm[idx].first, f)
+                    e > den_lcm[idx].second && (den_lcm[idx] = f => e)
+                    found = true
+                    break
+                end
+            end
+            found || push!(den_lcm, f => e)
+        end
+    end
+    isempty(den_lcm) && return CNUM_ONE
+    return poly_coeff(den_product_poly(den_lcm))
+end
+
 function build_multitone_basis(freqs::NTuple{K, Any}, t_atom::RawExpression, t)::MultiToneBasis{K} where {K}
     K >= 1 || harmonic_arg_error("multi-tone harmonics requires at least one base frequency")
     fcoeffs = ntuple(j -> validate_base_frequency(freqs[j], t_atom, t), Val(K))
+    common_den = common_frequency_denominator(fcoeffs)
+    scaled = isone(common_den) ? fcoeffs : ntuple(j -> fcoeffs[j] * common_den, Val(K))
     basis = Dict{FrequencyMonomialKey, Int}()
     for j in 1:K
-        collect_coeff_monomials!(basis, fcoeffs[j])
+        collect_coeff_monomials!(basis, scaled[j])
     end
     m = length(basis)
     A = Matrix{Coeff}(undef, m, K)
     for j in 1:K
-        _, col = coeff_basis_vector(basis, fcoeffs[j])
+        _, col = coeff_basis_vector(basis, scaled[j])
         @inbounds for i in 1:m
             A[i, j] = col[i]
         end
@@ -240,14 +294,15 @@ function build_multitone_basis(freqs::NTuple{K, Any}, t_atom::RawExpression, t):
     @inbounds for i in 1:K, j in 1:K
         P[i, j] = A[pivs[i], j]
     end
-    return MultiToneBasis{K}(fcoeffs, basis, pivs, P)
+    return MultiToneBasis{K}(fcoeffs, common_den, basis, pivs, P)
 end
 
 function multitone_order(
         mt::MultiToneBasis{K}, rate::Coeff, freqs, t,
     )::NTuple{K, Int} where {K}
     iszero(rate) && return ntuple(_ -> 0, Val(K))
-    ok, b = coeff_basis_vector(mt.monomial_index, rate)
+    scaled_rate = isone(mt.common_den) ? rate : rate * mt.common_den
+    ok, b = coeff_basis_vector(mt.monomial_index, scaled_rate)
     ok || harmonic_arg_error(
         "the phase `$(to_num(rate * to_cnum(t)))` is not an integer combination of `$freqs * $t`",
     )
@@ -296,6 +351,19 @@ harmonics(x::Union{Number, Num, Complex{Num}, SymbolicUtils.BasicSymbolic}, freq
     harmonic(c, freqs::NTuple{K, Any}, t, ns::NTuple{K, Integer}) -> Coeff
 
 Extract the single harmonic component `n` (or multi-tone harmonic tuple `ns`) of scalar `c`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: harmonic
+
+julia> @variables ω t g;
+
+julia> harmonic(g * (expim(ω * t) + expim(-ω * t)) / 2, ω, t, 1)
+(1//2)*g
+```
+
+See also [`harmonics`](@ref), [`secular`](@ref).
 """
 harmonic(c::Coeff, ω, t, n::Integer)::Coeff = get(harmonics(c, ω, t), Int(n), CNUM_ZERO)
 harmonic(x::Union{Number, Num, Complex{Num}, SymbolicUtils.BasicSymbolic}, ω, t, n::Integer)::Coeff =
@@ -312,7 +380,18 @@ harmonic(x::Union{Number, Num, Complex{Num}, SymbolicUtils.BasicSymbolic}, freqs
     secular(c, ω, t) -> Coeff
     secular(c, freqs::NTuple{K, Any}, t) -> Coeff
 
-Extract the time-independent (`n = 0` or `(0, …, 0)`) secular component of scalar `c`.
+Extract the time-independent (`n = 0` or all-zero tuple) secular component of scalar `c`.
+
+# Examples
+
+```jldoctest
+julia> @variables ω t g Δ;
+
+julia> secular(Δ + g * expim(ω * t) + g * expim(-ω * t), ω, t) == Coeff(Δ)
+true
+```
+
+See also [`harmonics`](@ref), [`harmonic`](@ref).
 """
 secular(c::Coeff, ω, t)::Coeff = harmonic(c, ω, t, 0)
 secular(x::Union{Number, Num, Complex{Num}, SymbolicUtils.BasicSymbolic}, ω, t)::Coeff =

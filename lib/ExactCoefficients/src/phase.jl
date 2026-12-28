@@ -247,7 +247,13 @@ end
         syms::Vector{RawExpression},
         exps::Vector{Rational{Int}},
     ) where {E <: ExactScalar}
-    flip = all(i -> !is_phase(syms[i]) || exps[i] < 0, eachindex(syms))
+    flip = true
+    @inbounds for i in eachindex(syms)
+        if is_phase(syms[i]) && exps[i] >= 0
+            flip = false
+            break
+        end
+    end
     angle = NUM_ZERO
     kept = 0
     @inbounds for i in eachindex(syms)
@@ -267,23 +273,41 @@ end
     resize!(syms, kept)
     resize!(exps, kept)
     u = SymbolicUtils.unwrap(angle)
-    ok_pi, pi_q = pi_multiple(u)
-    phase = if ok_pi && 4 % denominator(pi_q) == 0
-        expim_pi(pi_q)
+    pi_q, rest_u = split_pi_offset(u)
+    if !iszero(pi_q) && 4 % denominator(pi_q) == 0
+        signed_q = flip ? -pi_q : pi_q
+        pi_fac = expim_pi(signed_q)
+        if pi_fac.tail isa Native
+            scalar = scalar_mul(scalar, as_tier(E, native_scalar(pi_fac)))
+        else
+            pi_term = only(as_tier(E, pi_fac.tail::Poly))
+            scalar = scalar_mul(scalar, monomial_scalar(pi_term))
+            append!(syms, pi_term.syms)
+            append!(exps, pi_term.exps)
+        end
+        if is_const_zero(rest_u)
+            msyms, mexps = merge_factor_list(syms, exps)
+            return Monomial{E}(scalar, msyms, mexps)
+        end
+        phase = phase_coeff_no_pi(Num(rest_u))
     else
-        phase_coeff_no_pi(angle)
+        phase = phase_coeff_no_pi(angle)
     end
     if phase.tail isa Native
         unit = flip ? conj(native_scalar(phase)) : native_scalar(phase)
-        return Monomial{E}(scalar_mul(scalar, as_tier(E, unit)), syms, exps)
+        msyms, mexps = merge_factor_list(syms, exps)
+        return Monomial{E}(scalar_mul(scalar, as_tier(E, unit)), msyms, mexps)
     end
     phase_term = only(as_tier(E, phase.tail::Poly))
+    unit = flip ? conj(monomial_scalar(phase_term)) : monomial_scalar(phase_term)
     append!(syms, phase_term.syms)
-    append!(exps, flip ? -phase_term.exps : phase_term.exps)
-    sort_factors!(syms, exps)
-    return Monomial{E}(
-        scalar_mul(scalar, monomial_scalar(phase_term)), syms, exps,
-    )
+    @inbounds for j in eachindex(phase_term.syms)
+        s = phase_term.syms[j]
+        e = phase_term.exps[j]
+        push!(exps, (flip && is_phase(s)) ? -e : e)
+    end
+    msyms, mexps = merge_factor_list(syms, exps)
+    return Monomial{E}(scalar_mul(scalar, unit), msyms, mexps)
 end
 
 @inline unit_modulus(z::ComplexF64) = abs(abs2(z) - 1.0) <= 4 * eps(1.0)

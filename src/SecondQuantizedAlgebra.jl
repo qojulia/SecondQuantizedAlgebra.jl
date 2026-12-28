@@ -22,10 +22,10 @@ import ExactCoefficients: expim, exponential_form, harmonic, harmonics, has_floa
     secular, trigonometric_form
 using ExactCoefficients: CNum, Coeff, CoeffProgram, CoeffScalar, Coefficient, CompiledRules,
     GaussianRational, ParamRelation, PhaseTerm, cnum, compile_eval, compile_rules,
-    const_complex, depends_on, eval_scalar, exact_solve, expim_symbolic,
-    has_symbolic_complex, is_float_const, is_native, is_negative_real, is_polynomial,
-    is_usable_relation, monomial_content, monomial_magnitude, monomials, native_scalar,
-    phase_terms, raw_rule, realimag, reduce_relations, scalar_value, to_cnum, to_num,
+    const_complex, depends_on, eval_scratch, evaluate, evaluate_scalar, exact_solve,
+    expim_symbolic, has_symbolic_complex, is_float_const, is_native, is_negative_real,
+    is_polynomial, is_usable_relation, monomial_content, monomial_magnitude, monomials,
+    native_scalar, phase_terms, raw_rule, realimag, reduce_relations, to_cnum, to_num,
     to_symbolic, try_rational_sqrt, unit_scalar_content, with_conjugate_rules
 
 include("types.jl")

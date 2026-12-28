@@ -69,7 +69,7 @@ end
     @inbounds while lo <= hi
         mid = (lo + hi) >>> 1
         v = vars[mid]
-        v === atom && return UInt32(mid)
+        (v === atom || isequal(v, atom)) && return UInt32(mid)
         if atom_less(v, atom)
             lo = mid + 1
         else
@@ -126,7 +126,7 @@ function Poly(terms::Vector{Monomial{E}}) where {E <: ExactScalar}
     end
     w = 1
     @inbounds for i in 2:length(raw_vars)
-        if !(raw_vars[i] === raw_vars[w])
+        if !(raw_vars[i] === raw_vars[w] || isequal(raw_vars[i], raw_vars[w]))
             w += 1
             raw_vars[w] = raw_vars[i]
         end
@@ -164,7 +164,7 @@ function unpack_csr_term(
     hi = Int(offsets[i + 1]) - 1
     len = hi - lo + 1
     if len == 0
-        return Monomial{E}(Unchecked(), unpack_scalar(scalars[i]), constant_term(E, zero(E)))
+        return constant_term(E, unpack_scalar(scalars[i]))
     end
     syms = Vector{RawExpression}(undef, len)
     texps = Vector{Rational{Int}}(undef, len)
@@ -308,7 +308,7 @@ function Base.isequal(a::Poly, b::Poly)::Bool
     a.var_ids == b.var_ids || return false
     a.exps == b.exps || return false
     @inbounds for i in eachindex(a.vars)
-        a.vars[i] === b.vars[i] || return false
+        (a.vars[i] === b.vars[i] || isequal(a.vars[i], b.vars[i])) || return false
     end
     return scalars_isequal(a.scalars, b.scalars)
 end
@@ -720,9 +720,152 @@ function csr_add_in_tier(
     return from_csr_poly(poly)
 end
 
+@inline function vars_identical(a::Vector{RawExpression}, b::Vector{RawExpression})::Bool
+    a === b && return true
+    length(a) == length(b) || return false
+    @inbounds for i in eachindex(a)
+        (a[i] === b[i] || isequal(a[i], b[i])) || return false
+    end
+    return true
+end
+
+function csr_same_term_direct(
+        ids_a::Vector{UInt32}, exps_a::Vector{Rational{Int}}, loa::Int, hia::Int,
+        ids_b::Vector{UInt32}, exps_b::Vector{Rational{Int}}, lob::Int, hib::Int,
+    )::Bool
+    (hia - loa) == (hib - lob) || return false
+    @inbounds for k in 0:(hia - loa)
+        ids_a[loa + k] == ids_b[lob + k] || return false
+        exps_a[loa + k] == exps_b[lob + k] || return false
+    end
+    return true
+end
+
+function csr_term_less_direct(
+        ids_a::Vector{UInt32}, exps_a::Vector{Rational{Int}}, loa::Int, hia::Int,
+        ids_b::Vector{UInt32}, exps_b::Vector{Rational{Int}}, lob::Int, hib::Int,
+    )::Bool
+    da = 0 // 1
+    @inbounds for k in loa:hia
+        da += exps_a[k]
+    end
+    db = 0 // 1
+    @inbounds for k in lob:hib
+        db += exps_b[k]
+    end
+    da != db && return da < db
+    ia, ib = hia, hib
+    @inbounds while ia >= loa || ib >= lob
+        if ib < lob
+            return exps_a[ia] > 0
+        elseif ia < loa
+            return exps_b[ib] < 0
+        else
+            va = ids_a[ia]
+            vb = ids_b[ib]
+            if va == vb
+                exps_a[ia] != exps_b[ib] && return exps_a[ia] > exps_b[ib]
+                ia -= 1
+                ib -= 1
+            elseif vb < va
+                return exps_a[ia] > 0
+            else
+                return exps_b[ib] < 0
+            end
+        end
+    end
+    return false
+end
+
+function csr_add_same_vars_in_tier(
+        ::Type{E}, a::Poly, sa::Vector{A}, b::Poly, sb::Vector{B},
+    )::Coeff where {E <: ExactScalar, A <: ExactScalar, B <: ExactScalar}
+    na, nb = length(sa), length(sb)
+    out_s = E[]
+    out_off = Int32[Int32(1)]
+    out_ids = UInt32[]
+    out_exps = Rational{Int}[]
+    sizehint!(out_s, na + nb)
+    sizehint!(out_off, na + nb + 1)
+    sizehint!(out_ids, length(a.var_ids) + length(b.var_ids))
+    sizehint!(out_exps, length(a.exps) + length(b.exps))
+    ia, ib = 1, 1
+    cancelled = false
+    @inbounds while ia <= na || ib <= nb
+        if ib > nb
+            loa, hia = Int(a.offsets[ia]), Int(a.offsets[ia + 1]) - 1
+            push!(out_s, pack_scalar(E, as_tier(E, unpack_scalar(sa[ia]))))
+            for k in loa:hia
+                push!(out_ids, a.var_ids[k])
+                push!(out_exps, a.exps[k])
+            end
+            push!(out_off, Int32(length(out_ids) + 1))
+            ia += 1
+        elseif ia > na
+            lob, hib = Int(b.offsets[ib]), Int(b.offsets[ib + 1]) - 1
+            push!(out_s, pack_scalar(E, as_tier(E, unpack_scalar(sb[ib]))))
+            for k in lob:hib
+                push!(out_ids, b.var_ids[k])
+                push!(out_exps, b.exps[k])
+            end
+            push!(out_off, Int32(length(out_ids) + 1))
+            ib += 1
+        else
+            loa, hia = Int(a.offsets[ia]), Int(a.offsets[ia + 1]) - 1
+            lob, hib = Int(b.offsets[ib]), Int(b.offsets[ib + 1]) - 1
+            if csr_same_term_direct(a.var_ids, a.exps, loa, hia, b.var_ids, b.exps, lob, hib)
+                is_z, s = slot_add(E, sa[ia], sb[ib])
+                if is_z
+                    cancelled = true
+                else
+                    push!(out_s, s)
+                    for k in loa:hia
+                        push!(out_ids, a.var_ids[k])
+                        push!(out_exps, a.exps[k])
+                    end
+                    push!(out_off, Int32(length(out_ids) + 1))
+                end
+                ia += 1
+                ib += 1
+            elseif csr_term_less_direct(a.var_ids, a.exps, loa, hia, b.var_ids, b.exps, lob, hib)
+                push!(out_s, pack_scalar(E, as_tier(E, unpack_scalar(sa[ia]))))
+                for k in loa:hia
+                    push!(out_ids, a.var_ids[k])
+                    push!(out_exps, a.exps[k])
+                end
+                push!(out_off, Int32(length(out_ids) + 1))
+                ia += 1
+            else
+                push!(out_s, pack_scalar(E, as_tier(E, unpack_scalar(sb[ib]))))
+                for k in lob:hib
+                    push!(out_ids, b.var_ids[k])
+                    push!(out_exps, b.exps[k])
+                end
+                push!(out_off, Int32(length(out_ids) + 1))
+                ib += 1
+            end
+        end
+    end
+    isempty(out_s) && return CNUM_ZERO
+    poly = cancelled ? trim_unused_vars(a.vars, a.var_flags, out_s, out_off, out_ids, out_exps) :
+        Poly(a.vars, a.var_flags, out_s, out_off, out_ids, out_exps)
+    return from_csr_poly(poly)
+end
+
 @noinline function csr_poly_add(a::Poly, b::Poly)::Coeff
-    vars, flags, map_a, map_b = unify_vars(a.vars, a.var_flags, b.vars, b.var_flags)
     sa, sb = a.scalars, b.scalars
+    if vars_identical(a.vars, b.vars)
+        if sa isa Vector{BigExactComplex} || sb isa Vector{BigExactComplex}
+            return csr_add_same_vars_in_tier(BigExactComplex, a, sa, b, sb)
+        end
+        try
+            return csr_add_same_vars_in_tier(ExactComplex, a, sa, b, sb)
+        catch err
+            err isa OverflowError || rethrow()
+            return csr_add_same_vars_in_tier(BigExactComplex, a, sa, b, sb)
+        end
+    end
+    vars, flags, map_a, map_b = unify_vars(a.vars, a.var_flags, b.vars, b.var_flags)
     if sa isa Vector{BigExactComplex} || sb isa Vector{BigExactComplex}
         return csr_add_in_tier(BigExactComplex, a, sa, b, sb, vars, flags, map_a, map_b)
     end
@@ -732,6 +875,136 @@ end
         err isa OverflowError || rethrow()
         return csr_add_in_tier(BigExactComplex, a, sa, b, sb, vars, flags, map_a, map_b)
     end
+end
+
+@inline function csr_const_less_than_term(p::Poly, i::Int)::Bool
+    lo = Int(p.offsets[i])
+    hi = Int(p.offsets[i + 1]) - 1
+    d = 0 // 1
+    @inbounds for k in lo:hi
+        d += p.exps[k]
+    end
+    d != 0 && return 0 < d
+    lo > hi && return false
+    return @inbounds p.exps[hi] < 0
+end
+
+function csr_add_native_in_tier(
+        ::Type{E}, p::Poly, src::Vector{S}, z::Union{ComplexF64, E},
+    )::Coeff where {E <: ExactScalar, S <: ExactScalar}
+    n = length(src)
+    z_slot = pack_scalar(E, normalize_scalar(z))
+    @inbounds for i in 1:n
+        if p.offsets[i] == p.offsets[i + 1]
+            is_z, s = slot_add(E, src[i], z_slot)
+            if is_z
+                n == 1 && return CNUM_ZERO
+                out_s = Vector{E}(undef, n - 1)
+                out_off = Vector{Int32}(undef, n)
+                for j in 1:(i - 1)
+                    out_s[j] = pack_scalar(E, as_tier(E, unpack_scalar(src[j])))
+                    out_off[j] = p.offsets[j]
+                end
+                for j in (i + 1):n
+                    out_s[j - 1] = pack_scalar(E, as_tier(E, unpack_scalar(src[j])))
+                    out_off[j - 1] = p.offsets[j]
+                end
+                out_off[n] = p.offsets[n + 1]
+                return from_csr_poly(Poly(p.vars, p.var_flags, out_s, out_off, p.var_ids, p.exps))
+            end
+            out_s = Vector{E}(undef, n)
+            for j in 1:n
+                out_s[j] = j == i ? s : pack_scalar(E, as_tier(E, unpack_scalar(src[j])))
+            end
+            return from_csr_poly(Poly(p.vars, p.var_flags, out_s, p.offsets, p.var_ids, p.exps))
+        elseif csr_const_less_than_term(p, i)
+            out_s = Vector{E}(undef, n + 1)
+            out_off = Vector{Int32}(undef, n + 2)
+            for j in 1:(i - 1)
+                out_s[j] = pack_scalar(E, as_tier(E, unpack_scalar(src[j])))
+                out_off[j] = p.offsets[j]
+            end
+            out_s[i] = z_slot
+            out_off[i] = p.offsets[i]
+            for j in i:n
+                out_s[j + 1] = pack_scalar(E, as_tier(E, unpack_scalar(src[j])))
+                out_off[j + 1] = p.offsets[j]
+            end
+            out_off[n + 2] = p.offsets[n + 1]
+            return from_csr_poly(Poly(p.vars, p.var_flags, out_s, out_off, p.var_ids, p.exps))
+        end
+    end
+    out_s = Vector{E}(undef, n + 1)
+    out_off = Vector{Int32}(undef, n + 2)
+    @inbounds for j in 1:n
+        out_s[j] = pack_scalar(E, as_tier(E, unpack_scalar(src[j])))
+        out_off[j] = p.offsets[j]
+    end
+    @inbounds out_s[n + 1] = z_slot
+    @inbounds out_off[n + 1] = p.offsets[n + 1]
+    @inbounds out_off[n + 2] = p.offsets[n + 1]
+    return from_csr_poly(Poly(p.vars, p.var_flags, out_s, out_off, p.var_ids, p.exps))
+end
+
+@noinline function csr_add_native(p::Poly, z::NativeScalar)::Coeff
+    iszero(z) && return poly_coeff(p)
+    src = p.scalars
+    if src isa Vector{BigExactComplex}
+        return csr_add_native_in_tier(BigExactComplex, p, src, as_tier(BigExactComplex, z))
+    end
+    try
+        return csr_add_native_in_tier(ExactComplex, p, src, z)
+    catch err
+        err isa OverflowError || rethrow()
+        return csr_add_native_in_tier(BigExactComplex, p, src, as_tier(BigExactComplex, z))
+    end
+end
+
+function csr_inv_monomial(p::Poly)::Coeff
+    csr_has_flag(p, VAR_RADICAL) && return tiered(inverse_terms, p)
+    s = unpack_scalar(p.scalars[1])
+    inv_s::CoeffScalar = if s isa ComplexF64
+        normalize_scalar(inv(s))
+    elseif s isa BigExactComplex
+        inv(s)
+    else
+        try
+            inv(s)
+        catch err
+            err isa OverflowError || rethrow()
+            inv(BigExactComplex(s))
+        end
+    end
+    iszero(inv_s) && return CNUM_ZERO
+    isempty(p.exps) && return scalar_coeff(inv_s)
+    nexps = Rational{Int}[-e for e in p.exps]
+    if inv_s isa BigExactComplex && !fits_small(inv_s)
+        return poly_coeff(Poly(p.vars, p.var_flags, BigExactComplex[inv_s], p.offsets, p.var_ids, nexps))
+    end
+    slot = pack_scalar(ExactComplex, inv_s isa BigExactComplex ? as_tier(ExactComplex, inv_s) : inv_s)
+    return poly_coeff(Poly(p.vars, p.var_flags, ExactComplex[slot], p.offsets, p.var_ids, nexps))
+end
+
+function csr_conj_scalars(src::Vector{E})::Vector{E} where {E <: ExactScalar}
+    out = Vector{E}(undef, length(src))
+    @inbounds for i in eachindex(src)
+        out[i] = pack_scalar(E, normalize_scalar(conj(unpack_scalar(src[i]))))
+    end
+    return out
+end
+
+function csr_conj_poly(p::Poly)::Coeff
+    all_real_vars = true
+    @inbounds for f in p.var_flags
+        if iszero(f & VAR_REAL)
+            all_real_vars = false
+            break
+        end
+    end
+    if all_real_vars
+        return poly_coeff(Poly(p.vars, p.var_flags, csr_conj_scalars(p.scalars), p.offsets, p.var_ids, p.exps))
+    end
+    return tiered(conj_terms, p)
 end
 
 struct CsrMonomialKey
@@ -924,12 +1197,8 @@ function csr_eval_poly_typed(
     nv = length(p.vars)
     var_vals = Vector{T}(undef, nv)
     @inbounds for v in 1:nv
-        s = p.vars[v]
-        if !iszero(p.var_flags[v] & VAR_RADICAL)
-            var_vals[v] = convert(T, convert(real_base_type(T), s.val::RadicalPrime))
-        else
-            var_vals[v] = eval_raw(T, s, env)
-        end
+        iszero(p.var_flags[v] & VAR_RADICAL) || continue
+        var_vals[v] = eval_raw(T, p.vars[v], env)
     end
     acc = zero(T)
     offsets = p.offsets
@@ -1033,9 +1302,18 @@ function csr_magnitude_poly(p::Poly)::Coeff
 end
 
 function csr_magnitude_in_tier(p::Poly, scalars::Vector{E})::Coeff where {E <: ExactScalar}
-    out = Vector{E}(undef, length(scalars))
-    @inbounds for i in eachindex(scalars)
-        out[i] = pack_scalar(E, ComplexF64(scalar_magnitude_f64(unpack_scalar(scalars[i]))))
+    n = length(scalars)
+    out = Vector{ExactComplex}(undef, n)
+    any_zero = false
+    @inbounds for i in 1:n
+        mag = scalar_magnitude_f64(unpack_scalar(scalars[i]))
+        if iszero(mag)
+            any_zero = true
+            out[i] = zero(ExactComplex)
+        else
+            out[i] = pack_scalar(ExactComplex, ComplexF64(mag))
+        end
     end
-    return poly_coeff(Poly(p.vars, p.var_flags, out, p.offsets, p.var_ids, p.exps))
+    any_zero && return csr_filter_nonzero(p, out)
+    return from_csr_poly(Poly(p.vars, p.var_flags, out, p.offsets, p.var_ids, p.exps))
 end

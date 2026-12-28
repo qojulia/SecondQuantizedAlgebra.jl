@@ -77,7 +77,7 @@ function rational_form(c::Coeff)
     tail isa RawSymbolicCoeff && return rational_form(tail.expr)
     tail isa RatFunc &&
         return checked_rational_form(poly_coeff(tail.num), poly_coeff(den_product_poly(tail.den)))
-    return RationalForm(c, CNUM_ONE)
+    return checked_rational_form(c, CNUM_ONE)
 end
 
 rational_form(x::RawExpression) = fold_tree(rational_leaf, x)

@@ -2,12 +2,8 @@
 # and AD-safe numeric lowering for `ExactCoefficients.Coeff`.
 
 #########################
-#  Universal Constructors & Exact Rational Powers
+#  Exact Rational Powers
 #########################
-
-Coeff(x::Coeff) = x
-Coeff(x::GaussianRational) = scalar_coeff(x)
-Coeff(x::SymbolicUtils.BasicSymbolic) = to_cnum(x)
 
 Base.://(a::Coeff, b::Coeff) = a / b
 Base.://(a::Coeff, b::CoeffOperand) = a / to_cnum(b)
@@ -132,7 +128,7 @@ function Base.isless(a::Coeff, b::Coeff)::Bool
 end
 
 #########################
-#  AD-Safe Numeric Lowering (`scalar_value`)
+#  AD-Safe Numeric Lowering (`evaluate`)
 #########################
 
 @inline exact_real_to(::Type{R}, num::Integer, den::Integer) where {R <: Base.IEEEFloat} =
@@ -141,34 +137,51 @@ end
     convert(R, num) / convert(R, den)
 
 """
-    scalar_value(::Type{T}, x[, env])
+    evaluate(::Type{T}, x[, env]) -> T
+    evaluate(::Type{T}, prog::CoeffProgram, vals) -> Vector{T}
 
-AD-safe, precision-preserving numeric lowering of a [`GaussianRational`](@ref) or
-[`Coeff`](@ref) into target numeric type `T` (`Float64`, `Float32`, `BigFloat`,
-`Complex{R}`, `ForwardDiff.Dual`, etc.) without intermediate `Float64` casts.
+Evaluate a scalar or compiled program directly in numeric or AD target type `T`.
 
-When `env` (an `AbstractDict` mapping variables or `Symbol`s to values) is supplied,
-symbolic variables in polynomial or raw symbolic `Coeff` values are evaluated directly
-in type `T`.
+Supports [`GaussianRational`](@ref), [`Coeff`](@ref), and [`CoeffProgram`](@ref) over
+`Float64`, `Float32`, `BigFloat`, `Complex{R}`, `ForwardDiff.Dual`, and other numeric types
+without intermediate `Float64` casts. When `env` (an `AbstractDict` mapping variables or
+`Symbol`s to values) is supplied, symbolic variables in `x` are looked up and converted
+directly to `T`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: evaluate
+
+julia> @variables g Δ;
+
+julia> evaluate(Float64, Coeff(g^2 + 1 // 2) / Coeff(Δ), Dict(g => 1.5, Δ => 2.0))
+1.375
+
+julia> evaluate(BigFloat, sqrt(Coeff(2))) == sqrt(BigFloat(2))
+true
+```
+
+See also [`compile_eval`](@ref), [`evaluate!`](@ref), [`evaluate_scalar`](@ref).
 """
-@inline function scalar_value(::Type{R}, z::GaussianRational)::R where {R <: Real}
-    iszero(z.im) || throw(InexactError(:scalar_value, R, z))
+@inline function evaluate(::Type{R}, z::GaussianRational)::R where {R <: Real}
+    iszero(z.im) || throw(InexactError(:evaluate, R, z))
     return exact_real_to(R, z.re, z.den)
 end
 
-@inline function scalar_value(::Type{Complex{R}}, z::GaussianRational)::Complex{R} where {R <: Real}
+@inline function evaluate(::Type{Complex{R}}, z::GaussianRational)::Complex{R} where {R <: Real}
     return Complex{R}(exact_real_to(R, z.re, z.den), exact_real_to(R, z.im, z.den))
 end
 
 @inline function scalar_to_target(::Type{R}, z::ComplexF64)::R where {R <: Real}
-    iszero(imag(z)) || throw(InexactError(:scalar_value, R, z))
+    iszero(imag(z)) || throw(InexactError(:evaluate, R, z))
     return convert(R, real(z))
 end
 @inline function scalar_to_target(::Type{Complex{R}}, z::ComplexF64)::Complex{R} where {R <: Real}
     return Complex{R}(convert(R, real(z)), convert(R, imag(z)))
 end
 @inline scalar_to_target(::Type{T}, z::GaussianRational) where {T <: Number} =
-    scalar_value(T, z)
+    evaluate(T, z)
 
 @inline real_base_type(::Type{R}) where {R <: Real} = R
 @inline real_base_type(::Type{Complex{R}}) where {R <: Real} = R
@@ -205,11 +218,11 @@ function eval_const_to(::Type{T}, v)::T where {T <: Number}
     if v isa Complex{<:Rational}
         re = exact_real_to(R, numerator(real(v)), denominator(real(v)))
         im_ = exact_real_to(R, numerator(imag(v)), denominator(imag(v)))
-        T <: Real && !iszero(im_) && throw(InexactError(:scalar_value, T, v))
+        T <: Real && !iszero(im_) && throw(InexactError(:evaluate, T, v))
         return T <: Real ? convert(T, re) : Complex{R}(re, im_)
     end
     if v isa Complex && T <: Real
-        iszero(imag(v)) || throw(InexactError(:scalar_value, T, v))
+        iszero(imag(v)) || throw(InexactError(:evaluate, T, v))
         return convert(T, real(v))
     end
     return convert(T, v)
@@ -234,19 +247,19 @@ function eval_raw(::Type{T}, x::RawExpression, env::Union{Nothing, AbstractDict}
     if is_radical_atom(x)
         return convert(T, convert(real_base_type(T), x.val::RadicalPrime))
     elseif is_imaginary_unit(x)
-        T <: Real && throw(InexactError(:scalar_value, T, im))
+        T <: Real && throw(InexactError(:evaluate, T, im))
         return convert(T, im)
     elseif SymbolicUtils.isconst(x)
         return with_const(v -> eval_const_to(T, v), x)
     elseif SymbolicUtils.issym(x)
         env === nothing && throw(
             ArgumentError(
-                "cannot lower symbolic variable `$(x)` in `scalar_value` without an `env` dictionary",
+                "cannot lower symbolic variable `$(x)` in `evaluate` without an `env` dictionary",
             ),
         )
         throw(KeyError(x))
     end
-    SymbolicUtils.iscall(x) || throw(ArgumentError("cannot evaluate `$(x)` in `scalar_value`"))
+    SymbolicUtils.iscall(x) || throw(ArgumentError("cannot evaluate `$(x)` in `evaluate`"))
     op = SymbolicUtils.operation(x)
     args = SymbolicUtils.arguments(x)
     if op === (+)
@@ -279,7 +292,7 @@ function eval_raw(::Type{T}, x::RawExpression, env::Union{Nothing, AbstractDict}
         angle = eval_raw(R, only(args), env)
         val = complex(cos(angle), sin(angle))
         if T <: Real
-            iszero(imag(val)) || throw(InexactError(:scalar_value, T, val))
+            iszero(imag(val)) || throw(InexactError(:evaluate, T, val))
             return convert(T, real(val))
         end
         return convert(T, val)
@@ -288,10 +301,12 @@ function eval_raw(::Type{T}, x::RawExpression, env::Union{Nothing, AbstractDict}
         re = eval_raw(R, args[1], env)
         im_ = eval_raw(R, args[2], env)
         if T <: Real
-            iszero(im_) || throw(InexactError(:scalar_value, T, complex(re, im_)))
+            iszero(im_) || throw(InexactError(:evaluate, T, complex(re, im_)))
             return convert(T, re)
         end
         return Complex{R}(re, im_)
+    elseif op === hypot && length(args) == 2
+        return convert(T, hypot(eval_raw(T, args[1], env), eval_raw(T, args[2], env)))
     elseif length(args) == 1
         arg = only(args)
         if op === identity
@@ -326,44 +341,19 @@ function eval_raw(::Type{T}, x::RawExpression, env::Union{Nothing, AbstractDict}
             return sqrt(eval_raw(T, arg, env))
         elseif op === cbrt
             val = eval_raw(T, arg, env)
-            return T <: Real ? cbrt(val) : val^exact_real_to(real_base_type(T), 1, 3)
+            T <: Real && return cbrt(val)
+            iszero(imag(val)) && return convert(T, cbrt(real(val)))
+            return val^exact_real_to(real_base_type(T), 1, 3)
         elseif op === cis
             val = cis(eval_raw(real_base_type(T), arg, env))
             if T <: Real
-                iszero(imag(val)) || throw(InexactError(:scalar_value, T, val))
+                iszero(imag(val)) || throw(InexactError(:evaluate, T, val))
                 return convert(T, real(val))
             end
             return convert(T, val)
         end
     end
-    throw(ArgumentError("unsupported operation `$(op)` in `scalar_value` for `$(x)`"))
-end
-
-function eval_monomial_value(
-        ::Type{T}, m::Monomial, env::Union{Nothing, AbstractDict},
-    )::T where {T <: Number}
-    acc = scalar_to_target(T, monomial_scalar(m))
-    @inbounds for i in eachindex(m.syms)
-        s = m.syms[i]
-        e = m.exps[i]
-        if is_radical_atom(s)
-            acc *= eval_radical_power(T, s.val::RadicalPrime, e)
-        else
-            v = eval_raw(T, s, env)
-            acc *= eval_power_in_target(T, v, e)
-        end
-    end
-    return acc
-end
-
-function eval_poly_value(
-        ::Type{T}, terms::Vector{Monomial{E}}, env::Union{Nothing, AbstractDict},
-    )::T where {T <: Number, E <: ExactScalar}
-    acc = zero(T)
-    @inbounds for m in terms
-        acc += eval_monomial_value(T, m, env)
-    end
-    return acc
+    throw(ArgumentError("unsupported operation `$(op)` in `evaluate` for `$(x)`"))
 end
 
 function eval_ratfunc_value(
@@ -378,7 +368,7 @@ function eval_ratfunc_value(
     return num / den
 end
 
-function scalar_value(::Type{T}, c::Coeff)::T where {T <: Number}
+function evaluate(::Type{T}, c::Coeff)::T where {T <: Number}
     t = coeff_tail(c)
     t isa Native && return scalar_to_target(T, native_scalar(c))
     t isa Poly && return csr_eval_poly(T, t, nothing)
@@ -386,7 +376,7 @@ function scalar_value(::Type{T}, c::Coeff)::T where {T <: Number}
     return eval_raw(T, (t::RawSymbolicCoeff).expr, nothing)
 end
 
-function scalar_value(::Type{T}, c::Coeff, env::AbstractDict)::T where {T <: Number}
+function evaluate(::Type{T}, c::Coeff, env::AbstractDict)::T where {T <: Number}
     t = coeff_tail(c)
     t isa Native && return scalar_to_target(T, native_scalar(c))
     t isa Poly && return csr_eval_poly(T, t, env)
@@ -416,11 +406,6 @@ end
     return throw(ArgumentError("expected a symbolic variable, got `$(typeof(v))`: `$v`"))
 end
 
-"""
-    variables(c::Coeff)::Vector{RawExpression}
-
-Return the unique non-radical symbolic variable atoms occurring in `c`.
-"""
 function collect_poly_vars!(out::Vector{RawExpression}, p::Poly)
     @inbounds for i in eachindex(p.vars)
         !iszero(p.var_flags[i] & VAR_RADICAL) && continue
@@ -430,6 +415,24 @@ function collect_poly_vars!(out::Vector{RawExpression}, p::Poly)
     return out
 end
 
+"""
+    variables(c::Coeff) -> Vector{BasicSymbolic{SymReal}}
+
+Return the unique non-radical symbolic variable atoms occurring in `c`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: variables
+
+julia> @variables g Δ;
+
+julia> length(variables(Coeff(g^2 / Δ) + sqrt(Coeff(2))))
+2
+```
+
+See also [`depends_on`](@ref), [`poly_terms`](@ref).
+"""
 function variables(c::Coeff)::Vector{RawExpression}
     t = coeff_tail(c)
     out = RawExpression[]
@@ -465,9 +468,23 @@ function monomial_coeff(m::Monomial{E})::Coeff where {E <: ExactScalar}
 end
 
 """
-    poly_terms(c::Coeff)::Vector{Coeff}
+    poly_terms(c::Coeff) -> Vector{Coeff}
 
-Split `c` into its canonical monomial `Coeff` summands. Returns an empty vector for `0`.
+Split `c` into its canonical monomial [`Coeff`](@ref) summands. Returns an empty vector
+for `0`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: poly_terms
+
+julia> @variables g Δ;
+
+julia> length(poly_terms(Coeff(1 + 2g + g^2)))
+3
+```
+
+See also [`sector`](@ref), [`coeff`](@ref).
 """
 function poly_terms(c::Coeff)::Vector{Coeff}
     iszero(c) && return Coeff[]
@@ -492,103 +509,8 @@ end
     return 0 // 1
 end
 
-function poly_extremal_exponent(
-        terms::Vector{Monomial{E}}, atom::RawExpression, take_max::Bool,
-    )::Rational{Int} where {E <: ExactScalar}
-    best = monomial_exponent(terms[1], atom)
-    @inbounds for i in 2:length(terms)
-        e = monomial_exponent(terms[i], atom)
-        if take_max ? (e > best) : (e < best)
-            best = e
-        end
-    end
-    return best
-end
-
-"""
-    max_exponent(c::Coeff, var)::Rational{Int}
-
-Return the highest exact rational power of `var` appearing in polynomial `Coeff` `c`
-(useful for large-`N` power counting and perturbation order extraction).
-"""
 function den_depends_on_atom(den::DenFactors, atom::RawExpression)::Bool
     return any(p -> poly_depends_on(p.first, atom), den)
-end
-
-function max_exponent(c::Coeff, var)::Rational{Int}
-    iszero(c) && throw(ArgumentError("max_exponent is undefined for zero Coeff"))
-    atom = unwrap_var_atom(var)
-    t = coeff_tail(c)
-    t isa Native && return 0 // 1
-    t isa Poly && return csr_extremal_exponent(t, atom, true)
-    if t isa RatFunc && !den_depends_on_atom(t.den, atom)
-        return csr_extremal_exponent(t.num, atom, true)
-    end
-    return throw(ArgumentError("max_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
-end
-
-"""
-    min_exponent(c::Coeff, var)::Rational{Int}
-
-Return the lowest exact rational power of `var` appearing in polynomial `Coeff` `c`.
-"""
-function min_exponent(c::Coeff, var)::Rational{Int}
-    iszero(c) && throw(ArgumentError("min_exponent is undefined for zero Coeff"))
-    atom = unwrap_var_atom(var)
-    t = coeff_tail(c)
-    t isa Native && return 0 // 1
-    t isa Poly && return csr_extremal_exponent(t, atom, false)
-    if t isa RatFunc && !den_depends_on_atom(t.den, atom)
-        return csr_extremal_exponent(t.num, atom, false)
-    end
-    return throw(ArgumentError("min_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
-end
-
-function truncate_poly_terms(
-        terms::Vector{Monomial{E}},
-        atom::RawExpression,
-        min_exp::Union{Nothing, Rational{Int}},
-        max_exp::Union{Nothing, Rational{Int}},
-    )::Coeff where {E <: ExactScalar}
-    kept = Monomial{E}[]
-    @inbounds for m in terms
-        e = monomial_exponent(m, atom)
-        min_exp !== nothing && e < min_exp && continue
-        max_exp !== nothing && e > max_exp && continue
-        push!(kept, m)
-    end
-    return from_poly(kept)
-end
-
-"""
-    truncate_exponent(c::Coeff, var; min=nothing, max=nothing)::Coeff
-
-Retain only monomials of polynomial `Coeff` `c` whose exponent of `var` satisfies
-`min <= exponent <= max`.
-"""
-function truncate_exponent(
-        c::Coeff,
-        var;
-        min::Union{Nothing, Integer, Rational} = nothing,
-        max::Union{Nothing, Integer, Rational} = nothing,
-    )::Coeff
-    iszero(c) && return CNUM_ZERO
-    atom = unwrap_var_atom(var)
-    min_r = min === nothing ? nothing : Rational{Int}(min)
-    max_r = max === nothing ? nothing : Rational{Int}(max)
-    t = coeff_tail(c)
-    if t isa Native
-        min_r !== nothing && (0 // 1) < min_r && return CNUM_ZERO
-        max_r !== nothing && (0 // 1) > max_r && return CNUM_ZERO
-        return c
-    elseif t isa Poly
-        return csr_truncate_poly(t, atom, min_r, max_r)
-    elseif t isa RatFunc && !den_depends_on_atom(t.den, atom)
-        kept = csr_truncate_poly(t.num, atom, min_r, max_r)
-        iszero(kept) && return CNUM_ZERO
-        return ratfunc_build(coeff_as_poly(kept), copy(t.den))
-    end
-    return throw(ArgumentError("truncate_exponent requires a polynomial Coeff (or a RatFunc whose denominator is independent of `$var`), got `$c`"))
 end
 
 function parse_monomial_pattern(mono)::Tuple{Vector{RawExpression}, Vector{Rational{Int}}}
@@ -677,13 +599,26 @@ function extract_poly_sector(
 end
 
 """
-    sector(c::Coeff, mono; vars=nothing)::Coeff
+    sector(c::Coeff, mono; vars = nothing) -> Coeff
 
-Return the sub-expression of polynomial `Coeff` `c` matching the exact variable powers of
-`mono`, preserving `mono` (so `c == sum(sector(c, m; vars) for m in ...)`).
+Return the sub-expression of polynomial [`Coeff`](@ref) `c` matching the exact variable
+powers of `mono`, preserving `mono`.
 
 When `vars` is omitted, matches every variable appearing in `mono`. When `vars` is given,
 every variable in `vars` not in `mono` must appear with exponent `0`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: sector
+
+julia> @variables g Δ;
+
+julia> sector(Coeff(Δ + 2g + 3g^2 * Δ), g^2) == Coeff(3g^2 * Δ)
+true
+```
+
+See also [`coeff`](@ref), [`poly_terms`](@ref).
 """
 function sector(c::Coeff, mono; vars = nothing)::Coeff
     iszero(c) && return CNUM_ZERO
@@ -703,10 +638,23 @@ function sector(c::Coeff, mono; vars = nothing)::Coeff
 end
 
 """
-    coeff(c::Coeff, mono; vars=nothing)::Coeff
+    coeff(c::Coeff, mono; vars = nothing) -> Coeff
 
-Extract the coefficient multiplying monomial `mono` in polynomial `Coeff` `c`, stripping
-`mono`. See [`sector`](@ref) for `vars` semantics.
+Extract the coefficient multiplying monomial `mono` in polynomial [`Coeff`](@ref) `c`,
+stripping `mono`. See [`sector`](@ref) for `vars` semantics.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: coeff
+
+julia> @variables g Δ;
+
+julia> coeff(Coeff(Δ + 2g + 3g^2 * Δ), g^2) == Coeff(3Δ)
+true
+```
+
+See also [`sector`](@ref), [`poly_terms`](@ref).
 """
 function coeff(c::Coeff, mono; vars = nothing)::Coeff
     iszero(c) && return CNUM_ZERO
@@ -742,7 +690,11 @@ const WeightTable = Vector{Pair{RawExpression, Rational{Int}}}
 
 function parse_weights(weights)::WeightTable
     out = WeightTable()
-    if weights isa Pair
+    if weights isa Num || weights isa RawExpression || weights isa Coeff
+        a = unwrap_var_atom(weights)
+        push!(out, Pair{RawExpression, Rational{Int}}(a, 1 // 1))
+        return out
+    elseif weights isa Pair
         a = unwrap_var_atom(weights.first)
         w = Rational{Int}(weights.second)
         push!(out, Pair{RawExpression, Rational{Int}}(a, w))
@@ -826,16 +778,33 @@ function den_homogeneous_weight(den::DenFactors, weights::WeightTable)::Tuple{Bo
 end
 
 """
-    weighted_order_bounds(c::Coeff, weights) -> Tuple{Rational{Int}, Rational{Int}}
+    order_bounds(c::Coeff, weights) -> Tuple{Rational{Int}, Rational{Int}}
 
-Return `(min_order, max_order)` of the weighted multi-parameter degree of `c` under
-`weights` (a `Pair`, `Dict`, `Vector{<:Pair}`, or `Tuple` of `var => weight` pairs).
+Return `(min_order, max_order)` of `c` under `weights`, where `weights` is a single
+symbolic variable (weight `1`), a `var => weight` pair, or a collection (`Tuple`, `Vector`,
+`Dict`) of `var => weight` pairs.
 
-For a `RatFunc`, succeeds whenever every denominator factor is homogeneous in `weights`
-(including denominators independent of all weighted variables).
+Succeeds for polynomial `Coeff` values and for rational functions whose denominator factors
+are each homogeneous under `weights`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: order_bounds
+
+julia> @variables g Δ;
+
+julia> order_bounds(Coeff(1 + g^2 / Δ), (g => 1, Δ => 1))
+(0//1, 1//1)
+
+julia> order_bounds(Coeff(1 + g + g^3), g)
+(0//1, 3//1)
+```
+
+See also [`truncate_order`](@ref), [`mul_truncated`](@ref), [`series`](@ref).
 """
-function weighted_order_bounds(c::Coeff, weights)::Tuple{Rational{Int}, Rational{Int}}
-    iszero(c) && throw(ArgumentError("weighted_order_bounds is undefined for zero Coeff"))
+function order_bounds(c::Coeff, weights)::Tuple{Rational{Int}, Rational{Int}}
+    iszero(c) && throw(ArgumentError("order_bounds is undefined for zero Coeff"))
     wt = parse_weights(weights)
     t = coeff_tail(c)
     t isa Native && return (0 // 1, 0 // 1)
@@ -849,7 +818,7 @@ function weighted_order_bounds(c::Coeff, weights)::Tuple{Rational{Int}, Rational
     end
     return throw(
         ArgumentError(
-            "weighted_order_bounds requires a polynomial Coeff (or a RatFunc with homogeneous denominator in the weighted variables), got `$c`",
+            "order_bounds requires a polynomial Coeff (or a RatFunc with homogeneous denominator in the weighted variables), got `$c`",
         ),
     )
 end
@@ -907,10 +876,24 @@ function csr_truncate_weighted(
 end
 
 """
-    truncate_order(c::Coeff, weights; min = nothing, max = nothing)::Coeff
+    truncate_order(c::Coeff, weights; min = nothing, max = nothing) -> Coeff
 
 Retain only terms of `c` whose weighted order under `weights` satisfies
-`min <= order <= max`.
+`min <= order <= max`. Accepts a single variable (weight `1`), a `var => weight` pair, or
+a collection of `var => weight` pairs.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: truncate_order
+
+julia> @variables g;
+
+julia> truncate_order(Coeff(1 + g + g^2 + g^3), g; max = 2) == Coeff(1 + g + g^2)
+true
+```
+
+See also [`order_bounds`](@ref), [`mul_truncated`](@ref), [`series`](@ref).
 """
 function truncate_order(
         c::Coeff,
@@ -968,14 +951,28 @@ function csr_mul_truncated_typed(
         wb::Vector{Rational{Int}},
         max_w::Rational{Int},
     )::Coeff where {A <: ExactScalar, B <: ExactScalar}
-    return csr_mul_truncated_tier(promote_exact_tier(A, B), a, sa, b, sb, wa, wb, max_w)
+    E = promote_exact_tier(A, B)
+    E === BigExactComplex &&
+        return csr_mul_truncated_tier(BigExactComplex, a, sa, b, sb, wa, wb, max_w)
+    try
+        return csr_mul_truncated_tier(ExactComplex, a, sa, b, sb, wa, wb, max_w)
+    catch err
+        err isa OverflowError || rethrow()
+        return csr_mul_truncated_tier(BigExactComplex, a, sa, b, sb, wa, wb, max_w)
+    end
 end
 
 @inline function scalar_mul_in_tier(::Type{ExactComplex}, a::ExactScalar, b::ExactScalar)
-    return scalar_mul(as_tier(ExactComplex, a), as_tier(ExactComplex, b))
+    return scalar_mul(
+        as_tier(ExactComplex, unpack_scalar(a)),
+        as_tier(ExactComplex, unpack_scalar(b)),
+    )
 end
 @inline function scalar_mul_in_tier(::Type{BigExactComplex}, a::ExactScalar, b::ExactScalar)
-    return scalar_mul(as_tier(BigExactComplex, a), as_tier(BigExactComplex, b))
+    return scalar_mul(
+        as_tier(BigExactComplex, unpack_scalar(a)),
+        as_tier(BigExactComplex, unpack_scalar(b)),
+    )
 end
 
 function csr_mul_truncated_tier(
@@ -1065,10 +1062,25 @@ function mul_truncated_parsed(
 end
 
 """
-    mul_truncated(a::Coeff, b::Coeff, weights, max_order)::Coeff
+    mul_truncated(a::Coeff, b::Coeff, weights, max_order) -> Coeff
 
 Compute `truncate_order(a * b, weights; max = max_order)` while skipping over-order
 monomial pairs before allocation.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: mul_truncated
+
+julia> @variables g;
+
+julia> p = Coeff(1 + g + g^2);
+
+julia> mul_truncated(p, p, g, 2) == Coeff(1 + 2g + 3g^2)
+true
+```
+
+See also [`truncate_order`](@ref), [`order_bounds`](@ref).
 """
 function mul_truncated(
         a::Coeff, b::Coeff, weights, max_order::Union{Integer, Rational},

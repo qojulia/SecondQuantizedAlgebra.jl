@@ -34,17 +34,22 @@ const OP_SQRT = UInt8(26)
 const OP_CBRT = UInt8(27)
 const OP_COMPLEX = UInt8(28)
 const OP_PI = UInt8(29)
+const OP_HYPOT = UInt8(30)
 
 """
     CoeffProgram
 
-Immutable, concrete, CSE-deduplicated bytecode program compiled by [`compile_eval`](@ref)
-for zero-JIT numeric evaluation of one or more [`Coeff`](@ref) values over any numeric or
-AD scalar type `T` (`Float64`, `ComplexF64`, `BigFloat`, `ForwardDiff.Dual`, etc.).
+Compiled CSE-deduplicated bytecode program returned by [`compile_eval`](@ref).
+
+Evaluates one or more [`Coeff`](@ref) values without JIT compilation over any numeric or AD
+scalar type `T` (`Float64`, `ComplexF64`, `BigFloat`, `ForwardDiff.Dual`, etc.).
+
+See also [`compile_eval`](@ref), [`eval_scratch`](@ref), [`evaluate`](@ref), [`evaluate!`](@ref).
 """
 struct CoeffProgram
     ninputs::Int
     nregs::Int
+    needs_complex::Bool
     vars::Vector{RawExpression}
     opcodes::Vector{UInt8}
     arg1::Vector{Int32}
@@ -128,7 +133,7 @@ function intern_const!(b::ProgramBuilder, c::Coeff)::Int32
     idx = get(b.const_map, c, Int32(0))
     if idx == Int32(0)
         push!(b.consts, c)
-        push!(b.consts_f64, scalar_value(ComplexF64, c))
+        push!(b.consts_f64, evaluate(ComplexF64, c))
         idx = Int32(length(b.consts))
         b.const_map[c] = idx
     end
@@ -160,10 +165,13 @@ function emit_pow_rat!(b::ProgramBuilder, reg::Int32, e::Rational{Int})::Int32
     isone(e) && return reg
     iszero(e) && return intern_const!(b, CNUM_ONE)
     if isone(denominator(e))
-        n = Int(numerator(e))
+        n = numerator(e)
         n == 1 && return reg
         n == 2 && return emit_op!(b, OP_MUL, reg, reg)
-        return emit_op!(b, OP_POW_INT, reg, Int32(n))
+        if typemin(Int32) <= n <= typemax(Int32)
+            return emit_op!(b, OP_POW_INT, reg, Int32(n))
+        end
+        return emit_op!(b, OP_POW_RAT, reg, intern_rat!(b, e))
     end
     e == 1 // 2 && return emit_op!(b, OP_SQRT, reg, Int32(0))
     return emit_op!(b, OP_POW_RAT, reg, intern_rat!(b, e))
@@ -180,9 +188,7 @@ function compile_raw!(b::ProgramBuilder, x::RawExpression)::Int32
 end
 
 function compile_raw_uncached!(b::ProgramBuilder, x::RawExpression)::Int32
-    if is_radical_atom(x)
-        return intern_radical!(b, x.val::RadicalPrime, 1 // 1)
-    elseif is_pi_atom(x)
+    if is_pi_atom(x)
         return emit_op!(b, OP_PI, Int32(0), Int32(0))
     elseif is_imaginary_unit(x)
         return intern_const!(b, CNUM_IM)
@@ -221,6 +227,8 @@ function compile_raw_uncached!(b::ProgramBuilder, x::RawExpression)::Int32
         return emit_op!(b, OP_POW_GEN, base, compile_raw!(b, args[2]))
     elseif op === complex && length(args) == 2
         return emit_op!(b, OP_COMPLEX, compile_raw!(b, args[1]), compile_raw!(b, args[2]))
+    elseif op === hypot && length(args) == 2
+        return emit_op!(b, OP_HYPOT, compile_raw!(b, args[1]), compile_raw!(b, args[2]))
     elseif length(args) == 1
         a = compile_raw!(b, only(args))
         op === identity && return a
@@ -325,14 +333,41 @@ function compile_coeff!(b::ProgramBuilder, c::Coeff)::Int32
     return reg
 end
 
+function program_needs_complex(opcodes::Vector{UInt8}, consts::Vector{Coeff})::Bool
+    @inbounds for op in opcodes
+        (op == OP_EXPIM || op == OP_COMPLEX || op == OP_CONJ || op == OP_IMAG) && return true
+    end
+    @inbounds for c in consts
+        cnum_is_real(c) || return true
+    end
+    return false
+end
+
 """
     compile_eval(coeffs::AbstractVector{Coeff}, vars::AbstractVector) -> CoeffProgram
     compile_eval(c::Coeff, vars::AbstractVector) -> CoeffProgram
 
 Compile one or more [`Coeff`](@ref) expressions in symbolic variables `vars` into a
 zero-JIT, CSE-deduplicated [`CoeffProgram`](@ref). Repeated variables, constants,
-radicals, phases, polynomial subexpressions, and `RatFunc` denominator factors are shared
-across the entire batch.
+radicals, phases, polynomial subexpressions, and rational denominator factors are shared
+across the batch.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: compile_eval, evaluate
+
+julia> @variables g Δ;
+
+julia> prog = compile_eval([Coeff(g / Δ), Coeff(g^2 / Δ)], [g, Δ]);
+
+julia> evaluate(Float64, prog, (0.5, 2.0))
+2-element Vector{Float64}:
+ 0.25
+ 0.125
+```
+
+See also [`CoeffProgram`](@ref), [`eval_scratch`](@ref), [`evaluate`](@ref), [`evaluate!`](@ref), [`evaluate_scalar`](@ref).
 """
 function compile_eval(coeffs::AbstractVector{Coeff}, vars::AbstractVector)::CoeffProgram
     raw_vars = RawExpression[unwrap_var_atom(v) for v in vars]
@@ -341,9 +376,11 @@ function compile_eval(coeffs::AbstractVector{Coeff}, vars::AbstractVector)::Coef
     @inbounds for i in eachindex(coeffs)
         outputs[i] = compile_coeff!(b, coeffs[i])
     end
+    needs_c = program_needs_complex(b.opcodes, b.consts)
     return CoeffProgram(
         length(raw_vars),
         length(b.opcodes),
+        needs_c,
         b.vars,
         b.opcodes,
         b.arg1,
@@ -359,35 +396,53 @@ end
 compile_eval(c::Coeff, vars::AbstractVector)::CoeffProgram =
     compile_eval(Coeff[c], vars)
 
+"""
+    eval_scratch(::Type{T}, prog::CoeffProgram) -> Vector{T}
+
+Allocate a reusable register buffer of element type `T` sized for `prog`, enabling
+zero-allocation evaluation with [`evaluate!`](@ref) and [`evaluate_scalar`](@ref).
+
+See also [`compile_eval`](@ref), [`evaluate!`](@ref), [`evaluate_scalar`](@ref).
+"""
 eval_scratch(::Type{T}, prog::CoeffProgram) where {T <: Number} = Vector{T}(undef, prog.nregs)
 
 @inline eval_const_slot(::Type{ComplexF64}, prog::CoeffProgram, idx::Int32)::ComplexF64 =
     @inbounds prog.consts_f64[idx]
 @inline function eval_const_slot(::Type{T}, prog::CoeffProgram, idx::Int32)::T where {T <: Number}
-    return @inbounds scalar_to_target(T, native_scalar(prog.consts[idx]))
+    return @inbounds scalar_to_target(T, constant_coeff_scalar(prog.consts[idx]))
 end
 
 @inline function eval_expim_target(::Type{T}, x::T)::T where {T <: Number}
     s, c = sincos(real(x))
     if T <: Real
-        iszero(s) || throw(InexactError(:eval_program, T, complex(c, s)))
+        iszero(s) || throw(InexactError(:evaluate, T, complex(c, s)))
         return convert(T, c)
     end
-    return convert(T, complex(c, s))
+    ix = imag(x)
+    if iszero(ix)
+        return convert(T, complex(c, s))
+    end
+    scale = exp(-ix)
+    return convert(T, complex(scale * c, scale * s))
 end
 
 @inline function eval_complex_target(::Type{T}, x::T, y::T)::T where {T <: Number}
-    re = real(x)
-    im_ = real(y)
     if T <: Real
-        iszero(im_) || throw(InexactError(:eval_program, T, complex(re, im_)))
-        return convert(T, re)
+        iszero(y) || throw(InexactError(:evaluate, T, complex(x, y)))
+        return convert(T, x)
     end
-    return convert(T, complex(re, im_))
+    return convert(T, x + im * y)
 end
 
 @inline function eval_cbrt_target(::Type{T}, x::T)::T where {T <: Number}
-    return T <: Real ? cbrt(x) : x^exact_real_to(real_base_type(T), 1, 3)
+    T <: Real && return cbrt(x)
+    iszero(imag(x)) && return convert(T, cbrt(real(x)))
+    return x^exact_real_to(real_base_type(T), 1, 3)
+end
+
+@inline function narrow_complex_output(::Type{T}, z::Complex{T})::T where {T <: Real}
+    iszero(imag(z)) || throw(InexactError(:evaluate, T, z))
+    return real(z)
 end
 
 function run_tape!(
@@ -459,6 +514,8 @@ function run_tape!(
             eval_complex_target(T, regs[a1], regs[a2])
         elseif op == OP_PI
             convert(T, convert(real_base_type(T), pi))
+        elseif op == OP_HYPOT
+            convert(T, hypot(regs[a1], regs[a2]))
         else
             throw(ArgumentError("invalid CoeffProgram opcode $op"))
         end
@@ -467,14 +524,33 @@ function run_tape!(
 end
 
 """
-    eval_program!(out::AbstractVector{T}, scratch::AbstractVector{T}, prog::CoeffProgram, vals) -> out
-    eval_program!(out::AbstractVector{T}, prog::CoeffProgram, vals) -> out
+    evaluate!(out::AbstractVector{T}, scratch::AbstractVector{T}, prog::CoeffProgram, vals) -> out
+    evaluate!(out::AbstractVector{T}, prog::CoeffProgram, vals) -> out
 
 Evaluate `prog` at input values `vals` (an `AbstractVector` or `Tuple` of length
 `prog.ninputs`) and store the results in `out`. Providing a preallocated `scratch` vector
-of length `>= prog.nregs` (from [`eval_scratch`](@ref)) executes with zero allocations.
+from [`eval_scratch`](@ref) executes with zero allocations.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: compile_eval, eval_scratch, evaluate!
+
+julia> @variables g Δ;
+
+julia> prog = compile_eval([Coeff(g / Δ), Coeff(g^2 / Δ)], [g, Δ]);
+
+julia> out = Vector{Float64}(undef, 2); scratch = eval_scratch(Float64, prog);
+
+julia> evaluate!(out, scratch, prog, (0.5, 2.0))
+2-element Vector{Float64}:
+ 0.25
+ 0.125
+```
+
+See also [`compile_eval`](@ref), [`eval_scratch`](@ref), [`evaluate`](@ref), [`evaluate_scalar`](@ref).
 """
-function eval_program!(
+function evaluate!(
         out::AbstractVector{T},
         scratch::AbstractVector{T},
         prog::CoeffProgram,
@@ -489,6 +565,10 @@ function eval_program!(
     length(scratch) >= prog.nregs || throw(
         DimensionMismatch("scratch buffer length $(length(scratch)) < required $(prog.nregs)"),
     )
+    if T <: Real && prog.needs_complex
+        cscratch = eval_scratch(Complex{T}, prog)
+        return evaluate!(out, cscratch, prog, vals)
+    end
     run_tape!(scratch, prog, vals)
     outs = prog.outputs
     @inbounds for i in eachindex(outs)
@@ -497,50 +577,109 @@ function eval_program!(
     return out
 end
 
-function eval_program!(
+function evaluate!(
+        out::AbstractVector{T},
+        scratch::AbstractVector{Complex{T}},
+        prog::CoeffProgram,
+        vals,
+    ) where {T <: Real}
+    length(vals) == prog.ninputs || throw(
+        DimensionMismatch("expected $(prog.ninputs) inputs, got $(length(vals))"),
+    )
+    length(out) == length(prog.outputs) || throw(
+        DimensionMismatch("expected output vector of length $(length(prog.outputs)), got $(length(out))"),
+    )
+    length(scratch) >= prog.nregs || throw(
+        DimensionMismatch("scratch buffer length $(length(scratch)) < required $(prog.nregs)"),
+    )
+    run_tape!(scratch, prog, vals)
+    outs = prog.outputs
+    @inbounds for i in eachindex(outs)
+        out[i] = narrow_complex_output(T, scratch[outs[i]])
+    end
+    return out
+end
+
+function evaluate!(
         out::AbstractVector{T}, prog::CoeffProgram, vals,
     ) where {T <: Number}
-    return eval_program!(out, eval_scratch(T, prog), prog, vals)
+    if T <: Real && prog.needs_complex
+        return evaluate!(out, eval_scratch(Complex{T}, prog), prog, vals)
+    end
+    return evaluate!(out, eval_scratch(T, prog), prog, vals)
 end
 
-function eval_program(::Type{T}, prog::CoeffProgram, vals)::Vector{T} where {T <: Number}
+function evaluate(::Type{T}, prog::CoeffProgram, vals)::Vector{T} where {T <: Number}
     out = Vector{T}(undef, length(prog.outputs))
-    return eval_program!(out, eval_scratch(T, prog), prog, vals)
+    return evaluate!(out, prog, vals)
 end
 
-function eval_scalar(::Type{T}, prog::CoeffProgram, vals)::T where {T <: Number}
+"""
+    evaluate_scalar(::Type{T}, prog::CoeffProgram, vals) -> T
+    evaluate_scalar(scratch::AbstractVector{T}, prog::CoeffProgram, vals) -> T
+
+Evaluate a single-output [`CoeffProgram`](@ref) at `vals` in numeric type `T`. Passing a
+preallocated `scratch` vector from [`eval_scratch`](@ref) executes with zero allocations.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: compile_eval, eval_scratch, evaluate_scalar
+
+julia> @variables ω t;
+
+julia> prog = compile_eval(expim(ω * t), [ω, t]);
+
+julia> scratch = eval_scratch(ComplexF64, prog);
+
+julia> evaluate_scalar(scratch, prog, (2.0, 0.5)) ≈ cis(1.0)
+true
+```
+
+See also [`compile_eval`](@ref), [`eval_scratch`](@ref), [`evaluate`](@ref), [`evaluate!`](@ref).
+"""
+function evaluate_scalar(::Type{T}, prog::CoeffProgram, vals)::T where {T <: Number}
     length(prog.outputs) == 1 || throw(
-        ArgumentError("eval_scalar requires a 1-output CoeffProgram, got $(length(prog.outputs))"),
+        ArgumentError("evaluate_scalar requires a 1-output CoeffProgram, got $(length(prog.outputs))"),
     )
     length(vals) == prog.ninputs || throw(
         DimensionMismatch("expected $(prog.ninputs) inputs, got $(length(vals))"),
     )
+    if T <: Real && prog.needs_complex
+        cscratch = eval_scratch(Complex{T}, prog)
+        run_tape!(cscratch, prog, vals)
+        return narrow_complex_output(T, @inbounds cscratch[prog.outputs[1]])
+    end
     scratch = eval_scratch(T, prog)
     run_tape!(scratch, prog, vals)
     return @inbounds scratch[prog.outputs[1]]
 end
 
-function eval_scalar(
+function evaluate_scalar(
         scratch::AbstractVector{T}, prog::CoeffProgram, vals,
     )::T where {T <: Number}
     length(prog.outputs) == 1 || throw(
-        ArgumentError("eval_scalar requires a 1-output CoeffProgram, got $(length(prog.outputs))"),
+        ArgumentError("evaluate_scalar requires a 1-output CoeffProgram, got $(length(prog.outputs))"),
     )
     length(vals) == prog.ninputs || throw(
         DimensionMismatch("expected $(prog.ninputs) inputs, got $(length(vals))"),
     )
+    if T <: Real && prog.needs_complex
+        return evaluate_scalar(T, prog, vals)
+    end
     run_tape!(scratch, prog, vals)
     return @inbounds scratch[prog.outputs[1]]
 end
 
 function (prog::CoeffProgram)(vals::AbstractVector{T}) where {T <: Number}
-    return eval_program(T, prog, vals)
+    return evaluate(T, prog, vals)
 end
 
-function (prog::CoeffProgram)(v1::T, vs::T...) where {T <: Number}
-    return eval_program(T, prog, (v1, vs...))
+function (prog::CoeffProgram)(v1::Number, vs::Number...)
+    T = float(promote_type(typeof(v1), map(typeof, vs)...))
+    return evaluate(T, prog, (v1, vs...))
 end
 
 function (prog::CoeffProgram)()
-    return eval_program(ComplexF64, prog, ())
+    return evaluate(ComplexF64, prog, ())
 end

@@ -1,14 +1,13 @@
 using ExactCoefficients: ExactCoefficients, AlgebraicRelation, Coeff, CoeffAccumulator,
     CoeffProgram, ExactLU, ExactHermitianLDLT, FrequencyTerm, accumulate!, build, charpoly,
-    compile_eval, compile_rules, complete_relations, denominator_factors, eval_program,
-    eval_program!, eval_scalar, eval_scratch, exact_lu, exact_solve, expim, expim_pi,
+    compile_eval, compile_rules, complete_relations, denominator_factors, eval_scratch,
+    evaluate, evaluate!, evaluate_scalar, exact_lu, exact_solve, expim, expim_pi,
     exponential_form, frequency_terms, harmonic, harmonics, has_float, hermitian_ldlt,
     imag_part, is_exact, is_negative_real, is_polynomial, is_ratfunc, monomial_content,
-    monomial_magnitude, monomials, mul_truncated, partial_fractions, phase_terms,
-    real_part, reduce_relations, rref, scalar_value, secular, series, to_cnum, to_num,
+    monomial_magnitude, monomials, mul_truncated, order_bounds, partial_fractions,
+    phase_terms, real_part, reduce_relations, rref, secular, series, to_cnum, to_num,
     to_symbolic, trigonometric_form, truncate_order, try_int, try_rational_sqrt,
-    unit_scalar_content, variables, weighted_order_bounds, poly_terms, max_exponent,
-    min_exponent, truncate_exponent, sector, coeff
+    unit_scalar_content, variables, poly_terms, sector, coeff
 using JET: JET
 using LaTeXStrings: LaTeXStrings
 using Latexify: latexify
@@ -82,12 +81,11 @@ end
                 ("substitute", () -> substitute(expim(ω * t), Dict(ω => θ))),
                 ("simplify", () -> simplify(to_cnum(cos(θ)^2 + sin(θ)^2))),
                 (
-                    "perturbation & scalar_value", () -> (
-                        scalar_value(Float64, sqrt(Coeff(2))),
-                        scalar_value(ComplexF64, Coeff(1 // 2 + im)),
-                        max_exponent(to_cnum(g^2 + g * Δ + 1), g),
-                        min_exponent(to_cnum(g^2 + g * Δ + 1), g),
-                        truncate_exponent(to_cnum(g^2 + g * Δ + 1), g; min = 1),
+                    "perturbation & evaluate", () -> (
+                        evaluate(Float64, sqrt(Coeff(2))),
+                        evaluate(ComplexF64, Coeff(1 // 2 + im)),
+                        order_bounds(to_cnum(g^2 + g * Δ + 1), g),
+                        truncate_order(to_cnum(g^2 + g * Δ + 1), g; min = 1),
                         sector(to_cnum(g^2 * Δ + g * Δ^2), g^2),
                         coeff(to_cnum(g^2 * Δ + g * Δ^2), g^2),
                         poly_terms(to_cnum(g^2 + Δ)),
@@ -138,7 +136,7 @@ end
                     "weighted perturbation", () -> begin
                         p = to_cnum(g^2 + g * Δ + Δ^2)
                         (
-                            weighted_order_bounds(p, (g => 1, Δ => 2)),
+                            order_bounds(p, (g => 1, Δ => 2)),
                             truncate_order(p, (g => 1, Δ => 2); max = 3),
                             mul_truncated(p, p, (g => 1, Δ => 1), 3),
                         )
@@ -173,8 +171,8 @@ end
                         prog = compile_eval(Coeff[inv(to_cnum(Δ + g)), expim(ω * t)], Num[g, Δ, ω, t])
                         out = Vector{ComplexF64}(undef, 2)
                         scratch = eval_scratch(ComplexF64, prog)
-                        eval_program!(out, scratch, prog, (0.2, 1.5, 3.0, 0.4))
-                        (out, eval_program(ComplexF64, prog, (0.2, 1.5, 3.0, 0.4)))
+                        evaluate!(out, scratch, prog, (0.2, 1.5, 3.0, 0.4))
+                        (out, evaluate(ComplexF64, prog, (0.2, 1.5, 3.0, 0.4)))
                     end,
                 ),
             ],

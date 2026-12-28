@@ -30,17 +30,6 @@ function gaussian_gcd(a::Complex{BigInt}, b::Complex{BigInt})::Complex{BigInt}
     return gaussian_canonical_unit(a) * a
 end
 
-function is_ufd_monomial(m::Monomial)::Bool
-    holds_float(m.slot) && return false
-    @inbounds for i in eachindex(m.syms)
-        s = m.syms[i]
-        (is_radical_atom(s) || is_phase(s)) && return false
-        e = m.exps[i]
-        (isone(denominator(e)) && numerator(e) >= 0) || return false
-    end
-    return true
-end
-
 is_ufd_poly(p::Poly)::Bool = csr_is_ufd_poly(p)
 
 function downcast_poly(terms::Vector{Monomial{BigExactComplex}})::Poly
@@ -50,18 +39,19 @@ function downcast_poly(terms::Vector{Monomial{BigExactComplex}})::Poly
     return Poly(terms)
 end
 
-function poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly}
-    terms = poly_to_terms(BigExactComplex, p)
-    n = length(terms)
+function poly_primitive_content_typed(
+        p::Poly, scalars::Vector{E},
+    )::Tuple{BigExactComplex, Poly} where {E <: ExactScalar}
+    n = length(scalars)
     den_lcm = one(BigInt)
     @inbounds for i in 1:n
-        s = monomial_scalar(terms[i])::BigExactComplex
+        s = as_tier(BigExactComplex, unpack_scalar(scalars[i]))::BigExactComplex
         den_lcm = lcm(den_lcm, s.den)
     end
     gints = Vector{Complex{BigInt}}(undef, n)
     g = Complex{BigInt}(0, 0)
     @inbounds for i in 1:n
-        s = monomial_scalar(terms[i])::BigExactComplex
+        s = as_tier(BigExactComplex, unpack_scalar(scalars[i]))::BigExactComplex
         scale = div(den_lcm, s.den)
         ci = Complex{BigInt}(s.re * scale, s.im * scale)
         gints[i] = ci
@@ -72,18 +62,30 @@ function poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly}
         q, _ = gaussian_divrem(gints[i], g)
         prim_ints[i] = q
     end
-    # Leading term in degrevlex is last(terms).
+    # Leading term in degrevlex is term n.
     u = gaussian_canonical_unit(prim_ints[n])
-    out = Vector{Monomial{BigExactComplex}}(undef, n)
+    all_fit = true
+    big_scalars = Vector{BigExactComplex}(undef, n)
     @inbounds for i in 1:n
         pi = u * prim_ints[i]
         s = unsafe_gaussian(real(pi), imag(pi), one(BigInt))
-        out[i] = Monomial{BigExactComplex}(Unchecked(), s, terms[i])
+        big_scalars[i] = s
+        all_fit && (all_fit = fits_small(s))
     end
     cg = conj(u) * g
     content = normalized(real(cg), imag(cg), den_lcm)
-    return (content, downcast_poly(out))
+    if all_fit
+        small_scalars = Vector{ExactComplex}(undef, n)
+        @inbounds for i in 1:n
+            small_scalars[i] = as_tier(ExactComplex, big_scalars[i])
+        end
+        return (content, Poly(p.vars, p.var_flags, small_scalars, p.offsets, p.var_ids, p.exps))
+    end
+    return (content, Poly(p.vars, p.var_flags, big_scalars, p.offsets, p.var_ids, p.exps))
 end
+
+poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly} =
+    poly_primitive_content_typed(p, p.scalars)
 
 function monomial_divide_factors(
         a::Monomial, b::Monomial,

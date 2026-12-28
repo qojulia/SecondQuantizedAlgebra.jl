@@ -8,8 +8,56 @@ function series_single_weight(atom::RawExpression)::WeightTable
     return WeightTable([Pair{RawExpression, Rational{Int}}(atom, 1 // 1)])
 end
 
-function series_eval_at_zero(c::Coeff, atom::RawExpression)::Coeff
-    return substitute_cnum(c, ScalarRules(atom => RAW_ZERO))
+function series_leading_order(
+        c::Coeff, atom::RawExpression, wt::WeightTable, hint::Rational{Int},
+    )::Union{Nothing, Rational{Int}}
+    iszero(c) && return nothing
+    t = coeff_tail(c)
+    if t isa Native
+        return 0 // 1
+    elseif t isa Poly && !series_poly_has_nested_var(t, atom)
+        lo, _ = csr_weighted_bounds(t, wt)
+        return lo
+    elseif t isa RatFunc
+        if !series_poly_has_nested_var(t.num, atom) &&
+                !any(p -> series_poly_has_nested_var(p.first, atom), t.den)
+            lo_n, _ = csr_weighted_bounds(t.num, wt)
+            lo_d = 0 // 1
+            for (f, e) in t.den
+                lf, _ = csr_weighted_bounds(f, wt)
+                lo_d += e * lf
+            end
+            return lo_n - lo_d
+        end
+    end
+    probe = max(0 // 1, hint)
+    for _ in 1:6
+        s = series_inner(c, atom, wt, probe)
+        if !iszero(s)
+            lo, _ = order_bounds(s, wt)
+            return lo
+        end
+        probe = probe <= 0 ? 2 // 1 : probe * 2
+    end
+    return nothing
+end
+
+function series_mul_shifted(
+        a::Coeff, a_min::Rational{Int},
+        b::Coeff, b_min::Rational{Int},
+        atom::RawExpression, wt::WeightTable, max_order::Rational{Int},
+    )::Coeff
+    (iszero(a) || iszero(b)) && return CNUM_ZERO
+    total_min = a_min + b_min
+    total_min > max_order && return CNUM_ZERO
+    if a_min >= 0 && b_min >= 0
+        return mul_truncated_parsed(a, b, wt, max_order)
+    end
+    a_sh = iszero(a_min) ? a : a * factor_cnum(atom, -a_min)
+    b_sh = iszero(b_min) ? b : b * factor_cnum(atom, -b_min)
+    prod_sh = mul_truncated_parsed(a_sh, b_sh, wt, max_order - total_min)
+    iszero(prod_sh) && return CNUM_ZERO
+    return iszero(total_min) ? prod_sh : prod_sh * factor_cnum(atom, total_min)
 end
 
 function series_extract_leading(
@@ -19,7 +67,7 @@ function series_extract_leading(
     # and every term in `rest` has strictly positive `atom`-exponent.
     p0 = csr_extremal_exponent(p, atom, false)
     shifted = iszero(p0) ? poly_coeff(p) : poly_coeff(p) * factor_cnum(atom, -p0)
-    lead = truncate_exponent(shifted, atom; min = 0 // 1, max = 0 // 1)
+    lead = truncate_order(shifted, atom; min = 0 // 1, max = 0 // 1)
     rest = shifted - lead
     return (p0, lead, rest)
 end
@@ -41,7 +89,7 @@ function series_binomial_one_plus_u(
     max_order < 0 && return CNUM_ZERO
     iszero(u) && return CNUM_ONE
     iszero(r) && return CNUM_ONE
-    u_min, _ = weighted_order_bounds(u, wt)
+    u_min, _ = order_bounds(u, wt)
     u_min > 0 || throw(
         ArgumentError("series expansion of `(1 + u)^r` requires strictly positive order in `u`"),
     )
@@ -66,7 +114,7 @@ function series_exp_u(
     )::Coeff
     max_order < 0 && return CNUM_ZERO
     iszero(u) && return CNUM_ONE
-    u_min, _ = weighted_order_bounds(u, wt)
+    u_min, _ = order_bounds(u, wt)
     u_min > 0 || throw(ArgumentError("series expansion of `exp(u)` requires positive order in `u`"))
     max_k = Int(floor(Int, max_order / u_min))
     acc = CNUM_ONE
@@ -86,7 +134,7 @@ function series_cos_sin_u(
     )::Tuple{Coeff, Coeff}
     max_order < 0 && return (CNUM_ZERO, CNUM_ZERO)
     iszero(u) && return (CNUM_ONE, CNUM_ZERO)
-    u_min, _ = weighted_order_bounds(u, wt)
+    u_min, _ = order_bounds(u, wt)
     u_min > 0 || throw(ArgumentError("series expansion of trig/hyperbolic call requires positive order in `u`"))
     max_k = Int(floor(Int, max_order / u_min))
     c_acc = CNUM_ONE
@@ -114,7 +162,7 @@ function series_log_one_plus_u(
     )::Coeff
     max_order <= 0 && return CNUM_ZERO
     iszero(u) && return CNUM_ZERO
-    u_min, _ = weighted_order_bounds(u, wt)
+    u_min, _ = order_bounds(u, wt)
     u_min > 0 || throw(ArgumentError("series expansion of `log(1 + u)` requires positive order in `u`"))
     max_k = Int(floor(Int, max_order / u_min))
     acc = CNUM_ZERO
@@ -128,47 +176,60 @@ function series_log_one_plus_u(
     return acc
 end
 
+function series_unary_base_arg(a0::Coeff)
+    if cnum_is_real(a0)
+        if !is_native(a0)
+            return real(to_num(a0))
+        end
+        s = native_scalar(a0)
+        real(s) > 0 && return real(to_num(a0))
+    end
+    return to_num(a0)
+end
+
 function series_unary_call(
         @nospecialize(op), arg::Coeff, atom::RawExpression, wt::WeightTable, max_order::Rational{Int},
     )::Coeff
-    max_order < 0 && return CNUM_ZERO
-    arg_s = series_inner(arg, atom, wt, max_order)
+    probe_order = max(0 // 1, max_order)
+    arg_s = series_inner(arg, atom, wt, probe_order)
     a0 = truncate_order_parsed(arg_s, wt, 0 // 1, 0 // 1)
     delta = arg_s - a0
     if !iszero(delta)
-        dmin, _ = weighted_order_bounds(delta, wt)
+        dmin, _ = order_bounds(delta, wt)
         dmin > 0 || throw(
             ArgumentError("cannot expand `$op($arg)` around `$atom = 0`: argument has negative order $dmin"),
         )
     end
-    if op === expim
-        base_phase = iszero(a0) ? CNUM_ONE : expim(a0)
-        return base_phase * series_exp_u(CNUM_IM * delta, wt, max_order)
-    elseif op === cis
+    if op === log && iszero(a0)
+        throw(ArgumentError("cannot expand `log($arg)` around `$atom = 0`: logarithmic singularity"))
+    end
+    max_order < 0 && return CNUM_ZERO
+    if op === expim || op === cis
         base_phase = iszero(a0) ? CNUM_ONE : expim(a0)
         return base_phase * series_exp_u(CNUM_IM * delta, wt, max_order)
     elseif op === exp
-        base_val = iszero(a0) ? CNUM_ONE : to_cnum(exp(to_num(a0)))
+        base_val = iszero(a0) ? CNUM_ONE : to_cnum(exp(series_unary_base_arg(a0)))
         return base_val * series_exp_u(delta, wt, max_order)
     elseif op === cos || op === sin
         cd, sd = series_cos_sin_u(delta, wt, max_order, false)
         if iszero(a0)
             return op === cos ? cd : sd
         end
-        ca = to_cnum(cos(to_num(a0)))
-        sa = to_cnum(sin(to_num(a0)))
+        a0_arg = cnum_is_real(a0) ? real(to_num(a0)) : to_num(a0)
+        ca = to_cnum(cos(a0_arg))
+        sa = to_cnum(sin(a0_arg))
         return op === cos ? (ca * cd - sa * sd) : (sa * cd + ca * sd)
     elseif op === cosh || op === sinh
         cd, sd = series_cos_sin_u(delta, wt, max_order, true)
         if iszero(a0)
             return op === cosh ? cd : sd
         end
-        ca = to_cnum(cosh(to_num(a0)))
-        sa = to_cnum(sinh(to_num(a0)))
+        a0_arg = cnum_is_real(a0) ? real(to_num(a0)) : to_num(a0)
+        ca = to_cnum(cosh(a0_arg))
+        sa = to_cnum(sinh(a0_arg))
         return op === cosh ? (ca * cd + sa * sd) : (sa * cd + ca * sd)
     elseif op === log
-        iszero(a0) && throw(ArgumentError("cannot expand `log($arg)` around `$atom = 0`: logarithmic singularity"))
-        base_log = isone(a0) ? CNUM_ZERO : to_cnum(log(to_num(a0)))
+        base_log = isone(a0) ? CNUM_ZERO : to_cnum(log(series_unary_base_arg(a0)))
         u = delta / a0
         return base_log + series_log_one_plus_u(u, wt, max_order)
     end
@@ -184,36 +245,21 @@ function series_pow_coeff(
     )::Coeff
     iszero(r) && return max_order >= 0 ? CNUM_ONE : CNUM_ZERO
     iszero(base) && return r > 0 ? CNUM_ZERO : throw(DivideError())
-    if isone(denominator(r))
-        n = Int(numerator(r))
-        if n >= 0
-            # Find minimum order of base to compute needed precision.
-            b0 = series_inner(base, atom, wt, max_order)
-            iszero(b0) && return CNUM_ZERO
-            bmin, _ = weighted_order_bounds(b0, wt)
-            need = max_order - (n - 1) * bmin
-            bs = need > max_order ? series_inner(base, atom, wt, need) : b0
-            return series_int_pow(bs, n, wt, max_order)
-        end
+    bmin = series_leading_order(base, atom, wt, max_order)
+    if bmin === nothing
+        return r > 0 ? CNUM_ZERO : throw(DivideError())
     end
-    # General rational or negative integer power: factor out leading `atom^p0 * c0`.
-    # First obtain the leading term of `base`.
-    probe_order = max(0 // 1, max_order)
-    bs_probe = series_inner(base, atom, wt, probe_order)
-    if iszero(bs_probe)
-        # Base starts at order > probe_order; try a higher probe if base is polynomial/ratfunc.
-        t = coeff_tail(base)
-        if t isa Poly || t isa RatFunc
-            bmin, _ = weighted_order_bounds(base, wt)
-            bs_probe = series_inner(base, atom, wt, bmin)
-        else
-            return CNUM_ZERO
-        end
-    end
-    bmin, _ = weighted_order_bounds(bs_probe, wt)
     shift = r * bmin
     budget = max_order - shift
     budget < 0 && return CNUM_ZERO
+    if isone(denominator(r))
+        n = Int(numerator(r))
+        if n >= 0
+            bs = series_inner(base, atom, wt, bmin + budget)
+            return series_int_pow(bs, n, bmin, atom, wt, max_order)
+        end
+    end
+    # General rational or negative integer power: factor out leading `atom^bmin * c0`.
     bs = series_inner(base, atom, wt, bmin + budget)
     shifted = iszero(bmin) ? bs : bs * factor_cnum(atom, -bmin)
     c0 = truncate_order_parsed(shifted, wt, 0 // 1, 0 // 1)
@@ -223,14 +269,24 @@ function series_pow_coeff(
     c0_pow = isone(denominator(r)) ? pow_cnum_integer(c0, Int(numerator(r))) : c0^r
     var_pow = iszero(shift) ? CNUM_ONE : factor_cnum(atom, shift)
     series_part = series_binomial_one_plus_u(u_trunc, r, wt, budget)
-    return truncate_order_parsed(c0_pow * var_pow * series_part, wt, nothing, max_order)
+    return c0_pow * var_pow * series_part
 end
 
 function series_int_pow(
-        base::Coeff, n::Int, wt::WeightTable, max_order::Rational{Int},
+        base::Coeff, n::Int, bmin::Rational{Int}, atom::RawExpression, wt::WeightTable,
+        max_order::Rational{Int},
     )::Coeff
     n == 0 && return max_order >= 0 ? CNUM_ONE : CNUM_ZERO
     n == 1 && return truncate_order_parsed(base, wt, nothing, max_order)
+    if bmin < 0
+        shift = n * bmin
+        budget = max_order - shift
+        budget < 0 && return CNUM_ZERO
+        shifted = base * factor_cnum(atom, -bmin)
+        pow_sh = series_int_pow(shifted, n, 0 // 1, atom, wt, budget)
+        iszero(pow_sh) && return CNUM_ZERO
+        return pow_sh * factor_cnum(atom, shift)
+    end
     res = CNUM_ONE
     cur = base
     k = n
@@ -246,6 +302,10 @@ function series_int_pow(
     return res
 end
 
+function series_atom_base_coeff(v::RawExpression)::Coeff
+    return raw_coeff(v, SymbolicUtils.symtype(v) <: Real)
+end
+
 function series_atom(
         v::RawExpression, e::Rational{Int}, atom::RawExpression, wt::WeightTable, max_order::Rational{Int},
     )::Coeff
@@ -255,12 +315,11 @@ function series_atom(
         op = SymbolicUtils.operation(v)
         args = SymbolicUtils.arguments(v)
         if length(args) == 1
+            isone(e) || return series_pow_coeff(series_atom_base_coeff(v), e, atom, wt, max_order)
             if op === conj
-                inner = series_inner(to_cnum(only(args)), atom, wt, max_order)
-                return series_pow_coeff(conj(inner), e, atom, wt, max_order)
+                return conj(series_inner(to_cnum(only(args)), atom, wt, max_order))
             end
-            inner = series_unary_call(op, to_cnum(only(args)), atom, wt, max_order)
-            return isone(e) ? inner : series_pow_coeff(inner, e, atom, wt, max_order)
+            return series_unary_call(op, to_cnum(only(args)), atom, wt, max_order)
         end
     end
     throw(ArgumentError("cannot expand atom `$v` in `series` with respect to `$atom`"))
@@ -274,7 +333,6 @@ function series_poly_with_nested(
     acc = CNUM_ZERO
     for m in terms
         term = scalar_coeff(monomial_scalar(m))
-        # First accumulate direct `atom` exponent to know the shifted budget for nested atoms.
         direct_e = 0 // 1
         other = CNUM_ONE
         nested_idx = Int[]
@@ -289,17 +347,46 @@ function series_poly_with_nested(
                 other = other * factor_cnum(s, e)
             end
         end
-        budget = max_order - direct_e
-        budget < 0 && continue
+        if isempty(nested_idx)
+            direct_e > max_order && continue
+            var_fac = iszero(direct_e) ? CNUM_ONE : factor_cnum(atom, direct_e)
+            acc = acc + term * other * var_fac
+            continue
+        end
+        nf = length(nested_idx)
+        mins = Vector{Rational{Int}}(undef, nf)
+        zero_term = false
+        for j in 1:nf
+            idx = nested_idx[j]
+            base_min = series_leading_order(series_atom_base_coeff(m.syms[idx]), atom, wt, max_order)
+            if base_min === nothing
+                m.exps[idx] > 0 || throw(DivideError())
+                zero_term = true
+                break
+            end
+            mins[j] = m.exps[idx] * base_min
+        end
+        zero_term && continue
+        nested_min_sum = sum(mins)
+        total_min = direct_e + nested_min_sum
+        total_min > max_order && continue
+        nested_budget = max_order - direct_e
         nested_prod = CNUM_ONE
-        for idx in nested_idx
-            fac = series_atom(m.syms[idx], m.exps[idx], atom, wt, budget)
-            nested_prod = mul_truncated_parsed(nested_prod, fac, wt, budget)
+        prod_min = 0 // 1
+        for j in 1:nf
+            idx = nested_idx[j]
+            rem_min = nested_min_sum - mins[j]
+            fac_budget = nested_budget - rem_min
+            fac = series_atom(m.syms[idx], m.exps[idx], atom, wt, fac_budget)
+            nested_prod = series_mul_shifted(
+                nested_prod, prod_min, fac, mins[j], atom, wt, nested_budget - (nested_min_sum - prod_min - mins[j]),
+            )
+            prod_min += mins[j]
             iszero(nested_prod) && break
         end
         iszero(nested_prod) && continue
         var_fac = iszero(direct_e) ? CNUM_ONE : factor_cnum(atom, direct_e)
-        acc = acc + truncate_order_parsed(term * other * var_fac * nested_prod, wt, nothing, max_order)
+        acc = acc + term * other * var_fac * nested_prod
     end
     return acc
 end
@@ -317,9 +404,8 @@ function series_ratfunc(
         end
         if series_poly_has_nested_var(f, atom)
             # Fall back to general power expansion on expanded factor.
-            f_probe = series_poly_with_nested(f, atom, wt, max(0 // 1, max_order))
-            iszero(f_probe) && throw(ArgumentError("zero denominator factor in `series`"))
-            p0, _ = weighted_order_bounds(f_probe, wt)
+            p0 = series_leading_order(poly_coeff(f), atom, wt, max_order)
+            p0 === nothing && throw(ArgumentError("zero denominator factor in `series`"))
             den_shift += e * p0
             den_expanded[idx] = (poly_coeff(f), e, p0, CNUM_ZERO)
         else
@@ -332,7 +418,7 @@ function series_ratfunc(
     num_budget = max_order + den_shift
     num_series = series_poly(r.num, atom, wt, num_budget)
     iszero(num_series) && return CNUM_ZERO
-    num_min, _ = weighted_order_bounds(num_series, wt)
+    num_min, _ = order_bounds(num_series, wt)
     inv_den_budget = max_order - (num_min - den_shift)
     inv_den_budget < 0 && return CNUM_ZERO
 
@@ -401,36 +487,36 @@ function series_raw(
         mins = Vector{Rational{Int}}(undef, n)
         for i in 1:n
             ci = to_cnum(args[i])
-            f_probe = series_inner(ci, atom, wt, max(0 // 1, max_order))
-            if iszero(f_probe)
-                return CNUM_ZERO
-            end
-            mins[i], _ = weighted_order_bounds(f_probe, wt)
+            mi = series_leading_order(ci, atom, wt, max_order)
+            mi === nothing && return CNUM_ZERO
+            mins[i] = mi
             facs[i] = ci
         end
         total_min = sum(mins)
         total_min > max_order && return CNUM_ZERO
         acc = CNUM_ONE
+        acc_min = 0 // 1
         for i in 1:n
             budget = max_order - (total_min - mins[i])
             fi = series_inner(facs[i], atom, wt, budget)
-            acc = mul_truncated_parsed(acc, fi, wt, max_order)
+            rem_min = total_min - acc_min - mins[i]
+            acc = series_mul_shifted(acc, acc_min, fi, mins[i], atom, wt, max_order - rem_min)
+            acc_min += mins[i]
             iszero(acc) && return CNUM_ZERO
         end
         return acc
     elseif op === (/) && length(args) == 2
         num_c = to_cnum(args[1])
         den_c = to_cnum(args[2])
-        inv_den = series_pow_coeff(den_c, -1 // 1, atom, wt, max(0 // 1, max_order))
-        # Re-evaluate numerator & inverse denominator with mutual min-order shifts.
-        n_probe = series_inner(num_c, atom, wt, max(0 // 1, max_order))
-        iszero(n_probe) && return CNUM_ZERO
-        n_min, _ = weighted_order_bounds(n_probe, wt)
-        d_min, _ = weighted_order_bounds(inv_den, wt)
+        n_min = series_leading_order(num_c, atom, wt, max_order)
+        n_min === nothing && return CNUM_ZERO
+        d_min_den = series_leading_order(den_c, atom, wt, max_order)
+        d_min_den === nothing && throw(DivideError())
+        d_min = -d_min_den
         n_min + d_min > max_order && return CNUM_ZERO
-        n_ser = series_inner(num_c, atom, wt, max_order - d_min)
-        d_ser = series_pow_coeff(den_c, -1 // 1, atom, wt, max_order - n_min)
-        return mul_truncated_parsed(n_ser, d_ser, wt, max_order)
+        n_series = series_inner(num_c, atom, wt, max_order - d_min)
+        d_series = series_pow_coeff(den_c, -1 // 1, atom, wt, max_order - n_min)
+        return series_mul_shifted(n_series, n_min, d_series, d_min, atom, wt, max_order)
     elseif op === (^) && length(args) == 2
         base_c = to_cnum(args[1])
         if is_const_int(args[2])
@@ -473,8 +559,19 @@ end
 Expand `c` as an exact formal Taylor, Laurent, or Puiseux series in `var` around `var = 0`
 up to `var^order` (retaining exponents `<= order`, and `>= min_order` when supplied).
 
-Handles polynomials, `RatFunc` denominators `(D_0 + δD)^(-k)`, fractional powers
-`(c_0 + δ)^r`, and analytic calls (`expim`, `exp`, `cos`, `sin`, `cosh`, `sinh`, `log`).
+Handles polynomials, rational functions `(D_0 + δD)^(-k)`, fractional powers `(c_0 + δ)^r`,
+and analytic calls (`expim`, `exp`, `cos`, `sin`, `cosh`, `sinh`, `log`).
+
+# Examples
+
+```jldoctest
+julia> @variables g Δ;
+
+julia> series(Coeff(1) / Coeff(Δ - g), g, 2) == Coeff(1 / Δ + g / Δ^2 + g^2 / Δ^3)
+true
+```
+
+See also [`order_bounds`](@ref), [`truncate_order`](@ref), [`mul_truncated`](@ref).
 """
 function series(
         c::Coeff,

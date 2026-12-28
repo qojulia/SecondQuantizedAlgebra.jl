@@ -1,11 +1,11 @@
 using ExactCoefficients
-using ExactCoefficients: Coeff, ExactComplex, coeff, max_exponent, min_exponent,
-    poly_terms, scalar_value, sector, to_cnum, truncate_exponent, variables
+using ExactCoefficients: Coeff, ExactComplex, coeff, evaluate, order_bounds,
+    poly_terms, sector, to_cnum, truncate_order, variables
 using SymbolicUtils: substitute
 using Symbolics: @variables
 using Test
 
-@testset "Perturbation API, Exact Radicals, Ordering & AD-Safe scalar_value" begin
+@testset "Perturbation API, Exact Radicals, Ordering & AD-Safe evaluate" begin
     @testset "Exact sqrt and rational powers on Coeff" begin
         @variables N
         c2 = Coeff(2)
@@ -17,19 +17,19 @@ using Test
         @test isequal(sqrt(Coeff(-4)), Coeff(2im))
     end
 
-    @testset "AD-safe scalar_value" begin
+    @testset "AD-safe evaluate" begin
         @variables N g
-        @test scalar_value(Float64, ExactComplex(3 // 4, 0 // 1)) === 0.75
-        @test scalar_value(ComplexF64, ExactComplex(1 // 2, -3 // 4)) === 0.5 - 0.75im
-        @test scalar_value(BigFloat, sqrt(Coeff(2))) ≈ sqrt(BigFloat(2))
-        @test scalar_value(BigFloat, sqrt(Coeff(2))) isa BigFloat
-        @test scalar_value(Complex{BigFloat}, im * sqrt(Coeff(6)) / 2) ≈
+        @test evaluate(Float64, ExactComplex(3 // 4, 0 // 1)) === 0.75
+        @test evaluate(ComplexF64, ExactComplex(1 // 2, -3 // 4)) === 0.5 - 0.75im
+        @test evaluate(BigFloat, sqrt(Coeff(2))) ≈ sqrt(BigFloat(2))
+        @test evaluate(BigFloat, sqrt(Coeff(2))) isa BigFloat
+        @test evaluate(Complex{BigFloat}, im * sqrt(Coeff(6)) / 2) ≈
             im * sqrt(BigFloat(6)) / 2
-        @test_throws InexactError scalar_value(Float64, Coeff(1 + im))
+        @test_throws InexactError evaluate(Float64, Coeff(1 + im))
 
         expr = (Coeff(N) + 2) * Coeff(g)^2 / sqrt(Coeff(2))
         env = Dict(N => BigFloat(3), g => BigFloat(0.5))
-        val = scalar_value(BigFloat, expr, env)
+        val = evaluate(BigFloat, expr, env)
         @test val isa BigFloat
         @test val ≈ (BigFloat(5) * BigFloat(0.25)) / sqrt(BigFloat(2))
     end
@@ -42,7 +42,7 @@ using Test
         @test sorted == sort(reverse(vals))
     end
 
-    @testset "variables, poly_terms, exponents, truncate_exponent, sector, coeff" begin
+    @testset "variables, poly_terms, order_bounds, truncate_order, sector, coeff" begin
         @variables N g γ d ε
         p = (Coeff(N)^2 - 1) * Coeff(g)^2 + Coeff(N) * Coeff(g) * Coeff(γ) +
             Coeff(N)^(-1) * Coeff(γ)^2
@@ -52,11 +52,10 @@ using Test
         @test isequal(sum(poly_terms(p)), p)
 
         # Large-N power counting and truncation
-        @test max_exponent(p, N) == 2 // 1
-        @test min_exponent(p, N) == -1 // 1
-        @test isequal(truncate_exponent(p, N; min = 1), Coeff(N)^2 * Coeff(g)^2 + Coeff(N) * Coeff(g) * Coeff(γ))
-        @test isequal(truncate_exponent(p, N; min = 2), Coeff(N)^2 * Coeff(g)^2)
-        @test isequal(truncate_exponent(p, g; max = 1), Coeff(N) * Coeff(g) * Coeff(γ) + Coeff(N)^(-1) * Coeff(γ)^2)
+        @test order_bounds(p, N) == (-1 // 1, 2 // 1)
+        @test isequal(truncate_order(p, N; min = 1), Coeff(N)^2 * Coeff(g)^2 + Coeff(N) * Coeff(g) * Coeff(γ))
+        @test isequal(truncate_order(p, N; min = 2), Coeff(N)^2 * Coeff(g)^2)
+        @test isequal(truncate_order(p, g; max = 1), Coeff(N) * Coeff(g) * Coeff(γ) + Coeff(N)^(-1) * Coeff(γ)^2)
 
         # Sector & coeff extraction (with and without explicit coupling var set)
         @test isequal(sector(p, g^2), (Coeff(N)^2 - 1) * Coeff(g)^2)
@@ -129,15 +128,15 @@ using Test
             end
         end
 
-        # 4. AD-safe & exact scalar_value (huge rationals, compound Poly atoms, Raw, Symbol keys)
+        # 4. AD-safe & exact evaluate (huge rationals, compound Poly atoms, Raw, Symbol keys)
         huge_one = Coeff((big(3)^400 + 1) // big(3)^400)
-        @test scalar_value(Float64, huge_one) === 1.0
-        @test scalar_value(Float64, Coeff(big(3)^400 // (2 * big(3)^400))) === 0.5
-        @test scalar_value(ComplexF64, expim(θ) + to_cnum(cos(θ)), Dict(θ => 0.5)) ≈
+        @test evaluate(Float64, huge_one) === 1.0
+        @test evaluate(Float64, Coeff(big(3)^400 // (2 * big(3)^400))) === 0.5
+        @test evaluate(ComplexF64, expim(θ) + to_cnum(cos(θ)), Dict(θ => 0.5)) ≈
             cis(0.5) + cos(0.5)
-        @test scalar_value(ComplexF64, to_cnum(conj(z)) + 1, Dict(z => 1.0 + 2.0im)) ≈ 2.0 - 2.0im
-        @test scalar_value(BigFloat, to_cnum(exp(g) / (g + 1)), Dict(g => BigFloat(2))) ≈
+        @test evaluate(ComplexF64, to_cnum(conj(z)) + 1, Dict(z => 1.0 + 2.0im)) ≈ 2.0 - 2.0im
+        @test evaluate(BigFloat, to_cnum(exp(g) / (g + 1)), Dict(g => BigFloat(2))) ≈
             exp(BigFloat(2)) / BigFloat(3)
-        @test scalar_value(Float64, Coeff(g)^2 + Coeff(Δ), Dict(:g => 3.0, :Δ => 1.5)) === 10.5
+        @test evaluate(Float64, Coeff(g)^2 + Coeff(Δ), Dict(:g => 3.0, :Δ => 1.5)) === 10.5
     end
 end

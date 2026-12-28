@@ -32,27 +32,18 @@ include("harmonics.jl")
 include("evaluator.jl")
 include("precompile.jl")
 
-export expim
+export Coeff, GaussianRational, expim, series, harmonics, secular, partial_fractions
 
-@public GaussianRational, ExactComplex, BigExactComplex,
-    Coeff, CNum, PhaseTerm, FrequencyTerm, ParamRelation, AlgebraicRelation,
+@public PhaseTerm, FrequencyTerm, AlgebraicRelation,
     CompiledRules, CoeffAccumulator, ExactLU, ExactHermitianLDLT, CoeffProgram,
-    to_num, to_cnum, to_symbolic, scalar_value,
-    real_part, imag_part, expim_pi,
-    exponential_form, trigonometric_form, phase_terms, frequency_terms,
-    harmonics, harmonic, secular,
-    compile_rules, reduce_relations, complete_relations, is_usable_relation,
-    with_conjugate_rules,
+    to_num, to_symbolic, real_part, imag_part,
+    is_exact, depends_on,
     accumulate!, build,
-    is_polynomial, is_ratfunc, is_exact, has_float, has_symbolic_complex,
-    try_int, try_rational_sqrt,
-    depends_on, is_negative_real,
-    denominator_factors, partial_fractions,
+    expim_pi, exponential_form, trigonometric_form, phase_terms, frequency_terms, harmonic,
+    denominator_factors,
+    compile_rules, complete_relations, reduce_relations,
     exact_lu, exact_solve, rref, charpoly, hermitian_ldlt,
-    monomials, monomial_content, unit_scalar_content, monomial_magnitude,
-    variables, poly_terms, max_exponent, min_exponent, truncate_exponent,
-    weighted_order_bounds, truncate_order, mul_truncated, series,
-    sector, coeff,
-    compile_eval, eval_scratch, eval_program!, eval_program, eval_scalar
+    variables, poly_terms, order_bounds, truncate_order, mul_truncated, sector, coeff,
+    evaluate, evaluate!, evaluate_scalar, compile_eval, eval_scratch
 
 end

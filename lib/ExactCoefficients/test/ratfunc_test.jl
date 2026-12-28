@@ -1,8 +1,8 @@
 using ExactCoefficients: ExactCoefficients, Coeff, ParamRelation, CoeffAccumulator,
     accumulate!, build, compile_rules, denominator_factors, expim, exponential_form,
-    has_float, is_exact, is_polynomial, is_ratfunc, max_exponent, min_exponent,
-    partial_fractions, phase_terms, reduce_relations, scalar_value, sector, coeff,
-    to_cnum, to_num, to_symbolic, trigonometric_form, truncate_exponent, variables
+    has_float, is_exact, is_polynomial, is_ratfunc, order_bounds,
+    partial_fractions, phase_terms, reduce_relations, evaluate, sector, coeff,
+    to_cnum, to_num, to_symbolic, trigonometric_form, truncate_order, variables
 using Latexify: latexify
 using SymbolicUtils: SymbolicUtils, simplify, substitute
 using Symbolics: Symbolics, Num, @variables
@@ -185,12 +185,11 @@ using Test
         # Perturbation API on RatFunc (when expansion var is absent from den).
         pert = (cλ + 3 * cλ^2 + 5 * cλ^3) / (cΔ1 - cω) + cλ^2 / (cΔ2 - cω)
         @test is_ratfunc(pert)
-        @test max_exponent(pert, λ) == 3 // 1
-        @test min_exponent(pert, λ) == 1 // 1
+        @test order_bounds(pert, λ) == (1 // 1, 3 // 1)
         @test isequal(coeff(pert, λ^2), 3 / (cΔ1 - cω) + inv(cΔ2 - cω))
         @test isequal(sector(pert, λ^2), cλ^2 * (3 / (cΔ1 - cω) + inv(cΔ2 - cω)))
-        @test isequal(truncate_exponent(pert, λ; max = 2), cλ / (cΔ1 - cω) + cλ^2 * (3 / (cΔ1 - cω) + inv(cΔ2 - cω)))
-        @test_throws ArgumentError max_exponent(inv(cλ + cΔ), λ)
+        @test isequal(truncate_order(pert, λ; max = 2), cλ / (cΔ1 - cω) + cλ^2 * (3 / (cΔ1 - cω) + inv(cΔ2 - cω)))
+        @test_throws ArgumentError order_bounds(inv(cλ + cΔ), λ)
         @test_throws ArgumentError coeff(inv(cλ + cΔ), λ)
 
         # variables & get_variables on RatFunc.
@@ -198,11 +197,11 @@ using Test
         @test length(vs) == 3
         @test length(Symbolics.get_variables(r)) == 3
 
-        # scalar_value on RatFunc (Float64, ComplexF64, BigFloat).
+        # evaluate on RatFunc (Float64, ComplexF64, BigFloat).
         env = Dict(g => 3.0, Δ => 5.0, ω => 2.0)
-        @test scalar_value(Float64, r, env) ≈ 3.0
-        @test scalar_value(ComplexF64, inv(cΔ + im * cγ / 2), Dict(Δ => 1.0, γ => 2.0)) ≈ 1 / (1.0 + 1.0im)
-        bf = scalar_value(BigFloat, inv(cΔ + cω), Dict(Δ => big(1.0), ω => big(2.0)))
+        @test evaluate(Float64, r, env) ≈ 3.0
+        @test evaluate(ComplexF64, inv(cΔ + im * cγ / 2), Dict(Δ => 1.0, γ => 2.0)) ≈ 1 / (1.0 + 1.0im)
+        bf = evaluate(BigFloat, inv(cΔ + cω), Dict(Δ => big(1.0), ω => big(2.0)))
         @test bf isa BigFloat && abs(bf - inv(big(3.0))) < big(1.0e-70)
 
         # Deterministic strict weak ordering isless on RatFunc.

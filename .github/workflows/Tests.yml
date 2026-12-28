@@ -129,7 +129,7 @@ jobs:
         if: ${{ !matrix.is_root }}
         run: |
           start=$(date +%s)
-          julia --project=${{ matrix.project }} ${{ matrix.script }}
+          julia --code-coverage=user --project=${{ matrix.project }} ${{ matrix.script }}
           elapsed=$(( $(date +%s) - start ))
           {
             echo "### Test Suite: \`${{ matrix.package }}\`"
@@ -138,3 +138,14 @@ jobs:
             echo "| --- | --- | ---: |"
             echo "| \`${{ matrix.package }}\` | ${{ matrix.version }} | ${elapsed}s |"
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: julia-actions/julia-processcoverage@v1
+        if: ${{ !matrix.is_root && matrix.version == '1' }}
+        with:
+          directories: lib/ExactCoefficients/src,lib/ExactCoefficients/ext
+      - uses: codecov/codecov-action@v7
+        if: ${{ !matrix.is_root && matrix.version == '1' }}
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          name: codecov-exact-coefficients
+          fail_ci_if_error: false

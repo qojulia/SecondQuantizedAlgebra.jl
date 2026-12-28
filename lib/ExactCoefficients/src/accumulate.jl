@@ -3,9 +3,26 @@
 """
     CoeffAccumulator
 
-Mutable accumulator for summing many [`Coeff`](@ref) values in linear time (avoiding the
-quadratic cost of chained `+`). Add terms with [`accumulate!`](@ref) and finalize with
+Mutable accumulator for summing many [`Coeff`](@ref) values in linear time, avoiding the
+quadratic cost of chained `+`. Add terms with [`accumulate!`](@ref) and finalize with
 [`build`](@ref).
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: CoeffAccumulator, accumulate!, build
+
+julia> @variables g;
+
+julia> acc = CoeffAccumulator();
+
+julia> for k in 1:4; accumulate!(acc, Coeff(k * g)); end
+
+julia> build(acc) == Coeff(10g)
+true
+```
+
+See also [`accumulate!`](@ref), [`build`](@ref).
 """
 mutable struct CoeffAccumulator
     native_sum::Coeff
@@ -104,6 +121,8 @@ end
     accumulate!(acc::CoeffAccumulator, c::Coeff, scale::Coeff) -> CoeffAccumulator
 
 Add `c` (or `c * scale`) into `acc` in place.
+
+See also [`CoeffAccumulator`](@ref), [`build`](@ref).
 """
 function accumulate!(acc::CoeffAccumulator, c::Coeff)
     iszero(c) && return acc
@@ -147,6 +166,8 @@ end
     build(acc::CoeffAccumulator) -> Coeff
 
 Finalize `acc` into a canonical [`Coeff`](@ref). `acc` should not be mutated after `build`.
+
+See also [`CoeffAccumulator`](@ref), [`accumulate!`](@ref).
 """
 function build(acc::CoeffAccumulator)::Coeff
     has_poly = acc.is_big ? !isempty(acc.big_terms) : !isempty(acc.small_terms)

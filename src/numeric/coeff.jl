@@ -184,30 +184,44 @@ function try_compile_program(c::Coeff, vars::Vector{Num})::Union{Nothing, CoeffP
     end
 end
 
-function eval_compiled_coeff(prog::CoeffProgram, vals::Tuple)
-    T = isempty(vals) ? ComplexF64 : promote_type(ComplexF64, map(typeof, vals)...)
-    return eval_scalar(T, prog, vals)
+struct CompiledCoeff
+    prog::CoeffProgram
+    scratches::Vector{Vector{ComplexF64}}
+end
+
+function CompiledCoeff(prog::CoeffProgram)
+    nt = max(1, Threads.maxthreadid())
+    scratches = [eval_scratch(ComplexF64, prog) for _ in 1:nt]
+    return CompiledCoeff(prog, scratches)
+end
+
+@inline compiled_coeff_scalar_type() = ComplexF64
+@inline compiled_coeff_scalar_type(::T) where {T} = promote_type(ComplexF64, T)
+@inline compiled_coeff_scalar_type(::T, rest...) where {T} =
+    promote_type(T, compiled_coeff_scalar_type(rest...))
+
+function (f::CompiledCoeff)(vals::Vararg{Any, N}) where {N}
+    T = compiled_coeff_scalar_type(vals...)
+    if T === ComplexF64
+        tid = Threads.threadid()
+        scratches = f.scratches
+        scratch = tid <= length(scratches) ? @inbounds(scratches[tid]) : eval_scratch(ComplexF64, f.prog)
+        return evaluate_scalar(scratch, f.prog, vals)
+    end
+    return evaluate_scalar(T, f.prog, vals)
 end
 
 function compile_coeff(c::Coeff, vars...)
     var_vec = Num[Num(v) for v in vars]
     prog = try_compile_program(c, var_vec)
-    if prog !== nothing
-        return let prog = prog
-            (vals...) -> eval_compiled_coeff(prog, vals)
-        end
-    end
+    prog !== nothing && return CompiledCoeff(prog)
     return compile_coeff(to_num(c), vars...)
 end
 
 function compile_coeff(c::Complex{Num}, vars...)
     var_vec = Num[Num(v) for v in vars]
     prog = try_compile_program(to_cnum(c), var_vec)
-    if prog !== nothing
-        return let prog = prog
-            (vals...) -> eval_compiled_coeff(prog, vals)
-        end
-    end
+    prog !== nothing && return CompiledCoeff(prog)
     f_re = build_function(real(c), vars...; expression = Val(false))
     f_im = build_function(imag(c), vars...; expression = Val(false))
     g_re = f_re isa Tuple ? first(f_re) : f_re
@@ -319,7 +333,7 @@ end
 
 @noinline not_const_error(x) = throw(ArgumentError("cannot reduce symbolic expression $x to a concrete number"))
 
-to_complex(c::Coeff) = is_native(c) ? scalar_value(ComplexF64, c) : to_complex(to_num(c))
+to_complex(c::Coeff) = is_native(c) ? evaluate(ComplexF64, c) : to_complex(to_num(c))
 function to_complex(x)
     x isa ComplexF64 && return x
     x isa Complex{Num} && return reduce_const(real(x)) + im * reduce_const(imag(x))

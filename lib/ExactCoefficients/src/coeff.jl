@@ -16,31 +16,6 @@ struct RawSymbolicCoeff
     end
 end
 
-"""
-    Coeff
-
-Exact symbolic-numeric coefficient.
-
-Operations such as [`expim`](@ref) and [`exponential_form`](@ref) return coefficients in
-this form. It holds exact Gaussian rationals, such as `1//2 + im`, polynomials in
-parameters and numeric radicals, and arbitrary symbolic expressions, supporting arithmetic
-with numbers, parameters, and other coefficients. [`to_num`](@ref) converts it to
-Symbolics.
-
-# Examples
-```jldoctest
-julia> using ExactCoefficients: exponential_form, Coeff
-
-julia> using Symbolics: @variables
-
-julia> @variables θ;
-
-julia> exponential_form(cos(θ)) isa Coeff
-true
-```
-
-See also [`to_num`](@ref), [`expim`](@ref).
-"""
 struct RatFunc
     num::Poly
     den::Vector{Pair{Poly, Int}}
@@ -50,6 +25,32 @@ struct NonPoly
     val::Union{RatFunc, RawSymbolicCoeff}
 end
 
+"""
+    Coeff
+    Coeff(x)
+
+Exact symbolic-numeric scalar coefficient.
+
+`Coeff(x)` converts numbers, [`GaussianRational`](@ref) values, `Symbolics.Num`,
+`Complex{Num}`, and `SymbolicUtils.BasicSymbolic` expressions into a canonical `Coeff`.
+It stores Gaussian rationals, sparse multivariate polynomials over symbolic parameters and
+prime-factorized numeric radicals, partially factored rational functions, exact unit phases
+from [`expim`](@ref), and general symbolic expressions.
+
+# Examples
+
+```jldoctest
+julia> @variables g Δ;
+
+julia> c = Coeff(g^2 / Δ) + sqrt(Coeff(2)) * sqrt(Coeff(3))
+sqrt(6) + (g^2) / Δ
+
+julia> c isa Coeff
+true
+```
+
+See also [`GaussianRational`](@ref), [`to_num`](@ref), [`to_symbolic`](@ref), [`expim`](@ref).
+"""
 struct Coeff
     slot::NativeSlot
     tail::Union{Native, Poly, NonPoly}
@@ -82,6 +83,12 @@ const ZERO_SLOT = NativeSlot(zero(ExactComplex))
 @inline coeff_tail(c::Coeff) = (t = c.tail; t isa NonPoly ? t.val : t)
 @inline is_native(c::Coeff) = c.tail isa Native
 @inline is_poly(c::Coeff) = c.tail isa Poly
+
+"""
+    is_ratfunc(c::Coeff) -> Bool
+
+Whether `c` is represented as a partially factored rational function (`RatFunc`).
+"""
 @inline is_ratfunc(c::Coeff)::Bool = (t = c.tail; t isa NonPoly && t.val isa RatFunc)
 @inline is_raw_coeff(c::Coeff)::Bool = (t = c.tail; t isa NonPoly && t.val isa RawSymbolicCoeff)
 
@@ -104,6 +111,12 @@ const ExactReal = Union{Integer, Rational}
 exact_coeff(x::Union{ExactReal, Complex{<:ExactReal}}) =
     isinf(x) ? native(ComplexF64(x)) : tiered(exact_value, real(x), imag(x))
 
+"""
+    to_cnum(x) -> Coeff
+
+Convert a number, [`GaussianRational`](@ref), `Symbolics.Num`, `Complex{Num}`, or
+`SymbolicUtils.BasicSymbolic` expression into a canonical [`Coeff`](@ref).
+"""
 to_cnum(x::Coeff) = x
 to_cnum(x::Num) = to_cnum(SymbolicUtils.unwrap(x))
 to_cnum(x::ExactScalar) = scalar_coeff(x)
@@ -115,7 +128,7 @@ to_cnum(x::Complex{<:ExactReal}) = exact_coeff(x)
 @inline to_cnum(::Irrational{:π}) = atom_coeff(PI_ATOM)
 function to_cnum(x::Real)
     z = ComplexF64(x)
-    return isequal(z, x) ? native(z) : symbolic_coeff(SymbolicUtils.unwrap(Num(x)), false)
+    return isequal(z, x) ? native(z) : symbolic_coeff(SymbolicUtils.unwrap(Num(x)), true)
 end
 function to_cnum(x::Complex)
     z = ComplexF64(x)
@@ -182,9 +195,12 @@ Base.convert(::Type{Coeff}, x::Coeff) = x
 Base.convert(::Type{Coeff}, x::Complex{Num}) = to_cnum(x)
 Base.convert(::Type{Coeff}, x::Number) = to_cnum(x)
 
+Coeff(x::Coeff) = x
 Coeff(x::Number) = to_cnum(x)
+Coeff(x::GaussianRational) = scalar_coeff(x)
+Coeff(x::SymbolicUtils.BasicSymbolic) = to_cnum(x)
 
-function Base.isequal(a::Coeff, b::Coeff)
+function Base.isequal(a::Coeff, b::Coeff)::Bool
     ta, tb = coeff_tail(a), coeff_tail(b)
     if ta isa Native
         tb isa Native && return isequal(native_scalar(a), native_scalar(b))
@@ -226,7 +242,12 @@ end
 Base.broadcastable(c::Coeff) = Ref(c)
 Base.copy(c::Coeff) = c
 
-Base.isone(c::Coeff) = isequal(c, CNUM_ONE)
+function Base.isone(c::Coeff)::Bool
+    t = c.tail
+    t isa Native && return isone(native_scalar(c))
+    t isa Poly && is_constant_poly(t) && return isone(poly_constant_scalar(t))
+    return false
+end
 Base.adjoint(c::Coeff) = conj(c)
 Base.transpose(c::Coeff) = c
 Base.zero(::Type{Coeff}) = CNUM_ZERO
@@ -248,14 +269,12 @@ function inverse_terms(::Type{E}, terms::Vector{Monomial{E}}) where {E}
     monomial = only(terms)
     return monomial_terms(E, inv(monomial_scalar(monomial)), monomial.syms, -monomial.exps)
 end
-@inline divided_terms(::Type{E}, terms::Vector{Monomial{E}}, z::CoeffScalar) where {E} =
-    poly_scale(terms, inv(as_tier(E, z)))
 
 function Base.inv(c::Coeff)
     tail = coeff_tail(c)
     tail isa Native && return native_div(EXACT_ONE, native_scalar(c))
     if tail isa Poly
-        poly_nterms(tail) == 1 && return tiered(inverse_terms, tail)
+        poly_nterms(tail) == 1 && return csr_inv_monomial(tail)
         rat = try_rationalize_radical(tail)
         rat !== nothing && return rat
         rf = ratfunc_div_poly(CNUM_ONE, tail)
@@ -272,8 +291,16 @@ function Base.:/(a::Coeff, b::Coeff)
     (is_native(a) && is_native(b)) && return native_div(native_scalar(a), native_scalar(b))
     ta, tb = coeff_tail(a), coeff_tail(b)
     if tb isa Native
-        ta isa Poly && return tiered(divided_terms, ta, native_scalar(b))
-        ta isa RatFunc && return ratfunc_scale_native(ta, native_div(EXACT_ONE, native_scalar(b)))
+        sb = native_scalar(b)
+        if ta isa Poly
+            sb isa ExactComplex && iszero(sb) && throw(DivideError())
+            inv_b = native_div(EXACT_ONE, sb)
+            return inv_b.tail isa Poly ? csr_poly_mul(ta, inv_b.tail) : poly_scale_native(ta, inv_b)
+        elseif ta isa RatFunc
+            iszero(sb) && throw(DivideError())
+            inv_b = native_div(EXACT_ONE, sb)
+            return inv_b.tail isa Poly ? ratfunc_mul_poly(ta, inv_b.tail) : ratfunc_scale_native(ta, inv_b)
+        end
     elseif tb isa Poly
         if poly_nterms(tb) == 1
             inverse = inv(b)
@@ -303,10 +330,54 @@ for op in (:+, :-, :*, :/)
     end
 end
 
+@inline function is_nonint_rational_expr(e::RawExpression)::Bool
+    SymbolicUtils.isconst(e) || return false
+    v = e.val
+    v isa Rational{Int} && return !isone(denominator(v))
+    v isa Rational{BigInt} && return !isone(denominator(v))
+    return false
+end
+
+@inline function is_nonneg_real_const_expr(base::RawExpression)::Bool
+    is_radical_atom(base) && return true
+    SymbolicUtils.isconst(base) || return false
+    v = base.val
+    v isa Int && return v >= 0
+    v isa Float64 && return v >= 0.0
+    v isa Rational{Int} && return v >= 0
+    v isa BigInt && return v >= 0
+    v isa Rational{BigInt} && return v >= 0
+    return false
+end
+
+function is_uncertain_real_root(x::RawExpression)::Bool
+    if is_call_of(x, ^)
+        args = SymbolicUtils.arguments(x)
+        length(args) == 2 || return false
+        is_nonint_rational_expr(args[2]) || return false
+        return !is_nonneg_real_const_expr(args[1])
+    elseif is_call_of(x, sqrt)
+        args = SymbolicUtils.arguments(x)
+        length(args) == 1 || return false
+        return !is_nonneg_real_const_expr(args[1])
+    end
+    return false
+end
+
+function contains_uncertain_real_root(x::RawExpression)::Bool
+    is_uncertain_real_root(x) && return true
+    SymbolicUtils.iscall(x) || return false
+    return any(a -> a isa RawExpression && contains_uncertain_real_root(a), SymbolicUtils.arguments(x))
+end
+
 raw_conj(x::Number) = conj(x)
-raw_conj(x::RawExpression) = SymbolicUtils.symtype(x) <: Real ? x : fold_tree(conj_leaf, x)
+raw_conj(x::RawExpression) =
+    (SymbolicUtils.symtype(x) <: Real && !contains_uncertain_real_root(x)) ? x : fold_tree(conj_leaf, x)
 function conj_leaf(x::RawExpression)
-    SymbolicUtils.symtype(x) <: Real && return x
+    if SymbolicUtils.symtype(x) <: Real
+        return contains_uncertain_real_root(x) ?
+            SymbolicUtils.term(conj, x; type = Complex{Real}, shape = SCALAR_SHAPE) : x
+    end
     is_phase(x) && return expim_expanded(-phase_argument(x))
     is_call_of(x, conj) && return only(SymbolicUtils.arguments(x))
     if is_call_of(x, complex)
@@ -316,23 +387,12 @@ function conj_leaf(x::RawExpression)
     return conj(x)
 end
 
-function has_nonradical_fractional_exp(terms::Vector{<:Monomial})
-    @inbounds for m in terms, i in eachindex(m.syms)
-        isone(denominator(m.exps[i])) && continue
-        is_radical_atom(m.syms[i]) || return true
-    end
-    return false
-end
-
 function conj_poly(p::Poly)
     if csr_has_nonradical_fractional_exp(p)
         raw = poly_to_raw(p)
-        conjugated = SymbolicUtils.symtype(raw) <: Real ?
-            SymbolicUtils.term(conj, raw; type = Complex{Real}, shape = SCALAR_SHAPE) :
-            raw_conj(raw)
-        return raw_coeff(normalize_phase(conjugated), false)
+        return raw_coeff(normalize_phase(raw_conj(raw)), false)
     end
-    return tiered(conj_terms, p)
+    return csr_conj_poly(p)
 end
 
 function conj_terms(::Type{E}, source::Vector{Monomial{E}}) where {E}
@@ -424,9 +484,6 @@ end
 
 @inline is_polynomial_coeff(c::Coeff) = c.tail isa Native || c.tail isa Poly
 
-@inline negated_terms(terms::Vector{Monomial{E}}) where {E} =
-    Monomial{E}[with_scalar(m, normalize_scalar(-monomial_scalar(m))) for m in terms]
-
 @inline function Base.:-(a::Coeff)
     t = coeff_tail(a)
     t isa Native && return native(-native_scalar(a))
@@ -447,9 +504,9 @@ end
     if ta isa Poly && tb isa Poly
         return csr_poly_add(ta, tb)
     elseif ta isa Poly && tb isa Native
-        return tiered(constant_added_terms, ta, native_scalar(b))
+        return csr_add_native(ta, native_scalar(b))
     elseif tb isa Poly && ta isa Native
-        return tiered(constant_added_terms, tb, native_scalar(a))
+        return csr_add_native(tb, native_scalar(a))
     elseif ta isa RatFunc && tb isa RatFunc
         return ratfunc_add(ta, tb)
     elseif ta isa RatFunc && tb isa Poly
@@ -464,46 +521,6 @@ end
     sum_is_zero(a, b) && return CNUM_ZERO
     raw = raw_binary(+, a, b)
     return raw_coeff(raw, cnum_is_real(a) && cnum_is_real(b))
-end
-
-function constant_added_terms(::Type{E}, terms::Vector{Monomial{E}}, z::CoeffScalar) where {E}
-    c = constant_term(E, z)
-    n = length(terms)
-    @inbounds for i in 1:n
-        m = terms[i]
-        if isempty(m.syms)
-            s = add_scalars(m, c)
-            if scalar_iszero(s)
-                out = Vector{Monomial{E}}(undef, n - 1)
-                for j in 1:(i - 1)
-                    out[j] = terms[j]
-                end
-                for j in (i + 1):n
-                    out[j - 1] = terms[j]
-                end
-                return out
-            end
-            out = copy(terms)
-            out[i] = s
-            return out
-        elseif term_less(c, m)
-            out = Vector{Monomial{E}}(undef, n + 1)
-            for j in 1:(i - 1)
-                out[j] = terms[j]
-            end
-            out[i] = c
-            for j in i:n
-                out[j + 1] = terms[j]
-            end
-            return out
-        end
-    end
-    out = Vector{Monomial{E}}(undef, n + 1)
-    @inbounds for j in 1:n
-        out[j] = terms[j]
-    end
-    @inbounds out[n + 1] = c
-    return out
 end
 
 @inline function pow_cnum_nonnegative(base::Coeff, n::Int)
@@ -530,20 +547,6 @@ end
 Base.:^(base::Coeff, n::Integer) = pow_cnum_integer(base, Int(n))
 
 poly_is_real(p::Poly) = csr_poly_is_real(p)
-function terms_are_real(terms::Vector{<:Monomial})
-    for monomial in terms
-        scalar_is_real(monomial) || return false
-        @inbounds for i in eachindex(monomial.syms)
-            symbol = monomial.syms[i]
-            (is_phase(symbol) || is_imaginary_unit(symbol)) && return false
-            SymbolicUtils.symtype(symbol) <: Real || return false
-            if !isone(denominator(monomial.exps[i])) && !is_radical_atom(symbol)
-                return false
-            end
-        end
-    end
-    return true
-end
 
 @inline raw_is_real(t::RawSymbolicCoeff) =
     t.known_real || SymbolicUtils.symtype(t.expr) <: Real

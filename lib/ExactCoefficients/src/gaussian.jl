@@ -1,22 +1,27 @@
 struct Unchecked end
 
 """
-    GaussianRational{T}
+    GaussianRational{T <: Union{Int, BigInt}}
+    GaussianRational(re, im = 0)
 
-An exact Gaussian rational `(re + im*i) / den`, an element of `ℚ(i)`. The denominator is
-positive and `gcd(re, im, den) == 1`, so every value has exactly one representation and
-`isequal` compares fields. A Gaussian integer has `den == 1`, and its arithmetic needs no
-`gcd`.
+Exact Gaussian rational ``(a + b i) / d`` in ``\\mathbb{Q}(i)`` with positive denominator
+and ``\\gcd(a, b, d) = 1``.
 
-It is a storage type, not a `Number`: methods of a new `Number` subtype on `==`, `hash` and
-the arithmetic operators invalidate SymbolicUtils code that dispatches on abstract `Number`
-arguments, which slowed its `simplify` by about a fifth. An exact value enters a symbolic
-expression as a `Rational` or `Complex{Rational}` instead.
+The small tier (`T = Int`) uses checked arithmetic and overflows cleanly to `BigInt` when
+constructed via `GaussianRational(re, im)` or inside [`Coeff`](@ref). It is a dedicated
+storage type rather than a `Number` subtype so it avoids SymbolicUtils method invalidations.
 
-`T = Int` is the small tier. Its arithmetic is checked and throws `OverflowError`, like
-`Rational{Int}`; the kernels `mul_checked`/`add_checked` report the overflow as a flag
-instead. No field of a small-tier value is `typemin(Int)`, so negation and conjugation
-never overflow. `T = BigInt` is the big tier.
+# Examples
+
+```jldoctest
+julia> z = GaussianRational(1 // 2, 3 // 4)
+1//2 + 3//4*im
+
+julia> z * conj(z)
+13//16 + 0//1*im
+```
+
+See also [`Coeff`](@ref), [`evaluate`](@ref).
 """
 struct GaussianRational{T <: Union{Int, BigInt}}
     re::T
@@ -61,8 +66,28 @@ function GaussianRational{T}(re::Rational, im::Rational) where {T}
     overflow = o1 | o2 | o3 | is_edge(den) | is_edge(r) | is_edge(i)
     return overflow_result(overflow ? unsafe_gaussian(r, i, den) : normalized(r, i, den), overflow)
 end
+GaussianRational{T}(re::Union{Integer, Rational}, im::Union{Integer, Rational}) where {T} =
+    GaussianRational{T}(re // 1, im // 1)
+GaussianRational{T}(re::Union{Integer, Rational}) where {T} =
+    GaussianRational{T}(re, zero(re))
+GaussianRational{T}(z::Complex{<:Union{Integer, Rational}}) where {T} =
+    GaussianRational{T}(real(z), imag(z))
 GaussianRational{BigInt}(z::GaussianRational{Int}) =
     unsafe_gaussian(BigInt(z.re), BigInt(z.im), BigInt(z.den))
+
+GaussianRational(z::GaussianRational) = z
+function GaussianRational(re::Union{Integer, Rational}, im::Union{Integer, Rational} = 0)
+    if re isa BigInt || im isa BigInt || re isa Rational{BigInt} || im isa Rational{BigInt}
+        return GaussianRational{BigInt}(re, im)
+    end
+    try
+        return GaussianRational{Int}(re, im)
+    catch err
+        err isa OverflowError || rethrow()
+        return GaussianRational{BigInt}(re, im)
+    end
+end
+GaussianRational(z::Complex{<:Union{Integer, Rational}}) = GaussianRational(real(z), imag(z))
 
 Base.zero(::Type{GaussianRational{T}}) where {T} = unsafe_gaussian(zero(T), zero(T), one(T))
 Base.one(::Type{GaussianRational{T}}) where {T} = unsafe_gaussian(one(T), zero(T), one(T))

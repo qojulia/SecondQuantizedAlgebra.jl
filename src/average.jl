@@ -711,8 +711,10 @@ See also [`qadjoint`](@ref), [`average`](@ref).
 """
 inner_adjoint(x::Union{RawExpression, Num, Number, QField}) = qadjoint(x)
 function inner_adjoint(c::Coeff)
-    is_polynomial(c) && return conj(c)
-    return to_cnum(inner_adjoint(to_symbolic(c)))
+    is_native(c) && return conj(c)
+    raw = to_symbolic(c)
+    contains_average(raw) || return conj(c)
+    return to_cnum(inner_adjoint(raw))
 end
 
 function adjoint_average(v::RawExpression)

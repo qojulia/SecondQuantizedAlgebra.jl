@@ -15,10 +15,15 @@ end
 function hyperbolic_exp_term(m::Monomial)::Coeff
     s = monomial_scalar(m)
     if iszero(imag(s)) && s isa ExactScalar && isone(s.den) && !isempty(m.syms)
-        n = Int(s.re)
-        base_m = Monomial{ExactComplex}(EXACT_ONE, m.syms, m.exps)
-        base_exp = to_cnum(exp(term_to_raw(base_m)))
-        return pow_cnum_integer(base_exp, n)
+        if typemin(Int) < s.re <= typemax(Int)
+            n = Int(s.re)
+            base_m = Monomial{ExactComplex}(EXACT_ONE, m.syms, m.exps)
+            base_exp = to_cnum(exp(term_to_raw(base_m)))
+            return pow_cnum_integer(base_exp, n)
+        end
+    elseif iszero(imag(s)) && s isa ExactScalar && isempty(m.syms)
+        raw_arg = term_to_raw(m)
+        return raw_leaf(SymbolicUtils.term(exp, raw_arg; type = Real, shape = SCALAR_SHAPE), true)
     end
     return to_cnum(exp(term_to_raw(m)))
 end
@@ -79,7 +84,11 @@ function exponential_leaf_hyperbolic(u::RawExpression)
     args = SymbolicUtils.arguments(u)
     length(args) == 1 || return to_cnum(u)
     argument = only(args)
-    op === exp && return exponential_leaf_phase(u, argument)
+    if op === exp
+        res = exponential_leaf_phase(u, argument)
+        isequal(res, to_cnum(u)) || return res
+        return hyperbolic_exp(argument)
+    end
     op === cis && return phase_coeff(argument)
     op === cos && return euler_cos(argument)
     op === sin && return euler_sin(argument)
@@ -98,7 +107,7 @@ function exponential_factor_hyperbolic(symbol::RawExpression, exponent::Rational
     (
         denominator(exponent) == 1 && (
             is_call_of(symbol, cos) || is_call_of(symbol, sin) || is_call_of(symbol, cis) ||
-                is_call_of(symbol, cosh) || is_call_of(symbol, sinh)
+                is_call_of(symbol, cosh) || is_call_of(symbol, sinh) || is_call_of(symbol, exp)
         )
     ) || return factor_cnum(symbol, exponent)
     return pow_cnum_integer(exponential_leaf_hyperbolic(symbol), numerator(exponent))
@@ -171,19 +180,16 @@ function trigonometric_form(c::Coeff)
 end
 
 """
-    exponential_form(x)
+    exponential_form(x; hyperbolic::Bool = false)
 
-Rewrite cosines and sines in `x` as unit phases.
-
-`x` can be a coefficient or a whole operator expression. The function is not
-exported.
+Rewrite cosines, sines, `cis`, and `exp(im * θ)` in `x` as exact unit phases
+[`expim`](@ref). When `hyperbolic = true`, also rewrite `cosh`, `sinh`, and real
+integer-scaled exponentials into powers of elementary exponentials.
 
 # Examples
 
 ```jldoctest
-julia> using ExactCoefficients: exponential_form, expim
-
-julia> using Symbolics: @variables
+julia> using ExactCoefficients: exponential_form
 
 julia> @variables ω t;
 
@@ -191,7 +197,7 @@ julia> isequal(exponential_form(cos(ω * t)), (expim(ω * t) + expim(-ω * t)) /
 true
 ```
 
-See also [`trigonometric_form`](@ref), [`expim`](@ref).
+See also [`trigonometric_form`](@ref), [`expim`](@ref), [`phase_terms`](@ref).
 """
 exponential_form(x::Num; hyperbolic::Bool = false) = exponential_tree(x, hyperbolic)
 exponential_form(x::SymbolicUtils.BasicSymbolic; hyperbolic::Bool = false) =
@@ -319,32 +325,27 @@ function raw_phase_terms(x::RawExpression)
 end
 
 """
-    phase_terms(c)
+    phase_terms(c) -> Vector{PhaseTerm}
 
-Split a coefficient into its Fourier components.
+Split a scalar coefficient into its Fourier components `amplitude * expim(phase)`.
 
-The coefficient is written as a sum of `amplitude * expim(phase)`, and each term
-of that sum is returned with the fields `amplitude` and `phase`. Cosines and sines
-have to be turned into phases first with [`exponential_form`](@ref). A coefficient
-that is not a finite sum of phases throws an `ArgumentError`. The function is not
-exported.
+Cosines and sines must be converted to phases first with [`exponential_form`](@ref). Throws
+an `ArgumentError` if `c` is not a finite sum of phases.
 
 # Examples
 
 ```jldoctest
 julia> using ExactCoefficients: phase_terms, exponential_form
 
-julia> using Symbolics: @variables
-
 julia> @variables ω t g;
 
 julia> c = exponential_form(g * cos(ω * t));
 
-julia> terms = phase_terms(c); length(terms)
+julia> length(phase_terms(c))
 2
 ```
 
-See also [`exponential_form`](@ref), [`expim`](@ref).
+See also [`PhaseTerm`](@ref), [`frequency_terms`](@ref), [`exponential_form`](@ref), [`expim`](@ref).
 """
 function phase_terms(c::Coeff)
     normalized = exponential_form(c)
@@ -354,6 +355,7 @@ function phase_terms(c::Coeff)
     elseif tail isa Poly
         return merge_phase_terms!(PhaseTerm[monomial_phase_term(monomial) for monomial in poly_to_terms(tail)])
     elseif tail isa RatFunc
+        any(p -> any(contains_phase, p.first.vars), tail.den) && phase_denominator_error()
         num_terms = merge_phase_terms!(
             PhaseTerm[monomial_phase_term(monomial) for monomial in poly_to_terms(tail.num)],
         )
@@ -371,18 +373,13 @@ end
 """
     trigonometric_form(x)
 
-Rewrite unit phases in `x` as cosines and sines.
-
-Each phase [`expim`](@ref)`(θ)` becomes ``\\cos θ + i \\sin θ``, so opposite phases
-combine into real functions. `x` can be a coefficient or a whole operator
-expression. The function is not exported.
+Rewrite unit phases [`expim`](@ref)`(θ)` in `x` as ``\\cos \\theta + i \\sin \\theta`` so
+opposite phases combine into real trigonometric functions.
 
 # Examples
 
 ```jldoctest
-julia> using ExactCoefficients: trigonometric_form, expim
-
-julia> using Symbolics: @variables
+julia> using ExactCoefficients: trigonometric_form
 
 julia> @variables ω t;
 

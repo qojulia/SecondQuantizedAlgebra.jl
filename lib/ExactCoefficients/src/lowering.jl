@@ -239,18 +239,15 @@ for f in (:abs, :abs2)
 end
 
 """
-    to_num(c::Coeff)
+    to_num(c::Coeff) -> Complex{Num}
 
-Coefficient as a `Complex{Num}` of Symbolics.
-
-Use it to pass a coefficient read from an expression to code built on Symbolics, such as
-`build_function`. It is public but not exported.
+Convert a [`Coeff`](@ref) to a `Complex{Num}` of Symbolics for interoperability with
+Symbolics utilities such as `build_function`.
 
 # Examples
+
 ```jldoctest
 julia> using ExactCoefficients: exponential_form, to_num
-
-julia> using Symbolics: @variables
 
 julia> @variables θ;
 
@@ -258,7 +255,7 @@ julia> to_num(exponential_form(cos(θ))) isa Complex
 true
 ```
 
-See also [`Coeff`](@ref).
+See also [`to_symbolic`](@ref), [`Coeff`](@ref).
 """
 function to_num(c::Coeff)
     t = coeff_tail(c)

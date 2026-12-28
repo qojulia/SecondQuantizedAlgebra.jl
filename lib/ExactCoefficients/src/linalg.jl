@@ -7,10 +7,13 @@
 """
     ExactLU
 
-Exact symbolic LU factorization `P * A == L * U` returned by [`exact_lu`](@ref), where `P`
-is represented by row permutation `p` (`A[p, :] == L * U`), `L` is unit lower-triangular,
-`U` is upper-triangular, `det` is the exact determinant of `A`, and `assumed_nonzero` lists
-any non-constant symbolic pivots assumed nonzero during elimination.
+Exact symbolic LU factorization `A[p, :] == L * U` returned by [`exact_lu`](@ref).
+
+Fields hold the row permutation `p`, unit lower-triangular `L`, upper-triangular `U`, exact
+determinant `det`, and `assumed_nonzero` listing any non-constant symbolic pivots assumed
+nonzero during elimination.
+
+See also [`exact_lu`](@ref), [`exact_solve`](@ref), [`rref`](@ref).
 """
 struct ExactLU
     L::Matrix{Coeff}
@@ -23,11 +26,13 @@ end
 """
     ExactHermitianLDLT
 
-Exact symbolic Hermitian factorization `A[p, p] == L * D * L'` returned by
-[`hermitian_ldlt`](@ref), where `L` is unit lower-triangular, `D` is block-diagonal with
-1x1 real pivots and 2x2 Hermitian indefinite blocks (no square roots), `block_sizes` records
-each diagonal block's size (`1` or `2`), and `assumed_nonzero` lists any non-constant
-symbolic pivots assumed nonzero.
+Exact square-root-free Hermitian factorization `A[p, p] == L * D * L'` from [`hermitian_ldlt`](@ref).
+
+Fields hold unit lower-triangular `L`, block-diagonal `D` with 1x1 real pivots and 2x2
+Hermitian indefinite blocks, permutation `p`, `block_sizes` (`1` or `2`), and
+`assumed_nonzero` listing any non-constant symbolic pivots assumed nonzero.
+
+See also [`hermitian_ldlt`](@ref), [`exact_lu`](@ref).
 """
 struct ExactHermitianLDLT
     L::Matrix{Coeff}
@@ -43,6 +48,16 @@ end
     t isa Poly && return csr_is_ufd_poly(t)
     return false
 end
+
+@inline function coeff_has_float(c::Coeff)::Bool
+    t = coeff_tail(c)
+    t isa Native && return holds_float(c.slot)
+    t isa Poly && return csr_has_float(t)
+    t isa RatFunc && return csr_has_float(t.num)
+    return false
+end
+
+matrix_has_float(M::Matrix{Coeff})::Bool = any(coeff_has_float, M)
 
 @inline function coeff_divexact(a::Coeff, b::Coeff)::Coeff
     iszero(a) && return CNUM_ZERO
@@ -64,6 +79,14 @@ end
     return 10000
 end
 
+@inline function maybe_simplify_pivot(v::Coeff)::Coeff
+    t = coeff_tail(v)
+    if (t isa Poly && csr_has_trig_factor(t)) || t isa RawSymbolicCoeff
+        return simplify_prefactor(v)
+    end
+    return v
+end
+
 function record_pivot!(assumed::Vector{Coeff}, pivot::Coeff)
     is_native(pivot) && return assumed
     any(x -> isequal(x, pivot), assumed) || push!(assumed, pivot)
@@ -77,6 +100,12 @@ function find_best_pivot_row(M::Matrix{Coeff}, start_row::Int, col::Int)::Int
     @inbounds for r in start_row:nrows
         v = M[r, col]
         iszero(v) && continue
+        v2 = maybe_simplify_pivot(v)
+        if v2 !== v
+            M[r, col] = v2
+            v = v2
+            iszero(v) && continue
+        end
         sc = pivot_score(v)
         if sc < best_score
             best_score = sc
@@ -85,6 +114,25 @@ function find_best_pivot_row(M::Matrix{Coeff}, start_row::Int, col::Int)::Int
         end
     end
     return best_row
+end
+
+function find_best_float_pivot_row(M::Matrix{Coeff}, start_row::Int, col::Int)::Int
+    best_row = 0
+    best_mag = -1.0
+    nrows = size(M, 1)
+    @inbounds for r in start_row:nrows
+        v = M[r, col]
+        iszero(v) && continue
+        if is_native(v)
+            mag = abs(evaluate(ComplexF64, v))
+            if isfinite(mag) && mag > best_mag
+                best_mag = mag
+                best_row = r
+            end
+        end
+    end
+    best_row != 0 && return best_row
+    return find_best_pivot_row(M, start_row, col)
 end
 
 function swap_matrix_rows!(M::Matrix{Coeff}, r1::Int, r2::Int)
@@ -201,16 +249,90 @@ end
 #  Exact Fraction-Free LU, Solve, and Inverse
 #########################
 
+function gaussian_lu(M::Matrix{Coeff})::ExactLU
+    n = size(M, 1)
+    has_float = matrix_has_float(M)
+    p = collect(1:n)
+    L = coeff_identity(n)
+    U = fill(CNUM_ZERO, n, n)
+    assumed = Coeff[]
+    sign_flip = false
+    singular = false
+    det_acc = CNUM_ONE
+    for k in 1:n
+        piv_row = has_float ? find_best_float_pivot_row(M, k, k) : find_best_pivot_row(M, k, k)
+        if iszero(piv_row)
+            singular = true
+            @inbounds for j in k:n
+                U[k, j] = M[k, j]
+            end
+            continue
+        end
+        if piv_row != k
+            swap_matrix_rows!(M, k, piv_row)
+            p[k], p[piv_row] = p[piv_row], p[k]
+            @inbounds for j in 1:(k - 1)
+                L[k, j], L[piv_row, j] = L[piv_row, j], L[k, j]
+            end
+            sign_flip = !sign_flip
+        end
+        piv = M[k, k]
+        record_pivot!(assumed, piv)
+        det_acc = det_acc * piv
+        @inbounds for j in k:n
+            U[k, j] = M[k, j]
+        end
+        if k < n
+            inv_piv = inv(piv)
+            @inbounds for i in (k + 1):n
+                mik = M[i, k]
+                if iszero(mik)
+                    L[i, k] = CNUM_ZERO
+                    continue
+                end
+                factor = mik * inv_piv
+                L[i, k] = factor
+                M[i, k] = CNUM_ZERO
+                for j in (k + 1):n
+                    mkj = M[k, j]
+                    iszero(mkj) && continue
+                    M[i, j] = M[i, j] - factor * mkj
+                end
+            end
+        end
+    end
+    d = singular ? CNUM_ZERO : (n == 0 ? CNUM_ONE : (sign_flip ? -det_acc : det_acc))
+    return ExactLU(L, U, p, d, assumed)
+end
+
 """
     exact_lu(A::AbstractMatrix{Coeff}) -> ExactLU
 
 Compute an exact LU factorization `A[F.p, :] == F.L * F.U` using fraction-free Bareiss
-elimination (avoiding intermediate rational-function swell) with minimum-complexity
-partial pivoting. Non-constant symbolic pivots are recorded in `F.assumed_nonzero`.
+elimination with minimum-complexity partial pivoting. Non-constant symbolic pivots are
+recorded in `F.assumed_nonzero`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: exact_lu
+
+julia> @variables a b;
+
+julia> A = Coeff[a 1; 1 b];
+
+julia> F = exact_lu(A);
+
+julia> F.L * F.U == A[F.p, :]
+true
+```
+
+See also [`ExactLU`](@ref), [`exact_solve`](@ref), [`rref`](@ref).
 """
 function exact_lu(A::AbstractMatrix{Coeff})::ExactLU
     n = LinearAlgebra.checksquare(A)
     M = Matrix{Coeff}(A)
+    all(is_bareiss_entry, M) || return gaussian_lu(M)
     p = collect(1:n)
     L = coeff_identity(n)
     U = fill(CNUM_ZERO, n, n)
@@ -257,11 +379,60 @@ function exact_lu(A::AbstractMatrix{Coeff})::ExactLU
     return ExactLU(L, U, p, d, assumed)
 end
 
+function gaussian_solve_matrix(A::Matrix{Coeff}, B::Matrix{Coeff})::Matrix{Coeff}
+    n = size(A, 1)
+    nrhs = size(B, 2)
+    has_float = matrix_has_float(A) || matrix_has_float(B)
+    aug = Matrix{Coeff}(undef, n, n + nrhs)
+    @inbounds for j in 1:n, i in 1:n
+        aug[i, j] = A[i, j]
+    end
+    @inbounds for j in 1:nrhs, i in 1:n
+        aug[i, n + j] = B[i, j]
+    end
+    for k in 1:n
+        piv_row = has_float ? find_best_float_pivot_row(aug, k, k) : find_best_pivot_row(aug, k, k)
+        iszero(piv_row) && throw(LinearAlgebra.SingularException(k))
+        piv_row != k && swap_matrix_rows!(aug, k, piv_row)
+        piv = aug[k, k]
+        inv_piv = inv(piv)
+        if k < n
+            @inbounds for i in (k + 1):n
+                mik = aug[i, k]
+                iszero(mik) && continue
+                factor = mik * inv_piv
+                aug[i, k] = CNUM_ZERO
+                for j in (k + 1):(n + nrhs)
+                    akj = aug[k, j]
+                    iszero(akj) && continue
+                    aug[i, j] = aug[i, j] - factor * akj
+                end
+            end
+        end
+    end
+    X = Matrix{Coeff}(undef, n, nrhs)
+    @inbounds for col in 1:nrhs
+        for i in n:-1:1
+            acc = aug[i, n + col]
+            for j in (i + 1):n
+                aij = aug[i, j]
+                iszero(aij) && continue
+                xjc = X[j, col]
+                iszero(xjc) && continue
+                acc = acc - aij * xjc
+            end
+            X[i, col] = acc / aug[i, i]
+        end
+    end
+    return X
+end
+
 function bareiss_solve_matrix(A::Matrix{Coeff}, B::Matrix{Coeff})::Matrix{Coeff}
     n = LinearAlgebra.checksquare(A)
     size(B, 1) == n || throw(DimensionMismatch("row count of A ($n) does not match B ($(size(B, 1)))"))
     nrhs = size(B, 2)
     n == 0 && return fill(CNUM_ZERO, 0, nrhs)
+    (all(is_bareiss_entry, A) && all(is_bareiss_entry, B)) || return gaussian_solve_matrix(A, B)
     # Build augmented matrix [A | B] and eliminate fraction-free.
     aug = Matrix{Coeff}(undef, n, n + nrhs)
     @inbounds for j in 1:n, i in 1:n
@@ -317,9 +488,26 @@ end
     exact_solve(A::AbstractMatrix{Coeff}, b::AbstractVector{Coeff}) -> Vector{Coeff}
     exact_solve(A::AbstractMatrix{Coeff}, B::AbstractMatrix{Coeff}) -> Matrix{Coeff}
 
-Solve the exact linear system `A * x == b` (or `A * X == B`) using O(n^3) fraction-free
+Solve the exact linear system `A * x == b` (or `A * X == B`) using ``O(n^3)`` fraction-free
 Bareiss elimination and back-substitution. Throws `LinearAlgebra.SingularException` when
 `A` is singular.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: exact_solve
+
+julia> @variables Δ g;
+
+julia> A = Coeff[Δ g; g -Δ];
+
+julia> x = exact_solve(A, Coeff[1, 0]);
+
+julia> A * x == Coeff[1, 0]
+true
+```
+
+See also [`exact_lu`](@ref), [`rref`](@ref).
 """
 function exact_solve(A::AbstractMatrix{Coeff}, b::AbstractVector{Coeff})::Vector{Coeff}
     B = reshape(Vector{Coeff}(b), length(b), 1)
@@ -345,25 +533,41 @@ end
 """
     rref(A::AbstractMatrix{Coeff}) -> (R::Matrix{Coeff}, pivot_cols::Vector{Int}, assumed_nonzero::Vector{Coeff})
 
-Compute the exact reduced row echelon form of `A`, together with the list of pivot column
-indices and any non-constant symbolic pivots assumed nonzero.
+Compute the exact reduced row echelon form of `A`, together with the pivot column indices
+and any non-constant symbolic pivots assumed nonzero.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: rref
+
+julia> R, pivots, _ = rref(Coeff[1 2 3; 2 4 6]);
+
+julia> pivots
+1-element Vector{Int64}:
+ 1
+```
+
+See also [`exact_lu`](@ref), [`exact_solve`](@ref).
 """
 function rref(A::AbstractMatrix{Coeff})::Tuple{Matrix{Coeff}, Vector{Int}, Vector{Coeff}}
     M = Matrix{Coeff}(A)
     nrows, ncols = size(M)
+    has_float = matrix_has_float(M)
     pivot_cols = Int[]
     assumed = Coeff[]
     row = 1
     for col in 1:ncols
         row > nrows && break
-        piv_row = find_best_pivot_row(M, row, col)
+        piv_row = has_float ? find_best_float_pivot_row(M, row, col) : find_best_pivot_row(M, row, col)
         iszero(piv_row) && continue
         swap_matrix_rows!(M, row, piv_row)
         piv = M[row, col]
         record_pivot!(assumed, piv)
         if !isone(piv)
             inv_piv = inv(piv)
-            @inbounds for j in col:ncols
+            M[row, col] = CNUM_ONE
+            @inbounds for j in (col + 1):ncols
                 M[row, j] = M[row, j] * inv_piv
             end
         end
@@ -417,9 +621,24 @@ end
     charpoly(A::AbstractMatrix{Coeff}) -> Vector{Coeff}
     charpoly(A::AbstractMatrix{Coeff}, var) -> Coeff
 
-Compute the exact characteristic polynomial `det(λ*I - A) = ∑_{k=0}^n c[k+1] * λ^k` via
-the O(n^4) division-free Samuelson-Berkowitz algorithm. Works over any commutative ring
-without pivot assumptions. The two-argument form evaluates the polynomial at `var`.
+Compute the exact characteristic polynomial ``\\det(\\lambda I - A) = \\sum_{k=0}^n c_{k+1} \\lambda^k``
+via the ``O(n^4)`` division-free Samuelson–Berkowitz algorithm. Works over any commutative
+ring without pivot assumptions. The two-argument form evaluates the polynomial at `var`.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: charpoly
+
+julia> @variables Δ g λ;
+
+julia> H = Coeff[Δ g; g -Δ];
+
+julia> charpoly(H, λ) == Coeff(λ^2 - Δ^2 - g^2)
+true
+```
+
+See also [`exact_lu`](@ref), [`hermitian_ldlt`](@ref).
 """
 function charpoly(A::AbstractMatrix{Coeff})::Vector{Coeff}
     n = LinearAlgebra.checksquare(A)
@@ -527,12 +746,29 @@ end
     hermitian_ldlt(A::AbstractMatrix{Coeff}) -> ExactHermitianLDLT
 
 Compute an exact Hermitian factorization `A[F.p, F.p] == F.L * F.D * F.L'` using
-symmetric 1x1 and 2x2 Bunch-Kaufman pivoting with zero square roots. Throws
+symmetric 1x1 and 2x2 Bunch–Kaufman pivoting with zero square roots. Throws
 `ArgumentError` if `A` is not Hermitian.
 
 For positive-semidefinite matrices (such as GKSL Kossakowski matrices), every nonzero block
-is 1x1 and the diagonal entries `D[k, k]` give exact symbolic Schur-complement positivity
+is 1x1 and the diagonal entries `F.D[k, k]` give exact symbolic Schur-complement positivity
 conditions.
+
+# Examples
+
+```jldoctest
+julia> using ExactCoefficients: hermitian_ldlt
+
+julia> @variables γ η;
+
+julia> K = Coeff[γ im*η; -im*η γ];
+
+julia> F = hermitian_ldlt(K);
+
+julia> F.L * F.D * F.L' == K[F.p, F.p]
+true
+```
+
+See also [`ExactHermitianLDLT`](@ref), [`charpoly`](@ref).
 """
 function hermitian_ldlt(A::AbstractMatrix{Coeff})::ExactHermitianLDLT
     W = Matrix{Coeff}(A)
@@ -564,18 +800,20 @@ function hermitian_ldlt(A::AbstractMatrix{Coeff})::ExactHermitianLDLT
             D[k, k] = d
             inv_d = inv(d)
             @inbounds for i in (k + 1):n
-                lik = W[i, k] * inv_d
-                L[i, k] = lik
+                l_ik = W[i, k] * inv_d
+                L[i, k] = l_ik
             end
             @inbounds for j in (k + 1):n
                 wkj = W[k, j]
                 iszero(wkj) && continue
                 for i in j:n
-                    lik = L[i, k]
-                    iszero(lik) && continue
-                    val = W[i, j] - lik * wkj
-                    W[i, j] = val
-                    if i != j
+                    l_ik = L[i, k]
+                    iszero(l_ik) && continue
+                    val = W[i, j] - l_ik * wkj
+                    if i == j
+                        W[i, i] = real_part(val)
+                    else
+                        W[i, j] = val
                         W[j, i] = conj(val)
                     end
                 end
