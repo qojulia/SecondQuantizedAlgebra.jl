@@ -329,13 +329,13 @@ end
 canonical_transform(action::AffineAction{A}) where {A} =
     validated_transform(action, zero_qadd(A), StaticTime())
 
-function substitute_relation(r::ParamRelation, rules::CompiledRules)
+function substitute_relation(r::ParamRelation, rules::ScalarSubstitutionRules)
     hi = Num(SymbolicUtils.substitute(SymbolicUtils.unwrap(r.hi), rules))
     lo = Num(SymbolicUtils.substitute(SymbolicUtils.unwrap(r.lo), rules))
     return ParamRelation(hi, lo, r.sign)
 end
 
-function substitute_affine_block(block::AffineBlock, rules::CompiledRules)
+function substitute_affine_block(block::AffineBlock, rules::ScalarSubstitutionRules)
     n = length(block.basis)
     linear = Matrix{CNum}(undef, n, n)
     shift = Vector{CNum}(undef, n)
@@ -348,14 +348,14 @@ function substitute_affine_block(block::AffineBlock, rules::CompiledRules)
     return AffineBlock(block.structure, block.basis, linear, shift)
 end
 
-function substitute_affine_action(action::AffineAction{A}, rules::CompiledRules) where {A}
+function substitute_affine_action(action::AffineAction{A}, rules::ScalarSubstitutionRules) where {A}
     blocks = AffineBlock{A}[substitute_affine_block(block, rules) for block in action.blocks]
     relations = ParamRelation[substitute_relation(r, rules) for r in action.relations]
     return validated_action(blocks, relations)
 end
 
-substitute_time(time::StaticTime, ::CompiledRules) = time
-function substitute_time(time::DynamicTime, rules::CompiledRules)
+substitute_time(time::StaticTime, ::ScalarSubstitutionRules) = time
+function substitute_time(time::DynamicTime, rules::ScalarSubstitutionRules)
     substituted = Num(SymbolicUtils.substitute(SymbolicUtils.unwrap(time.variable), rules))
     isequal(substituted, time.variable) || unitary_error(
         "substitution of the differentiation variable `$(time.variable)` is not supported",

@@ -232,9 +232,9 @@ The same functions act on [`SuperOperator`](@ref)s and [`Lindbladian`](@ref)s.
 
 
 ```@docs
-harmonics
-harmonic
-secular
+harmonics(::QSym, ::Real, ::Num)
+harmonic(::Union{QSym, QAdd}, ::Real, ::Num, ::Integer)
+secular(::Union{QSym, QAdd, SuperOperator, Lindbladian{<:QAdd}}, ::Real, ::Num)
 ```
 
 ```@docs

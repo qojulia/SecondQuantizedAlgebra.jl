@@ -56,13 +56,13 @@ jobs:
             version: '1'
             project: test
             dir: test/quality
-            develop: 'Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=".")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=".")])'
             contracts: 'JET'
-          - package: ExactCoefficients
+          - package: ExactScalars
             version: '1'
-            project: lib/ExactCoefficients/test
-            dir: lib/ExactCoefficients/test/quality
-            develop: 'Pkg.develop(PackageSpec(path="lib/ExactCoefficients"))'
+            project: lib/ExactScalars/test
+            dir: lib/ExactScalars/test/quality
+            develop: 'Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
             contracts: 'aqua concrete_types explicit_imports jet'
     steps:
       - uses: actions/checkout@v7

@@ -60,7 +60,7 @@ jobs:
           arch: x64
       - uses: julia-actions/cache@v3
       - name: Develop workspace packages
-        run: julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactCoefficients"))'
+        run: julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
       - uses: julia-actions/julia-buildpkg@latest
       - name: Clone Downstream
         uses: actions/checkout@v7
@@ -72,10 +72,10 @@ jobs:
         run: |
           using Pkg
           try
-            # force it to use this PR's version of the package (remove ExactCoefficients from
+            # force it to use this PR's version of the package (remove ExactScalars from
             # downstream/Project.toml after dev so downstream Aqua stale-deps checks stay clean)
-            Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=".")])  # resolver may fail with main deps
-            Pkg.rm("ExactCoefficients")
+            Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=".")])  # resolver may fail with main deps
+            Pkg.rm("ExactScalars")
             Pkg.update()
             Pkg.test(coverage=true)  # resolver may fail with test time deps
           catch err

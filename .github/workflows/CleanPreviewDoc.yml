@@ -19,7 +19,7 @@ jobs:
       - name: Delete preview and history + push changes
         run: |
             removed=0
-            for dir in "previews/PR$PRNUM" "ExactCoefficients/previews/PR$PRNUM"; do
+            for dir in "previews/PR$PRNUM" "ExactScalars/previews/PR$PRNUM"; do
               if [ -d "$dir" ]; then
                 git rm -rf "$dir"
                 removed=1

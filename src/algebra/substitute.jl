@@ -42,7 +42,7 @@ replacement is not provably real, which must not reach the argument of a phase.
 """
 struct SubstitutionRules{A}
     ops::OpRules{A}
-    scalars::CompiledRules
+    scalars::ScalarSubstitutionRules
 end
 SubstitutionRules() = SubstitutionRules(OpRules{BuiltinAlgebras}(), compile_rules())
 SubstitutionRules(ops::OpRules{A}) where {A} = SubstitutionRules(ops, compile_rules())

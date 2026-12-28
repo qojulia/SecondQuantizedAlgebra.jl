@@ -16,7 +16,7 @@ get!(ENV, "GKSwstype", "100")
 # rest of the documentation. Each generated example runs in its own Julia process.
 DRAFT || include("make_md_examples.jl")
 
-using ExactCoefficients
+using ExactScalars
 using SecondQuantizedAlgebra
 using Documenter
 using DocumenterCitations
@@ -32,9 +32,9 @@ gr()
 default(fontfamily = "Computer Modern")
 
 DocMeta.setdocmeta!(
-    ExactCoefficients,
+    ExactScalars,
     :DocTestSetup,
-    :(using ExactCoefficients; using Symbolics: @variables);
+    :(using ExactScalars; using Symbolics: @variables);
     recursive = true,
 )
 DocMeta.setdocmeta!(
@@ -67,7 +67,7 @@ cp(
 
 makedocs(;
     sitename = "SecondQuantizedAlgebra.jl",
-    modules = SecondQuantizedAlgebra,
+    modules = [SecondQuantizedAlgebra, ExactScalars],
     format = Documenter.HTML(;
         canonical = "https://qojulia.github.io/SecondQuantizedAlgebra.jl",
         assets = [asset("assets/favicon.ico"; class = :ico, islocal = true)],
@@ -86,6 +86,7 @@ makedocs(;
     draft = DRAFT,
     doctest = true,
     checkdocs = :public,
+    checkdocs_ignored_modules = [ExactScalars],
 )
 
 if CI

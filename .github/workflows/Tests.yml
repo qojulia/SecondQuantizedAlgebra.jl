@@ -61,24 +61,24 @@ jobs:
             os: ubuntu-latest
             arch: x64
             timeout: 300
-          - package: ExactCoefficients
+          - package: ExactScalars
             is_root: false
             version: 'min'
             os: ubuntu-latest
             arch: x64
             timeout: 60
-            project: lib/ExactCoefficients/test
-            script: lib/ExactCoefficients/test/runtests.jl
-            develop: 'Pkg.develop(PackageSpec(path="lib/ExactCoefficients"))'
-          - package: ExactCoefficients
+            project: lib/ExactScalars/test
+            script: lib/ExactScalars/test/runtests.jl
+            develop: 'Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
+          - package: ExactScalars
             is_root: false
             version: '1'
             os: ubuntu-latest
             arch: x64
             timeout: 60
-            project: lib/ExactCoefficients/test
-            script: lib/ExactCoefficients/test/runtests.jl
-            develop: 'Pkg.develop(PackageSpec(path="lib/ExactCoefficients"))'
+            project: lib/ExactScalars/test
+            script: lib/ExactScalars/test/runtests.jl
+            develop: 'Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +97,7 @@ jobs:
       # then build, test with coverage, and upload coverage report.
       - name: Develop workspace packages
         if: matrix.is_root
-        run: julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactCoefficients"))'
+        run: julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
       - uses: julia-actions/julia-buildpkg@v1
         if: matrix.is_root
       - uses: julia-actions/julia-runtest@v1
@@ -107,7 +107,7 @@ jobs:
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.is_root
         with:
-          directories: src,ext,lib/ExactCoefficients/src,lib/ExactCoefficients/ext
+          directories: src,ext,lib/ExactScalars/src,lib/ExactScalars/ext
       - uses: actions/upload-artifact@v7
         if: ${{ matrix.is_root && matrix.version == 'min' }}
         with:
@@ -141,7 +141,7 @@ jobs:
       - uses: julia-actions/julia-processcoverage@v1
         if: ${{ !matrix.is_root && matrix.version == '1' }}
         with:
-          directories: lib/ExactCoefficients/src,lib/ExactCoefficients/ext
+          directories: lib/ExactScalars/src,lib/ExactScalars/ext
       - uses: codecov/codecov-action@v7
         if: ${{ !matrix.is_root && matrix.version == '1' }}
         with:

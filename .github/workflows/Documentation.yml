@@ -48,8 +48,8 @@ jobs:
       - uses: julia-actions/cache@v3
       - name: Develop workspace packages
         run: |
-          julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactCoefficients"))'
-          julia --project=docs -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactCoefficients"), PackageSpec(path=".")])'
+          julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
+          julia --project=docs -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=".")])'
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-docdeploy@v1
         env:
@@ -74,11 +74,11 @@ jobs:
         with:
           version: 'lts'
       - uses: julia-actions/cache@v3
-      - name: Instantiate ExactCoefficients docs
+      - name: Instantiate ExactScalars docs
         run: |
-          julia --project=lib/ExactCoefficients/docs -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactCoefficients")); Pkg.instantiate()'
-      - name: Build and deploy ExactCoefficients docs
-        run: julia --project=lib/ExactCoefficients/docs lib/ExactCoefficients/docs/make.jl
+          julia --project=lib/ExactScalars/docs -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars")); Pkg.instantiate()'
+      - name: Build and deploy ExactScalars docs
+        run: julia --project=lib/ExactScalars/docs lib/ExactScalars/docs/make.jl
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}

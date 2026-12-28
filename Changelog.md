@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Extracted the exact scalar coefficient algebra (Gaussian rationals, radical-folded parameter polynomials, unit phases `expim`, and rational zero detection) into a standalone companion package under `lib/ExactCoefficients`.
+- Extracted the exact scalar algebra (Gaussian rationals, radical-folded parameter polynomials, rational functions, unit phases `expim`, and rational zero detection) into a standalone companion package under `lib/ExactScalars`.
 
 ## [v0.16.0]
 

@@ -138,9 +138,9 @@ function to_numeric(
         op, target,
         sites::AbstractDict{Int, Vector{Int}},
         d::AbstractDict{<:QSym} = NO_SUBS,
-        scalar_subs::Union{AbstractDict, CompiledRules} = NO_SCALAR_SUBS;
+        scalar_subs::Union{AbstractDict, ScalarSubstitutionRules} = NO_SCALAR_SUBS;
         operators::AbstractDict{<:QSym} = d,
-        parameter::Union{AbstractDict, CompiledRules} = scalar_subs,
+        parameter::Union{AbstractDict, ScalarSubstitutionRules} = scalar_subs,
         time_parameter = NO_TIME_PARAMETER, op_type = EagerOperator(),
         default_time_dependence::Bool = true,
     )

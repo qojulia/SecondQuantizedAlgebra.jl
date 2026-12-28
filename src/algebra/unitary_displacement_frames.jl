@@ -92,7 +92,7 @@ function steady_shift(drift::LinearDrift, components::Vector{Tuple{CNum, Vector{
                     for i in block, j in block
             ]
             solution = try
-                exact_solve(response, rhs)
+                response \ rhs
             catch err
                 err isa LinearAlgebra.SingularException && resonance_check(CNUM_ZERO, frequency)
                 rethrow()

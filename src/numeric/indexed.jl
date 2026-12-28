@@ -122,7 +122,7 @@ end
     ArgumentError("cannot infer summed sites; supply an explicit sites mapping"),
 )
 
-function sum_context(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict, CompiledRules} = NO_SCALAR_SUBS)
+function sum_context(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict, ScalarSubstitutionRules} = NO_SCALAR_SUBS)
     isempty(q.indices) && return ctx
     !isempty(ctx.sites) && return ctx
     n = subbasis_count(ctx.backend, ctx.basis)
@@ -132,7 +132,7 @@ function sum_context(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict
     return NumericContext(ctx.backend, ctx.basis, ctx.op_subs, Dict(1 => collect(1:n)))
 end
 
-function checked_sum_context(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict, CompiledRules} = NO_SCALAR_SUBS)
+function checked_sum_context(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict, ScalarSubstitutionRules} = NO_SCALAR_SUBS)
     ctx = sum_context(q, ctx, parameter)
     validate_sites(ctx.backend, ctx.basis, ctx.sites)
     return ctx
@@ -179,7 +179,7 @@ function streamed_sum(q::QAdd{A}, ctx::NumericContext, op_type, rules::SplitScal
     return eager_operator(streamed_sum_sparse(q, ctx, rules), ctx, op_type)
 end
 
-function indexed_result(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict, CompiledRules}, tp, op_type)
+function indexed_result(q::QAdd, ctx::NumericContext, parameter::Union{AbstractDict, ScalarSubstitutionRules}, tp, op_type)
     ctx = checked_sum_context(q, ctx, parameter)
     rules = split_scalar_subs(parameter)
     isempty(tp) && return streamed_sum(q, ctx, op_type, rules)

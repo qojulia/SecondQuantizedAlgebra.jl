@@ -5,7 +5,7 @@ const NO_PARAMETER = ()
 const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), NO_SCALAR_SUBS)
 
 expand_parameter(::Tuple{}) = EMPTY_SUBSTITUTION_RULES
-expand_parameter(r::CompiledRules) =
+expand_parameter(r::ScalarSubstitutionRules) =
     isempty(r) ? EMPTY_SUBSTITUTION_RULES : SubstitutionRules(OpRules{BuiltinAlgebras}(), r)
 function expand_parameter(parameter::AbstractDict)
     isempty(parameter) && return EMPTY_SUBSTITUTION_RULES
@@ -175,7 +175,7 @@ function check_time_variables(c::Complex{Num}, basevars::Vector{Num})
     )
 end
 
-function try_compile_program(c::Coeff, vars::Vector{Num})::Union{Nothing, CoeffProgram}
+function try_compile_program(c::Coeff, vars::Vector{Num})::Union{Nothing, EvalProgram{ScalarOutput}}
     try
         return compile_eval(c, vars)
     catch err
@@ -185,11 +185,11 @@ function try_compile_program(c::Coeff, vars::Vector{Num})::Union{Nothing, CoeffP
 end
 
 struct CompiledCoeff
-    prog::CoeffProgram
+    prog::EvalProgram{ScalarOutput}
     scratches::Vector{Vector{ComplexF64}}
 end
 
-function CompiledCoeff(prog::CoeffProgram)
+function CompiledCoeff(prog::EvalProgram{ScalarOutput})
     nt = max(1, Threads.maxthreadid())
     scratches = [eval_scratch(ComplexF64, prog) for _ in 1:nt]
     return CompiledCoeff(prog, scratches)
@@ -206,9 +206,9 @@ function (f::CompiledCoeff)(vals::Vararg{Any, N}) where {N}
         tid = Threads.threadid()
         scratches = f.scratches
         scratch = tid <= length(scratches) ? @inbounds(scratches[tid]) : eval_scratch(ComplexF64, f.prog)
-        return evaluate_scalar(scratch, f.prog, vals)
+        return f.prog(scratch, vals)
     end
-    return evaluate_scalar(T, f.prog, vals)
+    return f.prog(T, vals)
 end
 
 function compile_coeff(c::Coeff, vars...)
@@ -247,7 +247,7 @@ end
 
 const EMPTY_SPLIT_SCALAR_RULES = SplitScalarRules(ScalarRules(), ScalarRules(), false)
 
-function split_scalar_subs(scalar_subs::Union{AbstractDict, CompiledRules})
+function split_scalar_subs(scalar_subs::Union{AbstractDict, ScalarSubstitutionRules})
     isempty(scalar_subs) && return EMPTY_SPLIT_SCALAR_RULES
     sub_re = ScalarRules()
     sub_im = ScalarRules()

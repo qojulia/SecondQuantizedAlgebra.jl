@@ -101,7 +101,7 @@ apply_parameter(S::SuperOperator, r::SubstitutionRules) = substitute_with(S, r)
 apply_parameter(L::Lindbladian{<:QAdd}, r::SubstitutionRules) = apply_parameter(SuperOperator(L), r)
 apply_parameter(X::FormalMap, ::SubstitutionRules) = X
 
-function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::Union{AbstractDict, CompiledRules}) where {A}
+function unrolled_sandwiches(S::SuperOperator{A}, sites::Dict{Int, Vector{Int}}, scalar_subs::Union{AbstractDict, ScalarSubstitutionRules}) where {A}
     terms = SandwichTerm{A}[]
     foreach_unrolled(S, sites, split_scalar_subs(scalar_subs)) do t, c, sub_op
         push!(terms, (to_complex(c), relabel(t.left, sub_op), relabel(t.right, sub_op)))
@@ -205,7 +205,7 @@ function to_numeric_master(
         L::Lindbladian{<:QAdd}, h::HilbertSpace, dims;
         backend::NumericBackend = default_backend(), parameter = NO_PARAMETER,
         time_parameter = NO_TIME_PARAMETER, sites::AbstractDict = EMPTY_SITES,
-        scalar_subs::Union{AbstractDict, CompiledRules} = NO_SCALAR_SUBS, tol::Real = sqrt(eps()),
+        scalar_subs::Union{AbstractDict, ScalarSubstitutionRules} = NO_SCALAR_SUBS, tol::Real = sqrt(eps()),
     )
     h isa ProductSpace && check_product_dims(h, dims)
     basis = numeric_basis(backend, h, dims)

@@ -562,7 +562,7 @@ julia> using Symbolics: @variables
 julia> @variables κ::Real γ::Real;
 
 julia> kossakowski(κ * dissipator(a) + γ * dissipator(a' * a), JumpBasis(a, a + a' * a))
-2×2 Matrix{ExactCoefficients.Coeff}:
+2×2 Matrix{ExactScalars.ExactScalar}:
  γ + κ  -γ
  -γ     γ
 ```

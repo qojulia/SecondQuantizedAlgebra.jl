@@ -75,7 +75,7 @@ jobs:
           julia --project --color=yes -e '
             using Pkg;
             Pkg.develop([
-              PackageSpec(path=joinpath(pwd(), "..", "lib", "ExactCoefficients")),
+              PackageSpec(path=joinpath(pwd(), "..", "lib", "ExactScalars")),
               PackageSpec(path=joinpath(pwd(), "..")),
             ]);
             Pkg.instantiate();
