@@ -155,6 +155,8 @@ end
     DisplacementFrame(x, p, H, t)
     DisplacementFrame(modes, L)
     DisplacementFrame(modes, L, t)
+    DisplacementFrame(x, p, L)
+    DisplacementFrame(x, p, L, t)
 
 Displacement to the classical steady state of driven modes.
 
@@ -167,8 +169,10 @@ phases [`expim`](@ref)`(ω t)`, and the frame follows the steady driven response
 transient free oscillation. A drive on resonance throws an `ArgumentError`, and symbolic
 denominators are kept as written.
 
-With a damped linear [`Lindbladian`](@ref) `L` in place of `H`, the amplitudes are the fixed
-point of the drift `transpose(L)(a) = λ a + c`, so loss and heating enter them as well.
+With a damped linear [`Lindbladian`](@ref) or [`SuperOperator`](@ref) `L` in place of `H`,
+the amplitudes are the fixed point of the Hermiticity-preserving affine Heisenberg drift
+`transpose(L)(v) = M v + c(t)`, including drifts that mix `a` and `a'`, so loss, heating,
+and non-GKSL generators such as Caldeira-Leggett enter them as well.
 
 # Examples
 ```jldoctest
