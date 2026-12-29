@@ -346,6 +346,13 @@ end
                     ("adjoint(U)", () -> U'),
                     ("transform(a, U)", () -> transform(a, U)),
                     ("displacement(Displace, a)", () -> displacement(D, a)),
+                    ("DisplacementFrame(a, driven H, t)", () -> DisplacementFrame(a, fock_reference, t)),
+                    ("DisplacementFrame(x, p, driven H, t)", () -> DisplacementFrame(xx, pp, quadrature_reference, t)),
+                    ("timed Displace / Squeeze", () -> (Displace(a, η * t, t), Squeeze(a, r * t, 0, t))),
+                    ("timed two-mode Rotation / Squeeze", () -> (Rotation(a1, b1, ω * t, t), Squeeze(a1, b1, r * t, t))),
+                    ("timed quadrature Displace", () -> Displace(xx, pp, η * t, ω * t^2, t)),
+                    ("spin Rotation", () -> (Rotation(sx, 3, θ), Rotation(sx, 3, t, t))),
+                    ("N-level Rotation", () -> (Rotation(σge, [0 1; 1 0]), Rotation(σge, [0 1; 1 0], t))),
                 ],
             )
         end
@@ -588,6 +595,7 @@ end
                     ("to_numeric(L, dims)", () -> to_numeric(Lnum, 5)),
                     ("to_numeric_master QuantumOptics", () -> to_numeric_master(Lnum, hf, 4; backend = QuantumOpticsBackend())),
                     ("to_numeric_master QuantumToolbox", () -> to_numeric_master(Lnum, hf, 4; backend = QuantumToolboxBackend())),
+                    ("harmonics / secular / harmonic", () -> (harmonics(g * a * expim(ω * t) + Δ * ad * a, ω, t), secular(g * a * expim(ω * t), ω, t), harmonic(g * a * expim(ω * t), ω, t, 1))),
                 ],
             )
         end
@@ -595,39 +603,6 @@ end
         @testset "Known runtime dispatch" begin
             test_known_dispatch(
                 [
-                    # Since Symbolics 7.51; https://github.com/JuliaSymbolics/Symbolics.jl/pull/2186
-                    (
-                        "harmonics / secular / harmonic", "Symbolics.derivative infers as Any",
-                        () -> (harmonics(g * a * expim(ω * t) + Δ * ad * a, ω, t), secular(g * a * expim(ω * t), ω, t), harmonic(g * a * expim(ω * t), ω, t, 1)),
-                    ),
-                    (
-                        "DisplacementFrame(a, driven H, t)", "Symbolics.derivative infers as Any",
-                        () -> DisplacementFrame(a, fock_reference, t),
-                    ),
-                    (
-                        "DisplacementFrame(x, p, driven H, t)", "Symbolics.derivative infers as Any",
-                        () -> DisplacementFrame(xx, pp, quadrature_reference, t),
-                    ),
-                    (
-                        "timed Displace / Squeeze", "Symbolics.derivative infers as Any",
-                        () -> (Displace(a, η * t, t), Squeeze(a, r * t, 0, t)),
-                    ),
-                    (
-                        "timed two-mode Rotation / Squeeze", "Symbolics.derivative infers as Any",
-                        () -> (Rotation(a1, b1, ω * t, t), Squeeze(a1, b1, r * t, t)),
-                    ),
-                    (
-                        "timed quadrature Displace", "Symbolics.derivative infers as Any",
-                        () -> Displace(xx, pp, η * t, ω * t^2, t),
-                    ),
-                    (
-                        "spin Rotation", "Symbolics.derivative infers as Any",
-                        () -> (Rotation(sx, 3, θ), Rotation(sx, 3, t, t)),
-                    ),
-                    (
-                        "N-level Rotation", "Symbolics.derivative infers as Any",
-                        () -> (Rotation(σge, [0 1; 1 0]), Rotation(σge, [0 1; 1 0], t)),
-                    ),
                     (
                         "SpinSpace with runtime spin", "SpinBasis{S} carries the spin as a type parameter",
                         () -> to_numeric(sx, hs, 1 // 2; backend = QuantumOpticsBackend()),
