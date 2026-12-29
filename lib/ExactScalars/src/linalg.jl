@@ -465,29 +465,6 @@ end
 #  Division-Free O(n^4) Samuelson-Berkowitz Characteristic Polynomial
 #########################
 
-"""
-    charpoly(A::AbstractMatrix{ExactScalar}) -> Vector{ExactScalar}
-    charpoly(A::AbstractMatrix{ExactScalar}, var) -> ExactScalar
-
-Compute the exact characteristic polynomial ``\\det(\\lambda I - A) = \\sum_{k=0}^n c_{k+1} \\lambda^k``
-via the ``O(n^4)`` division-free Samuelson-Berkowitz algorithm. Works over any commutative
-ring without pivot assumptions. The two-argument form evaluates the polynomial at `var`.
-
-# Examples
-
-```jldoctest
-julia> using ExactScalars: charpoly
-
-julia> @variables Δ g λ;
-
-julia> H = ExactScalar[Δ g; g -Δ];
-
-julia> charpoly(H, λ) == ExactScalar(λ^2 - Δ^2 - g^2)
-true
-```
-
-See also [`ExactLU`](@ref), [`ExactLDLT`](@ref).
-"""
 function charpoly_matrix(mat::Matrix{ExactScalar})::Vector{ExactScalar}
     n = LinearAlgebra.checksquare(mat)
     n == 0 && return ExactScalar[CNUM_ONE]
@@ -539,6 +516,29 @@ function charpoly_matrix(mat::Matrix{ExactScalar})::Vector{ExactScalar}
     return reverse!(p)
 end
 
+"""
+    charpoly(A::AbstractMatrix{ExactScalar}) -> Vector{ExactScalar}
+    charpoly(A::AbstractMatrix{ExactScalar}, var) -> ExactScalar
+
+Compute the exact characteristic polynomial ``\\det(\\lambda I - A) = \\sum_{k=0}^n c_{k+1} \\lambda^k``
+via the ``O(n^4)`` division-free Samuelson-Berkowitz algorithm. Works over any commutative
+ring without pivot assumptions. The two-argument form evaluates the polynomial at `var`.
+
+# Examples
+
+```jldoctest
+julia> using ExactScalars: charpoly
+
+julia> @variables Δ g λ;
+
+julia> H = ExactScalar[Δ g; g -Δ];
+
+julia> charpoly(H, λ) == ExactScalar(λ^2 - Δ^2 - g^2)
+true
+```
+
+See also [`ExactLU`](@ref), [`ExactLDLT`](@ref).
+"""
 charpoly(A::Matrix{ExactScalar})::Vector{ExactScalar} = charpoly_matrix(A)
 charpoly(A::AbstractMatrix{ExactScalar})::Vector{ExactScalar} = charpoly_matrix(Matrix{ExactScalar}(A))
 charpoly(A::AbstractMatrix{ExactScalar}, var)::ExactScalar = coeff_uni_to_coeff(charpoly(A), to_cnum(var))
@@ -615,8 +615,8 @@ function ldlt_work!(W::Matrix{ExactScalar})::ExactLDLT
                 wkj = W[k, j]
                 iszero(wkj) && continue
                 for i in j:n
-                    lik = L[i, k]
-                    iszero(lik) || set_hermitian!(W, i, j, W[i, j] - lik * wkj)
+                    l_ik = L[i, k]
+                    iszero(l_ik) || set_hermitian!(W, i, j, W[i, j] - l_ik * wkj)
                 end
             end
             push!(block_sizes, 1)

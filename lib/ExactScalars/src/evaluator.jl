@@ -577,6 +577,17 @@ function program_needs_complex(opcodes::Vector{UInt8}, consts::Vector{ExactScala
     return any(c -> !cnum_is_real(c), consts)
 end
 
+function compile_eval_impl(::Type{S}, coeffs, vars::AbstractVector)::EvalProgram{S} where {S}
+    raw_vars = RawExpression[unwrap_var_atom(v) for v in vars]
+    b = ProgramBuilder(raw_vars)
+    outputs = Int32[compile_coeff!(b, c) for c in coeffs]
+    return EvalProgram{S}(
+        length(raw_vars), length(b.opcodes), program_needs_complex(b.opcodes, b.consts),
+        b.vars, b.opcodes, b.arg1, b.arg2, b.consts, b.consts_f64,
+        b.rad_primes, b.rat_exps, outputs,
+    )
+end
+
 """
     compile_eval(coeffs::AbstractVector{ExactScalar}, vars::AbstractVector) -> EvalProgram
     compile_eval(c::ExactScalar, vars::AbstractVector) -> EvalProgram
@@ -603,17 +614,6 @@ julia> prog(Float64, (0.5, 2.0))
 
 See also [`EvalProgram`](@ref), [`eval_scratch`](@ref), [`evaluate`](@ref), [`evaluate!`](@ref).
 """
-function compile_eval_impl(::Type{S}, coeffs, vars::AbstractVector)::EvalProgram{S} where {S}
-    raw_vars = RawExpression[unwrap_var_atom(v) for v in vars]
-    b = ProgramBuilder(raw_vars)
-    outputs = Int32[compile_coeff!(b, c) for c in coeffs]
-    return EvalProgram{S}(
-        length(raw_vars), length(b.opcodes), program_needs_complex(b.opcodes, b.consts),
-        b.vars, b.opcodes, b.arg1, b.arg2, b.consts, b.consts_f64,
-        b.rad_primes, b.rat_exps, outputs,
-    )
-end
-
 compile_eval(coeffs::AbstractVector{ExactScalar}, vars::AbstractVector)::EvalProgram{VectorOutput} =
     compile_eval_impl(VectorOutput, coeffs, vars)
 compile_eval(c::ExactScalar, vars::AbstractVector)::EvalProgram{ScalarOutput} =

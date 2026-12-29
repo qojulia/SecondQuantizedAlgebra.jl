@@ -247,19 +247,20 @@ Base.iszero(a::TinyDual) = iszero(a.val) && iszero(a.der)
         @test out ≈ ref atol = 1.0e-14
 
         # Zero allocations on steady-state evaluate! and callable prog with preallocated scratch
-        evaluate!(out, scratch, prog, vals)
-        allocs = @allocated evaluate!(out, scratch, prog, vals)
-        @test allocs == 0
+        measure_alloc(f::F, a, b) where {F} = (f(a, b); @allocated f(a, b))
+        measure_alloc(f::F, a, b, c) where {F} = (f(a, b, c); @allocated f(a, b, c))
+        measure_alloc(f::F, a, b, c, d) where {F} = (f(a, b, c, d); @allocated f(a, b, c, d))
+        @test measure_alloc(evaluate!, out, scratch, prog, vals) == 0
         prog(out, scratch, vals)
         @test out ≈ ref atol = 1.0e-14
-        @test (@allocated prog(out, scratch, vals)) == 0
+        @test measure_alloc(prog, out, scratch, vals) == 0
         @test @inferred(prog(ComplexF64, vals)) ≈ ref atol = 1.0e-14
 
         # Single-output callable EvalProgram returns scalar T with 0 allocations
         sbuf = eval_scratch(ComplexF64, prog_one)
         sval = @inferred prog_one(sbuf, vals)
         @test sval ≈ ref[1] atol = 1.0e-14
-        @test (@allocated prog_one(sbuf, vals)) == 0
+        @test measure_alloc(prog_one, sbuf, vals) == 0
         @test @inferred(prog_one(ComplexF64, vals)) ≈ ref[1] atol = 1.0e-14
 
         # BigFloat full precision (including π and √2)

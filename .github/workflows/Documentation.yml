@@ -59,7 +59,7 @@ jobs:
           DATADEPS_ALWAYS_ACCEPT: true
           GKSwstype: "100" # headless GR backend for Plots.jl
 
-  build-exact-coefficients:
+  build-exact-scalars:
     runs-on: ubuntu-latest
     needs: [build]
     if: ${{ !cancelled() }}
