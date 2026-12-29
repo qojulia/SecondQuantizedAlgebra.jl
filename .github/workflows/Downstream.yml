@@ -39,6 +39,7 @@ jobs:
       contents: read
     env:
       GROUP: ${{ matrix.package.group }}
+      JULIA_CPU_TARGET: "x86-64-v3"
     strategy:
       fail-fast: false
       matrix:
