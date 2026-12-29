@@ -250,9 +250,15 @@ lift_average(leaf::RawExpression, iv) =
 function lift_operand(op::QAdd, iv)
     nm = avg_var_name(op)
     raw_iv = SymbolicUtils.unwrap(iv)
-    fn = SymbolicUtils.Sym{SymbolicUtils.SymReal}(
-        nm; type = SymbolicUtils.FnType{Tuple, avg_symtype(op), Nothing}, shape = UnitRange{Int}[],
-    )
+    fn = if avg_symtype(op) === Real
+        SymbolicUtils.Sym{SymbolicUtils.SymReal}(
+            nm; type = SymbolicUtils.FnType{Tuple, Real, Nothing}, shape = UnitRange{Int}[],
+        )
+    else
+        SymbolicUtils.Sym{SymbolicUtils.SymReal}(
+            nm; type = SymbolicUtils.FnType{Tuple, Number, Nothing}, shape = UnitRange{Int}[],
+        )
+    end
     v = SymbolicUtils.setmetadata(fn(raw_iv), Symbolics.VariableSource, (:variables, nm))
     return SymbolicUtils.setmetadata(v, AverageOperator, op)
 end
