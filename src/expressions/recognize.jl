@@ -126,11 +126,21 @@ function rational_power(basearg, r::Rational{Int}, x, real_root::Bool)
         (real_root || denominator(r) == 2) && return negative_radical(value, r, x, real_root)
     end
     real_root && return raw_leaf(x)
-    base = to_cnum(basearg)
-    is_native(base) && return native(to_float_scalar(native_scalar(base))^r)
-    if base.tail isa Poly && length(base.tail.terms) == 1
-        return monomial_power(only(base.tail.terms), r, x)
+    return coeff_power(to_cnum(basearg), r, x)
+end
+
+function coeff_power(base::Coeff, r::Rational{Int}, x)
+    if is_native(base)
+        z = native_scalar(base)
+        if z isa ExactComplex && iszero(z.im)
+            value = Rational{BigInt}(real(z))
+            value >= 0 && return numeric_radical(value, r, x)
+            denominator(r) == 2 && return negative_radical(value, r, x, false)
+        end
+        return native(to_float_scalar(z)^r)
     end
+    tail = base.tail
+    tail isa Poly && length(tail.terms) == 1 && return monomial_power(only(tail.terms), r, x)
     return raw_leaf(x)
 end
 
@@ -152,6 +162,35 @@ function monomial_power(m::Monomial, r::Rational{Int}, x)
     magnitude.tail isa RawSymbolicCoeff && return raw_leaf(x)
     return magnitude * tiered(monomial_terms, EXACT_ONE, m.syms, Rational{Int}[r])
 end
+
+"""
+    sqrt(c::Coeff)
+
+Principal square root of a coefficient, exact wherever the result has an exact form.
+
+A nonnegative rational gives a canonical radical, `sqrt(8) = 2√2`, and a negative one the
+principal root `sqrt(-8) = 2im√2`. A single term `c x` with a positive exact scalar `c` and
+a parameter `x` splits as `√c √x`, which holds on the principal branch for every complex
+`x`. No sign is assumed for a parameter, so `sqrt(-x)` and `sqrt(x^2)` stay unevaluated, as
+does any other coefficient, such as a sum. A float or non-real number is evaluated in
+floating point, and the root of a bare phase `expim(θ)` throws, since it would have to pick
+a branch.
+
+# Examples
+```jldoctest
+julia> using SecondQuantizedAlgebra: channels
+
+julia> @variables κ;
+
+julia> _, rate = first(channels(4κ * dissipator(Destroy(FockSpace(:c), :a))));
+
+julia> sqrt(rate)
+2sqrt(κ)
+```
+
+See also [`Coeff`](@ref), [`to_num`](@ref).
+"""
+Base.sqrt(c::Coeff) = coeff_power(c, 1 // 2, sqrt(raw_tail(c)))
 
 function to_cnum(x::RawExpression)
     is_numeric_const(x) && return const_coeff(x)

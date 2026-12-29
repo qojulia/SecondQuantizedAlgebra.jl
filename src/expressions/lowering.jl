@@ -279,3 +279,60 @@ function Symbolics.derivative(c::Coeff, var; simplify = false, kwargs...)
     )
     return to_cnum(differentiated)
 end
+
+"""
+    get_variables(c::Coeff)
+    get_variables(c::Coeff, varlist)
+
+Symbolic parameters occurring in a coefficient, sorted by name.
+
+They are read from the stored terms, so radicals such as `√2` and exact numbers contribute
+nothing, and a phase `expim(ω*t)` contributes `ω` and `t`. An optional second argument
+restricts the result to a given list of variables.
+
+# Examples
+```jldoctest
+julia> using SecondQuantizedAlgebra: coefficient
+
+julia> @variables ω t g;
+
+julia> a = Destroy(FockSpace(:c), :a);
+
+julia> string.(get_variables(coefficient(2g * expim(ω * t) * a, a)))
+3-element Vector{String}:
+ "g"
+ "t"
+ "ω"
+```
+
+See also [`get_variables`](@ref get_variables(::QAdd)), [`Coeff`](@ref).
+"""
+function Symbolics.get_variables(c::Coeff; kwargs...)
+    vars = SymbolicUtils.BasicSymbolic[]
+    return sorted_variables!(coeff_variables!(vars, c; kwargs...))
+end
+
+function Symbolics.get_variables(
+        c::Coeff,
+        varlist;
+        is_atomic = SymbolicUtils.default_is_atomic,
+        kwargs...,
+    )
+    vars = SymbolicUtils.BasicSymbolic[]
+    coeff_variables!(vars, c, varlist; is_atomic = is_atomic, kwargs...)
+    return sorted_variables!(vars)
+end
+
+function coeff_variables!(vars::Vector{SymbolicUtils.BasicSymbolic}, c::Coeff, varlist...; kwargs...)
+    tail = c.tail
+    if tail isa Poly
+        for m in tail.terms, s in m.syms
+            append!(vars, Symbolics.get_variables(s, varlist...; kwargs...))
+        end
+    elseif tail isa RawSymbolicCoeff
+        append!(vars, Symbolics.get_variables(tail.expr, varlist...; kwargs...))
+    end
+    return vars
+end
+
+sorted_variables!(vars::Vector{SymbolicUtils.BasicSymbolic}) = sort!(unique!(vars); by = string)

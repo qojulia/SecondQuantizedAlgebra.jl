@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Packages can add operator algebras, fermions included, through `OpAlgebra` and its rule hooks; the built-in operators use the same hooks. See "Adding an operator algebra" in the developer manual.
 - Custom `HilbertSpace`s and `OpAlgebra`s can opt into `fundamental_operators`/`find_operators` and `UnitaryTransform`/`RotatingFrame` via `fundamental_operators(h; names)` and `generator_basis(alg, o)`.
 - `sorted_arguments` is now marked `@public`.
+- `sqrt(c)` takes the exact principal square root of a coefficient, `sqrt(4κ) = 2√κ`, without assuming the sign of a parameter, and `get_variables(c)` reads the parameters of a coefficient directly.
+- `to_complex` (public) evaluates a constant coefficient to a `ComplexF64`, and `is_diagonal(ch)` (public) tells an independent channel from a cross channel.
+- `effective_hamiltonian(L)` (public) returns the no-jump Hamiltonian `H - (i/2) Σ γ K'J` of a `Lindbladian`, including correlated and summed channels.
+- `ishermitian` decides whether an operator expression is provably Hermitian, applying completeness when needed; `expim(A)`, `UnitaryTransform(G, θ)` and time-dependent numeric conversion now accept an operator that is Hermitian only through completeness.
+- `QAddBuilder`, `SuperBuilder`, `LindbladianBuilder`, `accumulate!` and `build` are public for linear-time incremental construction of expressions and maps.
 
 ### Fixed
 
