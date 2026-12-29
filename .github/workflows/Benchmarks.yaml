@@ -55,7 +55,6 @@ jobs:
           julia-version: 'lts'
           rev: ${{ github.event.pull_request.base.sha }},${{ github.event.pull_request.head.sha }}
           bench-on: ${{ github.event.pull_request.head.sha }}
-          job-summary: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
 
       # main: extend the history dashboard on gh-pages.
       - uses: actions/checkout@v7
