@@ -21,7 +21,7 @@ ExactScalarsMutableArithmeticsExt = "MutableArithmetics"
 
 [compat]
 LaTeXStrings = "1"
-Latexify = "0.13, 0.14, 0.15, 0.16"
+Latexify = "0.16, 0.17"
 LinearAlgebra = "1"
 MutableArithmetics = "1"
 PrecompileTools = "1"
