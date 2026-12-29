@@ -261,7 +261,7 @@ hermitian_matrix(m) = hermitian_matrix(m, max(1.0, max_magnitude(m)))
 
 function check_td_hermitian(H::QAdd, coeffs::Vector{TDCoeff}, mats::Vector{SparseMat}, p_aware::Bool)
     if p_aware
-        iszero(simplify(H - adjoint(H))) || non_hermitian_error()
+        LinearAlgebra.ishermitian(H) || non_hermitian_error()
         return nothing
     end
     for t in HERMITIAN_SAMPLE_TIMES

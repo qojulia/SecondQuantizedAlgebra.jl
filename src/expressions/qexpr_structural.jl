@@ -10,7 +10,7 @@ function substitute_with(q::QExpr{A}, r::SubstitutionRules{A}) where {A}
     iszero(new_coeff) && return qexpr_zero(A)
     q.kind == QEXPR_EXPIM || return map_args(substitute_with, q, new_coeff, r)
     new_arg = substitute_with(only(q.args), r)
-    qexpr_provably_hermitian(new_arg) || throw(
+    LinearAlgebra.ishermitian(new_arg) || throw(
         ArgumentError("substitution made the argument of `expim(::QField)` non-Hermitian"),
     )
     return qexpr_scale(qexpr_call(q.kind, new_arg), new_coeff)
