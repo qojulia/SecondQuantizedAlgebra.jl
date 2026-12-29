@@ -37,6 +37,8 @@ jobs:
     permissions:
       actions: write
       contents: read
+    env:
+      JULIA_CPU_TARGET: "x86-64-v3"
     strategy:
       fail-fast: false
       matrix:

@@ -157,7 +157,7 @@ twa = mtkcompile(twa)
 # ``\langle|\alpha|^2\rangle = \tfrac12``, matching the ``-\tfrac12`` in the
 # occupation map above.
 
-using OrdinaryDiffEq, StochasticDiffEq
+using OrdinaryDiffEqTsit5, StochasticDiffEq
 using SymbolicIndexingInterface: getp
 
 getκ = getp(twa, κ)

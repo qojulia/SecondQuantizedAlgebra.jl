@@ -17,6 +17,7 @@ on:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
+  actions: write  # allow julia-actions/cache to delete superseded caches
   contents: write
   pages: write
   id-token: write
@@ -35,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DOCUMENTER_LITERATE_WORKERS: 4
+      JULIA_CPU_TARGET: "x86-64-v3"
       JULIA_NUM_THREADS: 1
       OPENBLAS_NUM_THREADS: 1
       OMP_NUM_THREADS: 1
