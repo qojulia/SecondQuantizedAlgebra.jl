@@ -71,7 +71,7 @@ Integer powers, negative ones included, and division also stay a single phase.
 expim(θ)^3 / expim(ω * t), expim(θ)^-2
 ```
 
-A fractional power would have to pick a branch, so `sqrt(expim(θ))` and `expim(θ)^(1//2)` have no method rather than being rewritten as `expim(θ/2)`.
+A fractional power would have to pick a branch, so `sqrt(expim(θ))` and `expim(θ)^(1//2)` throw an `ArgumentError` rather than being rewritten as `expim(θ/2)`.
 
 Substitution rebuilds the phase from its new argument.
 
@@ -79,7 +79,7 @@ Substitution rebuilds the phase from its new argument.
 substitute(expim(ω * t), Dict(ω => 2ω))
 ```
 
-Arguments are compared algebraically, not modulo ``2\pi``, so `expim(θ + 2π)` is not recognized as `expim(θ)`.
+Exact rational multiples of ``\pi`` with denominator dividing 12 (such as ``\pi/2``, ``\pi/4``, ``\pi/6``, ``2\pi``) fold into exact algebraic prefactors, so `expim(θ + 2π) == expim(θ)`. General irrational offsets are kept algebraically.
 
 Differentiation follows the chain rule through the argument.
 
@@ -232,9 +232,9 @@ The same functions act on [`SuperOperator`](@ref)s and [`Lindbladian`](@ref)s.
 
 
 ```@docs
-harmonics
-harmonic
-secular
+harmonics(::QSym, ::Real, ::Num)
+harmonic(::Union{QSym, QAdd}, ::Real, ::Num, ::Integer)
+secular(::Union{QSym, QAdd, SuperOperator, Lindbladian{<:QAdd}}, ::Real, ::Num)
 ```
 
 ```@docs

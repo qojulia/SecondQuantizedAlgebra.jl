@@ -366,11 +366,12 @@ end
 
 function average_term(c::CNum, term::QTerm)
     avg = isempty(term.ops) ? 1 : average_term_ops(term)
-    if c.tail isa RawSymbolicCoeff && !is_call_of(c.tail.expr, complex)
-        return SymbolicUtils.unwrap(Num(c.tail.expr) * avg)
+    if !is_polynomial(c)
+        raw = to_symbolic(c)
+        is_call_of(raw, complex) || return SymbolicUtils.unwrap(Num(raw) * avg)
+    elseif has_symbolic_complex(c)
+        return SymbolicUtils.unwrap(Num(to_symbolic(c)) * avg)
     end
-    tail = c.tail
-    tail isa Poly && has_complex_atom(tail) && return SymbolicUtils.unwrap(Num(poly_to_raw(tail)) * avg)
     r, i = realimag(c)
     contrib = Num(0)
     iszero(r) || (contrib += r * avg)
@@ -658,6 +659,7 @@ function qadjoint(v::SymbolicUtils.BasicSymbolic)
 end
 qadjoint(x::Number) = adjoint(x)
 qadjoint(x::Num) = qadjoint(SymbolicUtils.unwrap(x))
+qadjoint(c::Coeff) = inner_adjoint(c)
 qadjoint(x::QField) = adjoint(x)
 
 const qconj = qadjoint
@@ -708,6 +710,12 @@ julia> inner_adjoint(g * average(a))
 See also [`qadjoint`](@ref), [`average`](@ref).
 """
 inner_adjoint(x::Union{RawExpression, Num, Number, QField}) = qadjoint(x)
+function inner_adjoint(c::Coeff)
+    is_native(c) && return conj(c)
+    raw = to_symbolic(c)
+    contains_average(raw) || return conj(c)
+    return to_cnum(inner_adjoint(raw))
+end
 
 function adjoint_average(v::RawExpression)
     op = averaged_operator(v)

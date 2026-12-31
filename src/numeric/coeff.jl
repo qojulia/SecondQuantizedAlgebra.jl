@@ -1,9 +1,12 @@
-const NO_SCALAR_SUBS = ScalarRules()
+const ScalarRules = Dict{RawExpression, RawExpression}
+const NO_SCALAR_SUBS = compile_rules()
 const NO_TIME_PARAMETER = ()
 const NO_PARAMETER = ()
-const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), ScalarRules())
+const EMPTY_SUBSTITUTION_RULES = SubstitutionRules(OpRules{BuiltinAlgebras}(), NO_SCALAR_SUBS)
 
 expand_parameter(::Tuple{}) = EMPTY_SUBSTITUTION_RULES
+expand_parameter(r::ScalarSubstitutionRules) =
+    isempty(r) ? EMPTY_SUBSTITUTION_RULES : SubstitutionRules(OpRules{BuiltinAlgebras}(), r)
 function expand_parameter(parameter::AbstractDict)
     isempty(parameter) && return EMPTY_SUBSTITUTION_RULES
     A = algebra_union(pair_algebras, parameter)
@@ -12,22 +15,22 @@ end
 
 function expand_parameter(::Type{A}, parameter::AbstractDict) where {A}
     op_rules = OpRules{A}()
-    scalar_rules = ScalarRules()
+    scalar_pairs = Dict{Any, Any}()
     for (k, v) in parameter
-        add_parameter_rule!(op_rules, scalar_rules, k, v)
+        add_parameter_rule!(op_rules, scalar_pairs, k, v)
     end
     add_adjoint_rules!(op_rules)
-    return SubstitutionRules(op_rules, scalar_rules)
+    return SubstitutionRules(op_rules, compile_rules(scalar_pairs))
 end
 
-function add_parameter_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k::Complex, v)
-    scalar_rules[raw_rule(real(k))] = raw_rule(real(v))
+function add_parameter_rule!(op_rules::OpRules, scalar_pairs::Dict{Any, Any}, k::Complex, v)
+    scalar_pairs[raw_rule(real(k))] = raw_rule(real(v))
     ik = raw_rule(imag(k))
-    SymbolicUtils.isconst(ik) || (scalar_rules[ik] = raw_rule(imag(v)))
+    SymbolicUtils.isconst(ik) || (scalar_pairs[ik] = raw_rule(imag(v)))
     return op_rules
 end
-add_parameter_rule!(op_rules::OpRules, scalar_rules::ScalarRules, k, v) =
-    add_substitution_rule!(op_rules, scalar_rules, k, v)
+add_parameter_rule!(op_rules::OpRules, scalar_pairs::Dict{Any, Any}, k, v) =
+    add_substitution_rule!(op_rules, scalar_pairs, k, v)
 
 normalize_time_parameter(::Tuple{}) = NO_TIME_PARAMETER
 function normalize_time_parameter(time_parameter::AbstractDict)
@@ -172,7 +175,53 @@ function check_time_variables(c::Complex{Num}, basevars::Vector{Num})
     )
 end
 
+function try_compile_program(c::Coeff, vars::Vector{Num})::Union{Nothing, EvalProgram{ScalarOutput}}
+    try
+        return compile_eval(c, vars)
+    catch err
+        err isa ArgumentError && return nothing
+        rethrow()
+    end
+end
+
+struct CompiledCoeff
+    prog::EvalProgram{ScalarOutput}
+    scratches::Vector{Vector{ComplexF64}}
+end
+
+function CompiledCoeff(prog::EvalProgram{ScalarOutput})
+    nt = max(1, Threads.maxthreadid())
+    scratches = [eval_scratch(ComplexF64, prog) for _ in 1:nt]
+    return CompiledCoeff(prog, scratches)
+end
+
+@inline compiled_coeff_scalar_type() = ComplexF64
+@inline compiled_coeff_scalar_type(::T) where {T} = promote_type(ComplexF64, T)
+@inline compiled_coeff_scalar_type(::T, rest...) where {T} =
+    promote_type(T, compiled_coeff_scalar_type(rest...))
+
+function (f::CompiledCoeff)(vals::Vararg{Any, N}) where {N}
+    T = compiled_coeff_scalar_type(vals...)
+    if T === ComplexF64
+        tid = Threads.threadid()
+        scratches = f.scratches
+        scratch = tid <= length(scratches) ? @inbounds(scratches[tid]) : eval_scratch(ComplexF64, f.prog)
+        return f.prog(scratch, vals)
+    end
+    return f.prog(T, vals)
+end
+
+function compile_coeff(c::Coeff, vars...)
+    var_vec = Num[Num(v) for v in vars]
+    prog = try_compile_program(c, var_vec)
+    prog !== nothing && return CompiledCoeff(prog)
+    return compile_coeff(to_num(c), vars...)
+end
+
 function compile_coeff(c::Complex{Num}, vars...)
+    var_vec = Num[Num(v) for v in vars]
+    prog = try_compile_program(to_cnum(c), var_vec)
+    prog !== nothing && return CompiledCoeff(prog)
     f_re = build_function(real(c), vars...; expression = Val(false))
     f_im = build_function(imag(c), vars...; expression = Val(false))
     g_re = f_re isa Tuple ? first(f_re) : f_re
@@ -198,7 +247,7 @@ end
 
 const EMPTY_SPLIT_SCALAR_RULES = SplitScalarRules(ScalarRules(), ScalarRules(), false)
 
-function split_scalar_subs(scalar_subs::AbstractDict)
+function split_scalar_subs(scalar_subs::Union{AbstractDict, ScalarSubstitutionRules})
     isempty(scalar_subs) && return EMPTY_SPLIT_SCALAR_RULES
     sub_re = ScalarRules()
     sub_im = ScalarRules()
@@ -284,7 +333,7 @@ end
 
 @noinline not_const_error(x) = throw(ArgumentError("cannot reduce symbolic expression $x to a concrete number"))
 
-to_complex(c::Coeff) = is_native(c) ? to_float_scalar(native_scalar(c)) : to_complex(to_num(c))
+to_complex(c::Coeff) = is_native(c) ? evaluate(ComplexF64, c) : to_complex(to_num(c))
 function to_complex(x)
     x isa ComplexF64 && return x
     x isa Complex{Num} && return reduce_const(real(x)) + im * reduce_const(imag(x))

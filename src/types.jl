@@ -48,6 +48,52 @@ is meant.
 """
 @enum SiteCmp::UInt8 Less Equal Undetermined Greater
 
+const RawExpression = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}
+const RAW_ZERO = SymbolicUtils.Const{SymbolicUtils.SymReal}(0)
+
+const CNUM_ZERO = zero(Coeff)
+const CNUM_ONE = one(Coeff)
+const CNUM_NEG1 = -CNUM_ONE
+const CNUM_IM = to_cnum(im)
+const CNUM_NEG_IM = -CNUM_IM
+const CNUM_HALF = to_cnum(1 // 2)
+
+@inline is_call_of(x::SymbolicUtils.BasicSymbolic, op::F) where {F} =
+    SymbolicUtils.iscall(x) && SymbolicUtils.operation(x) === op
+
+function has_subterm(pred::F, x) where {F}
+    x isa SymbolicUtils.BasicSymbolic || return false
+    pred(x) && return true
+    SymbolicUtils.iscall(x) || return false
+    return any(argument -> has_subterm(pred, argument), SymbolicUtils.arguments(x))
+end
+
+@inline function raw_depends_on(x, variable)
+    isequal(x, variable) && return true
+    x isa SymbolicUtils.BasicSymbolic || return false
+    SymbolicUtils.iscall(x) || return false
+    return any(argument -> raw_depends_on(argument, variable), SymbolicUtils.arguments(x))
+end
+
+@inline function iszero_num(x::Num)
+    v = SymbolicUtils.unwrap(x)
+    v isa Number && return iszero(v)
+    return isequal(x, Num(0))
+end
+
+function insertion_sort!(v::AbstractVector, lt::F) where {F}
+    @inbounds for i in 2:length(v)
+        x = v[i]
+        j = i - 1
+        while j >= 1 && lt(x, v[j])
+            v[j + 1] = v[j]
+            j -= 1
+        end
+        v[j + 1] = x
+    end
+    return v
+end
+
 function position_of(pred::F, v::Union{AbstractVector, Tuple}) where {F}
     for i in eachindex(v)
         pred(v[i]) && return i

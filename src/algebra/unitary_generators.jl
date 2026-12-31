@@ -202,18 +202,7 @@ function exact_rotation_pair!(relations::Vector{ParamRelation}, rate::CNum, θ::
     return trig_pair!(relations, exact_real_argument(rate, θ))
 end
 
-function rational_square_root(square::CNum)
-    none = (0, 0 // 1)
-    is_native(square) || return none
-    z = native_scalar(square)
-    iszero(imag(z)) || return none
-    x = real(z)
-    (x isa Rational{Int} && !iszero(x)) || return none
-    magnitude = Rational{BigInt}(abs(x))
-    exact, root = exact_rational_root(magnitude, 1 // 2)
-    exact || return none
-    return Int(sign(x)), Rational{Int}(root)
-end
+rational_square_root(square::CNum) = try_rational_sqrt(square)
 
 is_real_scaled_phase(terms::Vector{PhaseTerm}) =
     length(terms) == 1 && coefficient_is_real(only(terms).amplitude)

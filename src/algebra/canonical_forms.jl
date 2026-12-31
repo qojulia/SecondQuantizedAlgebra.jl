@@ -36,28 +36,6 @@ function normal_order(q::QAdd{A}) where {A}
     return QAdd(out, copy(q.indices))
 end
 
-function simplify_raw_component(x; kwargs...)
-    return Num(SymbolicUtils.simplify(SymbolicUtils.expand(x); kwargs...))
-end
-
-contains_division(x) = has_subterm(y -> is_call_of(y, /), x)
-
-function simplify_prefactor(x::CNum; kwargs...)
-    is_native(x) && return x
-    is_poly(x) && return reduce_trig(x)
-    tail = x.tail
-    if !contains_phase(tail.expr) && !contains_division(tail.expr)
-        re, im = raw_realimag(tail.expr)
-        return cnum(
-            simplify_raw_component(re; kwargs...), simplify_raw_component(im; kwargs...),
-        )
-    end
-    expanded = SymbolicUtils.expand(tail.expr)
-    return to_cnum(simplify_raw(expanded; kwargs...))
-end
-
-SymbolicUtils.simplify(c::Coeff; kwargs...) = simplify_prefactor(c; kwargs...)
-
 """
     simplify(expr::QField)
 
@@ -89,7 +67,7 @@ See also [`normal_order`](@ref), [`expand`](@ref), [`expand_completeness`](@ref)
 SymbolicUtils.simplify(op::QSym; kwargs...) = to_qadd(op)
 
 SymbolicUtils.simplify(q::QAdd; kwargs...) =
-    map_coefficients(simplify_prefactor, normal_order(q))
+    map_coefficients(simplify, normal_order(q))
 
 """
     map_coefficients(f, x)
@@ -212,7 +190,7 @@ See also [`simplify`](@ref), [`taylor`](@ref).
 Symbolics.expand(s::QAdd; kwargs...) = map_coefficients(c -> expand_prefactor(c; kwargs...), s)
 Symbolics.expand(op::QSym; kwargs...) = to_qadd(op)
 
-expand_prefactor(x::CNum; kwargs...) = (is_native(x) || is_poly(x) || iszero(x)) ? x : cnum(Symbolics.expand(real(x)), Symbolics.expand(imag(x)))
+expand_prefactor(x::CNum; kwargs...) = Symbolics.expand(x; kwargs...)
 
 """
     expand_completeness(expr)

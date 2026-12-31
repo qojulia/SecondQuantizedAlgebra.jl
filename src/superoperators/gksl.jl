@@ -33,14 +33,6 @@ const CoeffMatrix = Matrix{CNum}
 
 coeff_zeros(rows::Int, columns::Int) = fill(CNUM_ZERO, rows, columns)
 
-function coeff_identity(n::Int)
-    result = coeff_zeros(n, n)
-    for k in 1:n
-        result[k, k] = CNUM_ONE
-    end
-    return result
-end
-
 function canonical_operator(operator::Union{QSym, QAdd})
     result = simplify(expand_completeness(as_side(operator)))
     isempty(result.indices) || throw(
@@ -53,7 +45,7 @@ function scalar_part(operator::QAdd)
     scalar = CNUM_ZERO
     for (term, c) in operator.arguments
         isempty(term.ops) || continue
-        scalar = simplify_prefactor(scalar + c)
+        scalar = simplify(scalar + c)
     end
     return scalar
 end
@@ -73,51 +65,15 @@ end
 
 unit_monomial(term::QTerm) = single_qadd(CNUM_ONE, term.ops, term.ne)
 
-function pivot_row!(work::CoeffMatrix, first_row::Int, column::Int)
-    for row in first_row:size(work, 1)
-        value = simplify_prefactor(work[row, column])
-        work[row, column] = value
-        iszero(value) || return row
-    end
-    return 0
-end
-
-function swap_rows!(matrix::CoeffMatrix, first_row::Int, second_row::Int)
-    first_row == second_row && return matrix
-    for column in axes(matrix, 2)
-        matrix[first_row, column], matrix[second_row, column] =
-            matrix[second_row, column], matrix[first_row, column]
-    end
-    return matrix
-end
-
 function coeff_inverse(matrix::CoeffMatrix)
-    n = LinearAlgebra.checksquare(matrix)
-    left = copy(matrix)
-    right = coeff_identity(n)
-    for column in 1:n
-        candidate = pivot_row!(left, column, column)
-        iszero(candidate) && throw(ArgumentError("jump-basis pivot block is singular"))
-        swap_rows!(left, column, candidate)
-        swap_rows!(right, column, candidate)
-        scale = inv(left[column, column])
-        for trailing in 1:n
-            left[column, trailing] = simplify_prefactor(left[column, trailing] * scale)
-            right[column, trailing] = simplify_prefactor(right[column, trailing] * scale)
-        end
-        for row in 1:n
-            row == column && continue
-            factor = simplify_prefactor(left[row, column])
-            iszero(factor) && continue
-            for trailing in 1:n
-                left[row, trailing] =
-                    simplify_prefactor(left[row, trailing] - factor * left[column, trailing])
-                right[row, trailing] =
-                    simplify_prefactor(right[row, trailing] - factor * right[column, trailing])
-            end
-        end
+    LinearAlgebra.checksquare(matrix)
+    try
+        return map(simplify, inv(map(simplify, matrix)))
+    catch err
+        err isa LinearAlgebra.SingularException &&
+            throw(ArgumentError("jump-basis pivot block is singular"))
+        rethrow()
     end
-    return right
 end
 
 function coeff_product(left::CoeffMatrix, right::CoeffMatrix)
@@ -129,7 +85,7 @@ function coeff_product(left::CoeffMatrix, right::CoeffMatrix)
             (iszero(left[row, k]) || iszero(right[k, column])) && continue
             value = value + left[row, k] * right[k, column]
         end
-        result[row, column] = simplify_prefactor(value)
+        result[row, column] = simplify(value)
     end
     return result
 end
@@ -192,9 +148,9 @@ function reduce_against!(vector::QTermDict{A}, echelon::Vector{Pair{QTerm{A}, QT
     for (pivot, row) in echelon
         entry = get(vector, pivot, CNUM_ZERO)
         iszero(entry) && continue
-        factor = simplify_prefactor(entry * inv(row[pivot]))
+        factor = simplify(entry * inv(row[pivot]))
         for (term, c) in row
-            updated = simplify_prefactor(get(vector, term, CNUM_ZERO) - factor * c)
+            updated = simplify(get(vector, term, CNUM_ZERO) - factor * c)
             iszero(updated) ? delete!(vector, term) : (vector[term] = updated)
         end
     end
@@ -318,7 +274,7 @@ function canonical_map(S::SuperOperator{A}) where {A}
         left = canonical_operator(left_operator(term))
         right = canonical_operator(right_operator(term))
         for (lt, lc) in left.arguments, (rt, rc) in right.arguments
-            c = simplify_prefactor(coefficient * lc * rc)
+            c = simplify(coefficient * lc * rc)
             iszero(c) && continue
             accumulate!(builder, c, unit_monomial(lt), unit_monomial(rt))
         end
@@ -349,7 +305,7 @@ function sandwich_pivot_matrix(canonical::SuperOperator{A}, basis::JumpBasis{A})
             isempty(rt.ops) && continue
             column = get(index, rt, 0)
             iszero(column) && continue
-            result[row, column] = simplify_prefactor(result[row, column] + coefficient * conj(rc))
+            result[row, column] = simplify(result[row, column] + coefficient * conj(rc))
         end
     end
     return result
@@ -367,7 +323,7 @@ function dissipative_map(operators::Vector{QAdd{A}}, matrix::CoeffMatrix) where 
 end
 
 function conjugate_pair(left::CNum, right::CNum)
-    iszero(simplify_prefactor(left - conj(right))) && return true
+    iszero(simplify(left - conj(right))) && return true
     difference = to_num(left) - conj(to_num(right))
     return iszero(Symbolics.expand(real(difference))) &&
         iszero(Symbolics.expand(imag(difference)))
@@ -377,9 +333,9 @@ function hermitian_part(matrix::CoeffMatrix)
     result = copy(matrix)
     for row in axes(matrix, 1), column in row:size(matrix, 2)
         conjugate_pair(matrix[row, column], matrix[column, row]) && continue
-        average = simplify_prefactor((matrix[row, column] + conj(matrix[column, row])) * CNUM_HALF)
+        average = simplify((matrix[row, column] + conj(matrix[column, row])) * CNUM_HALF)
         result[row, column] = average
-        result[column, row] = simplify_prefactor(conj(average))
+        result[column, row] = simplify(conj(average))
     end
     return result
 end
@@ -387,49 +343,17 @@ end
 const AtomPowers = Tuple{Vector{RawExpression}, Vector{Rational{Int}}}
 
 function monomial_entries(c::CNum)
-    entries = Tuple{AtomPowers, CoeffScalar}[]
-    tail = c.tail
-    if tail isa Native
-        scalar = native_scalar(c)
-        iszero(scalar) || push!(entries, ((EMPTY_SYMS, EMPTY_EXPS), scalar))
-    elseif tail isa Poly
-        for m in tail.terms
-            scalar = monomial_scalar(m)
-            iszero(scalar) || push!(entries, ((m.syms, m.exps), scalar))
-        end
-    end
-    return entries
+    return Tuple{AtomPowers, CoeffScalar}[
+        ((syms, exps), scalar) for (scalar, syms, exps) in monomials(c)
+    ]
 end
 
 scalar_magnitude(z::ComplexF64) = abs(z)
 scalar_magnitude(z::GaussianRational) = hypot(Float64(real(z)), Float64(imag(z)))
 
-function has_float_constant(node)
-    SymbolicUtils.unwrap_const(node) isa Union{Float64, ComplexF64} && return true
-    SymbolicUtils.iscall(node) || return false
-    return any(has_float_constant, SymbolicUtils.arguments(node))
-end
-
-function has_float(c::CNum)
-    tail = c.tail
-    tail isa RawSymbolicCoeff && return has_float_constant(tail.expr)
-    return any(entry -> last(entry) isa ComplexF64, monomial_entries(c))
-end
 has_float(S::SuperOperator) = any(has_float, values(S.arguments))
-has_float(matrix::CoeffMatrix) = any(has_float, matrix)
 
-function magnitude_terms(terms::Vector{Monomial{E}}) where {E}
-    return Monomial{E}[
-        Monomial{E}(ComplexF64(scalar_magnitude(monomial_scalar(m))), m.syms, m.exps)
-            for m in terms
-    ]
-end
-
-function magnitude(c::CNum)
-    is_native(c) && return native(ComplexF64(scalar_magnitude(native_scalar(c))))
-    is_poly(c) && return poly_coeff(Poly(magnitude_terms((c.tail::Poly).terms)))
-    return CNUM_ZERO
-end
+magnitude(c::CNum) = monomial_magnitude(c)
 
 magnitude(matrix::CoeffMatrix) = map(magnitude, matrix)
 
@@ -638,7 +562,7 @@ julia> using Symbolics: @variables
 julia> @variables κ::Real γ::Real;
 
 julia> kossakowski(κ * dissipator(a) + γ * dissipator(a' * a), JumpBasis(a, a + a' * a))
-2×2 Matrix{SecondQuantizedAlgebra.Coeff}:
+2×2 Matrix{ExactScalars.ExactScalar}:
  γ + κ  -γ
  -γ     γ
 ```

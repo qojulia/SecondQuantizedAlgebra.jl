@@ -30,8 +30,8 @@ end
 public_scalar(z::GaussianRational) = Complex{Rational{BigInt}}(real(z), imag(z))
 public_scalar(z::ComplexF64) = z
 
-function public_powers(m::Monomial)
-    return Pair{Num, Rational{Int}}[Num(s) => e for (s, e) in zip(m.syms, m.exps)]
+function public_powers(syms::Vector{RawExpression}, exps::Vector{Rational{Int}})
+    return Pair{Num, Rational{Int}}[Num(s) => e for (s, e) in zip(syms, exps)]
 end
 
 """
@@ -57,7 +57,7 @@ julia> has_coefficient_terms(2p^2 + sin(q)), has_coefficient_terms(p / (1 + q))
 
 See also [`coefficient_terms`](@ref).
 """
-has_coefficient_terms(c::Coeff) = is_polynomial_coeff(c)
+has_coefficient_terms(c::Coeff) = is_polynomial(c)
 has_coefficient_terms(x::Coefficient) = has_coefficient_terms(to_cnum(x))
 
 """
@@ -88,15 +88,9 @@ function coefficient_terms(c::Coeff)
     has_coefficient_terms(c) || throw(
         ArgumentError("coefficient `$(to_num(c))` is not stored as a sum of terms")
     )
-    tail = c.tail
-    if tail isa Poly
-        return CoefficientTerm[
-            CoefficientTerm(public_scalar(monomial_scalar(m)), public_powers(m))
-                for m in tail.terms if !iszero(monomial_scalar(m))
-        ]
-    end
-    scalar = native_scalar(c)
-    iszero(scalar) && return CoefficientTerm[]
-    return [CoefficientTerm(public_scalar(scalar), Pair{Num, Rational{Int}}[])]
+    return CoefficientTerm[
+        CoefficientTerm(public_scalar(scalar), public_powers(syms, exps))
+            for (scalar, syms, exps) in monomials(c)
+    ]
 end
 coefficient_terms(x::Coefficient) = coefficient_terms(to_cnum(x))

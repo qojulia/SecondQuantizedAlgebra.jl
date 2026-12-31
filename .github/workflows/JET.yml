@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/JET.yml'
       - 'src/**'
+      - 'ext/**'
+      - 'lib/**'
       - 'test/Project.toml'
       - 'test/quality/JET.jl'
       - 'Project.toml'
@@ -16,6 +18,8 @@ on:
     paths:
       - '.github/workflows/JET.yml'
       - 'src/**'
+      - 'ext/**'
+      - 'lib/**'
       - 'test/Project.toml'
       - 'test/quality/JET.jl'
       - 'Project.toml'
@@ -29,9 +33,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
+env:
+  JULIA_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+
 jobs:
   jet:
-    name: JET - Julia ${{ matrix.version }}
+    name: Quality (${{ matrix.package }}) - Julia ${{ matrix.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -42,8 +51,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version:
-          - '1'
+        include:
+          - package: SecondQuantizedAlgebra
+            version: '1'
+            project: test
+            dir: test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=".")])'
+            contracts: 'JET'
+          - package: ExactScalars
+            version: '1'
+            project: lib/ExactScalars/test
+            dir: lib/ExactScalars/test/quality
+            develop: 'Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
+            contracts: 'aqua concrete_types explicit_imports jet'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,8 +73,35 @@ jobs:
           show-versioninfo: true
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
-      - name: Set up test environment
-        run: julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-      - name: Run JET analysis
-        run: julia --project=test test/quality/JET.jl
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};package=${{ matrix.package }}
+          include-matrix: false
+      - name: Set up ${{ matrix.package }} test environment
+        run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
+      - name: Run ${{ matrix.package }} quality contracts
+        run: |
+          set -uo pipefail
+          pkg="${{ matrix.package }}"
+          project="${{ matrix.project }}"
+          dir="${{ matrix.dir }}"
+          {
+            echo "### Quality Contracts: \`${pkg}\`"
+            echo ""
+            echo "| Contract | Status | Duration |"
+            echo "| --- | --- | ---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for name in ${{ matrix.contracts }}; do
+            echo "::group::${pkg} / ${name}.jl"
+            start=$(date +%s)
+            if julia --project="${project}" "${dir}/${name}.jl"; then
+              status="PASS"
+            else
+              status="FAIL"
+              failed=1
+            fi
+            elapsed=$(( $(date +%s) - start ))
+            echo "::endgroup::"
+            echo "| \`${name}\` | ${status} | ${elapsed}s |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "${failed}"

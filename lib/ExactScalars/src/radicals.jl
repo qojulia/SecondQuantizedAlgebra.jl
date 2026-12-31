@@ -9,7 +9,7 @@ const RadicalPrime = Union{Int, BigInt}
     return s.val isa RadicalPrime
 end
 
-radical_power(::Type{E}, p::RadicalPrime, n::Int) where {E <: ExactScalar} = E(p, 0)^n
+radical_power(::Type{E}, p::RadicalPrime, n::Int) where {E <: ExactGaussian} = E(p, 0)^n
 
 @inline function needs_radical_fold(
         syms::Vector{RawExpression}, exps::Vector{Rational{Int}},
@@ -36,7 +36,7 @@ A radicand that cannot be split within the budget stays an unevaluated symbolic 
 function fold_radicals(
         ::Type{E}, scalar::Union{ComplexF64, E}, syms::Vector{RawExpression},
         exps::Vector{Rational{Int}},
-    ) where {E <: ExactScalar}
+    ) where {E <: ExactGaussian}
     osyms = RawExpression[]
     oexps = Rational{Int}[]
     sizehint!(osyms, length(syms)); sizehint!(oexps, length(exps))
@@ -58,11 +58,23 @@ end
 
 function integer_root(n::Integer, q::Int)
     target = BigInt(n)
-    guess = round(BigInt, BigFloat(target)^(one(BigFloat) / q))
-    for m in (guess - 1, guess, guess + 1)
-        m >= 0 && m^q == target && return m
+    if target < 0
+        isodd(q) || return zero(BigInt)
+        return -integer_root(-target, q)
     end
-    return guess
+    q == 1 && return target
+    iszero(target) && return zero(BigInt)
+    isone(target) && return one(BigInt)
+    q == 2 && return isqrt(target)
+    bits = ndigits(target; base = 2)
+    x = one(BigInt) << cld(bits, q)
+    qm1 = q - 1
+    while true
+        y = div(qm1 * x + div(target, x^qm1), q)
+        y >= x && return x
+        x = y
+    end
+    return
 end
 
 const RADICAL_TRIAL_BOUND = 1 << 16
@@ -104,11 +116,15 @@ function split_cofactor!(primes::Vector{BigInt}, n::BigInt, budget::Base.RefValu
         push!(primes, n)
         return true
     end
-    for k in 2:(ndigits(n; base = 2) ÷ 16)
+    max_k = ndigits(n; base = 2) ÷ 16
+    for k in 2:max_k
+        isprime(k) || continue
         r = integer_root(n, k)
         if r^k == n
+            sub = BigInt[]
+            split_cofactor!(sub, r, budget) || return false
             for _ in 1:k
-                split_cofactor!(primes, r, budget) || return false
+                append!(primes, sub)
             end
             return true
         end
@@ -199,27 +215,29 @@ function exact_rational_root(value::Rational{BigInt}, r::Rational{Int})
     return exact, exact ? (rn // rd)^numerator(r) : zero(Rational{BigInt})
 end
 
+@inline resolve_radical_fallback(x::RawExpression, ::Rational{Int}) = raw_coeff(x, true)
+
 function numeric_radical(value::Rational{BigInt}, r::Rational{Int}, x)
     exact, root = exact_rational_root(value, r)
     exact && return to_cnum(root)
-    value > 0 || return raw_coeff(x, true)
+    value > 0 || return resolve_radical_fallback(x, r)
     numerator_factors = Tuple{RadicalPrime, Int}[]
     denominator_factors = Tuple{RadicalPrime, Int}[]
-    prime_factorization!(numerator_factors, numerator(value)) || return raw_coeff(x, true)
-    prime_factorization!(denominator_factors, denominator(value)) || return raw_coeff(x, true)
+    prime_factorization!(numerator_factors, numerator(value)) || return resolve_radical_fallback(x, r)
+    prime_factorization!(denominator_factors, denominator(value)) || return resolve_radical_fallback(x, r)
     syms = RawExpression[]
     exps = Rational{Int}[]
     for (factors, sign) in ((numerator_factors, 1), (denominator_factors, -1)), (p, k) in factors
         push!(syms, radical_atom(p)); push!(exps, sign * k * r)
     end
-    return tiered(monomial_terms, EXACT_ONE, syms, exps)
+    return csr_single_term_coeff(EXACT_ONE, syms, exps)
 end
 
 
 function negative_radical(value::Rational{BigInt}, r::Rational{Int}, x, real_root::Bool)
     magnitude = numeric_radical(-value, r, x)
-    if magnitude.tail isa RawSymbolicCoeff
-        real_root && return raw_coeff(x, true)
+    if is_raw_coeff(magnitude)
+        real_root && return resolve_radical_fallback(x, r)
         return native(ComplexF64(Float64(value))^r)
     end
     unit = real_root ? EXACT_NEG1 : EXACT_IM^numerator(r)
@@ -248,7 +266,7 @@ function split_radicals(x::RawExpression)
         base, r = radical_form(f)
         if !iszero(r) && is_exact_number(base) && exact_number(base) >= 0
             c = numeric_radical(exact_number(base), r, f)
-            if is_polynomial_coeff(c)
+            if is_polynomial(c)
                 radicals = radicals * c
                 continue
             end
@@ -258,24 +276,28 @@ function split_radicals(x::RawExpression)
     return (radicals, rest)
 end
 
-function radical_factors(m::Monomial)
+function csr_radical_factors(p::Poly, i::Int, skip_k::Int = 0)
     factors = Tuple{Rational{Int}, RadicalPrime}[]
-    @inbounds for i in eachindex(m.syms)
-        s = m.syms[i]
-        is_radical_atom(s) || continue
-        e = m.exps[i]
-        p = s.val::RadicalPrime
-        if p isa Int && p < RADICAL_TRIAL_BOUND
-            k, q = mergeable_factor(factors, e)
-            if !iszero(k)
-                product, overflow = Base.mul_with_overflow(q, p)
+    lo = Int(@inbounds p.offsets[i])
+    hi = Int(@inbounds p.offsets[i + 1]) - 1
+    @inbounds for k in lo:hi
+        k == skip_k && continue
+        vid = p.var_ids[k]
+        iszero(p.var_flags[vid] & VAR_RADICAL) && continue
+        s = p.vars[vid]
+        e = p.exps[k]
+        pr = s.val::RadicalPrime
+        if pr isa Int && pr < RADICAL_TRIAL_BOUND
+            idx, q = mergeable_factor(factors, e)
+            if !iszero(idx)
+                product, overflow = Base.mul_with_overflow(q, pr)
                 if !overflow
-                    factors[k] = (e, product)
+                    factors[idx] = (e, product)
                     continue
                 end
             end
         end
-        push!(factors, (e, p))
+        push!(factors, (e, pr))
     end
     return insertion_sort!(factors, radical_factor_less)
 end

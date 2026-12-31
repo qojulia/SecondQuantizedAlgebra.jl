@@ -124,14 +124,11 @@ function index_sym_substitutions(m::AbstractDict{Index, Index})
 end
 
 function change_index(x::CNum, m::IndexMap)
-    is_native(x) && return x
-    tail = x.tail
-    if tail isa RawSymbolicCoeff
-        raw = change_index(Num(tail.expr), m)
-        isequal(raw, Num(tail.expr)) && return x
-        result = SymbolicUtils.unwrap(raw)
-        is_numeric_const(result) && return const_coeff(result)
-        return raw_coeff(result, tail.known_real)
+    (is_native(x) || renames_nothing(m)) && return x
+    if has_symbolic_complex(x)
+        raw = to_symbolic(x)
+        mentions_renamed(raw, m) || return x
+        return to_cnum(check_not_identical(Symbolics.substitute(raw, index_sym_substitutions(m))))
     end
     raw_re, raw_im = realimag(x)
     return cnum(change_index(raw_re, m), change_index(raw_im, m))
@@ -224,7 +221,7 @@ function depends_on_index_term(c::CNum, ops::Vector{<:Op}, idx::Index)
     for op in ops
         op.index == idx && return true
     end
-    return coefficient_depends_on(c, SymbolicUtils.unwrap(index_sym(idx)))
+    return depends_on(c, index_sym(idx))
 end
 
 function depends_on_scope_index(

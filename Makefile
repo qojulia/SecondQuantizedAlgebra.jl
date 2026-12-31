@@ -9,29 +9,43 @@ setup:
 	${JULIA} -e 'using Pkg; Pkg.Apps.add("Runic")'
 
 format: ## Format all Julia files with Runic
-	runic --inplace src/ ext/ test/ benchmark/ examples/ docs/
+	runic --inplace src/ ext/ lib/ test/ benchmark/ examples/ docs/
 
 servedocs:
+	${JULIA} --project=docs -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=docs docs/make_md_examples.jl
 	${JULIA} --project=docs -e 'using LiveServer; LiveServer.servedocs(skip_files=[joinpath("docs", "src", "changelog.md")])'
 
 test:
-	${JULIA} --project -e 'using Pkg; Pkg.resolve(); Pkg.test()'
+	${JULIA} --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars")); Pkg.resolve(); Pkg.test()'
+
+test-exact:
+	${JULIA} --project=lib/ExactScalars/test -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars")); Pkg.instantiate()'
+	${JULIA} --project=lib/ExactScalars/test lib/ExactScalars/test/runtests.jl
 
 jet:
-	${JULIA} --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=test -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	${JULIA} --project=test test/quality/JET.jl
 
 docs:
-	${JULIA} --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=docs -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=docs docs/make.jl
 
+docs-exact:
+	${JULIA} --project=lib/ExactScalars/docs -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars")); Pkg.instantiate()'
+	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=lib/ExactScalars/docs lib/ExactScalars/docs/make.jl
+
+servedocs-exact:
+	${JULIA} --project=lib/ExactScalars/docs -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars")); Pkg.instantiate()'
+	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=lib/ExactScalars/docs lib/ExactScalars/docs/make_md_examples.jl
+	${JULIA} --project=lib/ExactScalars/docs -e 'using LiveServer; LiveServer.servedocs(; foldername="lib/ExactScalars/docs")'
+
 bench:
-	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	${JULIA} --project=benchmark benchmark/runbenchmarks.jl
 
 benchlocal: ## Run benchmarks, save to data/, and print changelog
-	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+	${JULIA} --project=benchmark -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=pwd())]); Pkg.instantiate()'
 	${JULIA} --project=benchmark benchmark/runbenchmarks_local.jl
 
 changelog: ## Format Changelog.md with Changelog.jl
@@ -44,12 +58,15 @@ help:
 	@echo " - make setup: install the dependencies for make command"
 	@echo " - make format: format codes with JuliaFormatter"
 	@echo " - make test: run the tests"
+	@echo " - make test-exact: run ExactScalars standalone tests"
 	@echo " - make jet: run JET static analysis"
 	@echo " - make docs: instantiate and build the documentation"
+	@echo " - make docs-exact: instantiate and build ExactScalars documentation"
 	@echo " - make servedocs: serve the documentation locally"
+	@echo " - make servedocs-exact: serve ExactScalars documentation locally"
 	@echo " - make bench: run the benchmarks"
 	@echo " - make benchlocal: run benchmarks, save results, and print changelog"
 	@echo " - make changelog: format Changelog.md with Changelog.jl"
 	@echo " - make all: run every commands in the above order"
 
-.PHONY: default setup format test jet docs servedocs bench benchlocal changelog all help
+.PHONY: default setup format test test-exact jet docs docs-exact servedocs servedocs-exact bench benchlocal changelog all help

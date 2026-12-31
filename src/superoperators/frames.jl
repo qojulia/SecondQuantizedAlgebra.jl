@@ -1,7 +1,6 @@
 function reduce_params(S::SuperOperator, relations::Vector{ParamRelation})
     isempty(relations) && return S
-    scratch = ParamRelation[]
-    return map_coefficients(c -> reduce_all(c, relations, true, scratch), S)
+    return map_coefficients(c -> reduce_relations(c, relations), S)
 end
 
 function conjugate(S::SuperOperator{A}, U::UnitaryTransform{<:Any, A}) where {A}

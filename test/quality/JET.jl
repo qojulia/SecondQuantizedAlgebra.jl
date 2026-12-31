@@ -3,12 +3,11 @@ import SecondQuantizedAlgebra: is_collective_transition, is_create, is_destroy, 
 using Test
 using JET
 using QuantumOpticsBase: FockBasis, ManyBodyBasis, NLevelBasis, SpinBasis, LazyKet, basisstate, bosonstates, coherentstate, dense, destroy, fockstate, nlevelstate, tensor
-using LinearAlgebra: det, dot, norm
 using Symbolics: Equation, Num
 using Latexify: latexify
 using QuantumToolbox: QuantumToolbox
 import SciMLOperators as SO
-using SecondQuantizedAlgebra: Coeff, coefficient_terms, canonical_isless, QAdd, SuperBuilder, LindbladianBuilder, accumulate!, build, compose, support_basis, kossakowski, independent_basis, hamiltonian, channels, jump, partner, scope, formal_terms, poly, coefficient, map_coefficients, displacement, harmonics, secular, harmonic, n_levels, transition_levels, ground_state, operator_axis, SuperOperator, SuperExpr, sprepost, spre, spost, liouvillian, to_numeric_master, constraint_pairs, expect, exponential_form, expim, get_sum_body, get_sum_indices, get_sum_non_equal, indexed_sum, phase_terms, rename, set_acts_on, to_cnum, to_num, transition_superscript, trigonometric_form
+using SecondQuantizedAlgebra: coefficient_terms, canonical_isless, QAdd, SuperBuilder, LindbladianBuilder, accumulate!, build, compose, support_basis, kossakowski, independent_basis, hamiltonian, channels, jump, partner, scope, formal_terms, poly, coefficient, map_coefficients, displacement, harmonics, secular, harmonic, n_levels, transition_levels, ground_state, operator_axis, SuperOperator, SuperExpr, sprepost, spre, spost, liouvillian, to_numeric_master, constraint_pairs, expect, exponential_form, expim, get_sum_body, get_sum_indices, get_sum_non_equal, indexed_sum, rename, set_acts_on, transition_superscript, trigonometric_form
 
 const TARGETS = (
     SecondQuantizedAlgebra,
@@ -130,8 +129,6 @@ end
         B = Bogoliubov(a, bogo_matrix)
         fock_reference = ω * ad * a - im * κ * cos(ωd * t) * (a - ad)
         quadrature_reference = (ω / 2) * (xx^2 + pp^2) + η * cos(ωd * t) * xx
-        c = to_cnum(g)
-        C = [to_cnum(g) to_cnum(1); to_cnum(Δ) to_cnum(2)]
 
         # Tavis-Cummings with indexed atoms
         hi = FockSpace(:cavity) ⊗ NLevelSpace(:atom, 2)
@@ -286,20 +283,10 @@ end
             test_entries(
                 [
                     ("exact and symbolic coefficients", () -> (g + Δ)^2 * a * ad + sqrt(2) * g * a + (1 // 2) * ad),
-                    ("to_num", () -> to_num(to_cnum(2g))),
                     ("get_prefactor", () -> get_prefactor(2g * a)),
                     ("exponential_form(cos(ωt) a)", () -> exponential_form(cos(ω * t) * a)),
                     ("trigonometric_form(expim(ωt) a)", () -> trigonometric_form(expim(ω * t) * a)),
-                    ("phase_terms(exponential_form(cos(ωt)))", () -> phase_terms(exponential_form(cos(ω * t)))),
-                    ("expim(ωt) * expim(θ)", () -> expim(ω * t) * expim(θ)),
-                    ("substitute(expim(ωt), ω => θ)", () -> substitute(expim(ω * t), Dict(ω => θ))),
-                    ("real / abs2 of a phase", () -> (real(expim(θ)), abs2(expim(θ)))),
-                    ("Coeff arithmetic", () -> (c + 1, c - c, 2c, c / 2, c / c, c^2, -c, conj(c), isone(c), zero(c))),
-                    ("Coeff linear algebra", () -> (det(C), norm(Coeff[to_cnum(3), to_cnum(4)]), norm(expim(θ)), dot(c, c))),
-                    ("simplify(Coeff)", () -> simplify(c + c)),
                     ("phase forms of operators", () -> (exponential_form(a), trigonometric_form(a))),
-                    ("recognized sum and product", () -> (to_cnum(g * Δ + Δ^2 + 2), to_cnum(3 * g * Δ * sqrt(2) * (g + Δ)))),
-                    ("to_num with merged radicals", () -> to_num(to_cnum(sqrt(Num(3)) * sqrt(Num(5)) * g))),
                     ("coefficient_terms", () -> coefficient_terms(g^2 + 2g + 3)),
                     ("simplify trigonometric identity", () -> simplify((cos(θ)^2 + sin(θ)^2) * a)),
                     ("map_coefficients", () -> map_coefficients(x -> 2x, Hp)),

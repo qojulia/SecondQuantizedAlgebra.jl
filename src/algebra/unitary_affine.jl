@@ -12,7 +12,7 @@ end
 function validated_action(blocks::Vector{AffineBlock{A}}, relations::Vector{ParamRelation}) where {A}
     isempty(blocks) && unitary_error("an affine action needs at least one block")
     validate_disjoint_blocks(blocks)
-    usable = all(is_usable_rel, relations) ? relations : filter(is_usable_rel, relations)
+    usable = all(is_usable_relation, relations) ? relations : filter(is_usable_relation, relations)
     return AffineAction(blocks, usable)
 end
 
@@ -81,9 +81,9 @@ function AffineAction(
     return validated_action(AffineBlock{A}[AffineBlock(structure, basis, linear, shift)], relations)
 end
 
-function reduce_affine(c::CNum, relations::Vector{ParamRelation}, scratch::Vector{ParamRelation})
+function reduce_affine(c::CNum, relations::Vector{ParamRelation}, ::Vector{ParamRelation})
     isempty(relations) && return c
-    return reduce_all(c, relations, true, scratch)
+    return reduce_relations(c, relations)
 end
 
 dagger_linear(linear::Matrix{CNum}) = Matrix{CNum}(linear')
@@ -329,34 +329,34 @@ end
 canonical_transform(action::AffineAction{A}) where {A} =
     validated_transform(action, zero_qadd(A), StaticTime())
 
-function substitute_relation(r::ParamRelation, rules::AbstractDict)
-    hi = Symbolics.substitute(r.hi, rules)
-    lo = Symbolics.substitute(r.lo, rules)
+function substitute_relation(r::ParamRelation, rules::ScalarSubstitutionRules)
+    hi = Num(SymbolicUtils.substitute(SymbolicUtils.unwrap(r.hi), rules))
+    lo = Num(SymbolicUtils.substitute(SymbolicUtils.unwrap(r.lo), rules))
     return ParamRelation(hi, lo, r.sign)
 end
 
-function substitute_affine_block(block::AffineBlock, rules::AbstractDict)
+function substitute_affine_block(block::AffineBlock, rules::ScalarSubstitutionRules)
     n = length(block.basis)
     linear = Matrix{CNum}(undef, n, n)
     shift = Vector{CNum}(undef, n)
     for j in 1:n, i in 1:n
-        linear[i, j] = substitute_cnum(block.linear[i, j], rules)
+        linear[i, j] = substitute(block.linear[i, j], rules)
     end
     for i in 1:n
-        shift[i] = substitute_cnum(block.shift[i], rules)
+        shift[i] = substitute(block.shift[i], rules)
     end
     return AffineBlock(block.structure, block.basis, linear, shift)
 end
 
-function substitute_affine_action(action::AffineAction{A}, rules::AbstractDict) where {A}
+function substitute_affine_action(action::AffineAction{A}, rules::ScalarSubstitutionRules) where {A}
     blocks = AffineBlock{A}[substitute_affine_block(block, rules) for block in action.blocks]
     relations = ParamRelation[substitute_relation(r, rules) for r in action.relations]
     return validated_action(blocks, relations)
 end
 
-substitute_time(time::StaticTime, ::AbstractDict) = time
-function substitute_time(time::DynamicTime, rules::AbstractDict)
-    substituted = Symbolics.substitute(time.variable, rules)
+substitute_time(time::StaticTime, ::ScalarSubstitutionRules) = time
+function substitute_time(time::DynamicTime, rules::ScalarSubstitutionRules)
+    substituted = Num(SymbolicUtils.substitute(SymbolicUtils.unwrap(time.variable), rules))
     isequal(substituted, time.variable) || unitary_error(
         "substitution of the differentiation variable `$(time.variable)` is not supported",
     )
@@ -373,29 +373,12 @@ function validate_transform_substitution_rules(rules::AbstractDict)
     return rules
 end
 
-function conjugation_closed_substitutions(rules::AbstractDict)
-    closed = copy(scalar_substitution_rules(rules))
-    for (from, to) in rules
-        add_conjugate_rule!(closed, from, to)
-    end
-    return closed
-end
-
-add_conjugate_rule!(closed::ScalarRules, from, to) = closed
-function add_conjugate_rule!(closed::ScalarRules, from::Union{Num, RawExpression}, to::Union{Number, RawExpression})
-    raw_from = raw_rule(from)
-    conjugated_from = raw_conj(raw_from)
-    isequal(conjugated_from, raw_from) && return closed
-    closed[conjugated_from] = raw_rule(conj(to))
-    return closed
-end
-
 function SymbolicUtils.substitute(U::UnitaryTransform{T}, rules::AbstractDict) where {T}
     validate_transform_substitution_rules(rules)
     isempty(rules) && return U
-    closed_rules = conjugation_closed_substitutions(rules)
+    closed_rules = with_conjugate_rules(compile_rules(rules))
     time = substitute_time(U.time, closed_rules)
     action = substitute_affine_action(U.action, closed_rules)
-    gauge = substitute(U.gauge, closed_rules)
+    gauge = substitute_with(U.gauge, SubstitutionRules(OpRules{BuiltinAlgebras}(), closed_rules))
     return validated_transform(action, gauge, time)
 end

@@ -51,7 +51,7 @@ function harmonic_drives(drive::Vector{CNum}, t::Num)
     variable = SymbolicUtils.unwrap(t)
     components = Tuple{CNum, Vector{CNum}}[]
     for (row, entry) in enumerate(drive), term in phase_terms(entry)
-        coefficient_depends_on(term.amplitude, variable) && unitary_error(
+        depends_on(term.amplitude, variable) && unitary_error(
             "`DisplacementFrame` supports finite harmonic drives, not the " *
                 "time-dependent envelope `$(to_num(term.amplitude))`",
         )
@@ -59,18 +59,12 @@ function harmonic_drives(drive::Vector{CNum}, t::Num)
         raw_depends_on(SymbolicUtils.unwrap(frequency), variable) && unitary_error(
             "`DisplacementFrame` requires a phase linear in `$t`; got `$(term.phase)`",
         )
-        component = iszero(term.phase) ? term.amplitude : term.amplitude * phase_coeff(term.phase)
+        component = iszero(term.phase) ? term.amplitude : term.amplitude * expim(term.phase)
         k = frequency_slot(components, to_cnum(frequency), length(drive))
         rhs = last(components[k])
         rhs[row] = rhs[row] + component
     end
     return components
-end
-
-function cramer_column(matrix::Matrix{CNum}, column::Int, rhs::Vector{CNum})
-    replaced = copy(matrix)
-    replaced[:, column] = rhs
-    return LinearAlgebra.det(replaced)
 end
 
 resonance_check(denominator::CNum, frequency::CNum) = iszero(denominator) && unitary_error(
@@ -97,11 +91,15 @@ function steady_shift(drift::LinearDrift, components::Vector{Tuple{CNum, Vector{
                 (i == j ? drift.scale * frequency : CNUM_ZERO) - drift.rate[i, j]
                     for i in block, j in block
             ]
-            denominator = LinearAlgebra.det(response)
-            resonance_check(denominator, frequency)
+            solution = try
+                response \ rhs
+            catch err
+                err isa LinearAlgebra.SingularException && resonance_check(CNUM_ZERO, frequency)
+                rethrow()
+            end
             for (k, row) in enumerate(block)
                 row <= m || continue
-                shift[row] = shift[row] + cramer_column(response, k, rhs) / denominator
+                shift[row] = shift[row] + solution[k]
             end
         end
     end
@@ -132,7 +130,7 @@ function displacement_frame(drift::LinearDrift, t::Num)
     tt = time_or_throw(t)
     variable = SymbolicUtils.unwrap(tt)
     for entry in drift.rate
-        coefficient_depends_on(entry, variable) && unitary_error(
+        depends_on(entry, variable) && unitary_error(
             "`DisplacementFrame` requires a time-independent linear response; " *
                 "got `$(to_num(entry))`",
         )

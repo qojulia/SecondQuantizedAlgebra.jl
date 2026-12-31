@@ -77,10 +77,6 @@ function latex_native_term(z::Union{ComplexF64, GaussianRational{Int}}, ops::Vec
     return latex_pf_term(complex(r, i), ops)
 end
 
-@latexrecipe function f(c::Coeff)
-    return latex_term(c, no_ops(BuiltinAlgebras))
-end
-
 const LATEX_FRAGMENT = Union{String, Symbol, QSym, Number, SymbolicUtils.BasicSymbolic}
 
 needs_pf_brackets(pf::Number) = false
@@ -92,8 +88,7 @@ needs_pf_brackets(pf::SymbolicUtils.BasicSymbolic) = is_call_to(pf, (/, +))
 
 function latex_term(c::CNum, ops::Vector{<:Op})
     is_native(c) && return latex_native_term(native_scalar(c), ops)
-    tail = c.tail
-    tail isa Poly && has_complex_atom(tail) && return latex_pf_term(poly_to_raw(tail), ops)
+    has_symbolic_complex(c) && return latex_pf_term(to_symbolic(c), ops)
     re, im = realimag(c)
     iszero_num(im) && return latex_pf_term(SymbolicUtils.unwrap(re), ops)
     return latex_pf_term(Complex(re, im), ops)
@@ -166,11 +161,6 @@ function Symbolics._toexpr_op(::AvgFunc, args; kwargs...)
     return latex_avg_expr(only(args))
 end
 
-function Symbolics._toexpr_op(::typeof(expim), args; kwargs...)
-    neg, body = split_phase_sign(only(args))
-    return "e^{$(neg ? "-" : "")i $(latex_inline(body))}"
-end
-
 function Symbolics._toexpr_op(::SumFunc, args; kwargs...)
     scope = scope_of(args[2])
     body = args[1]
@@ -201,7 +191,7 @@ end
     return length(terms) == 1 ? only(terms) : Expr(:call, :+, terms...)
 end
 
-const QLaTeX = Union{QField, Coeff, SuperOperator, SuperExpr, Lindbladian}
+const QLaTeX = Union{QField, SuperOperator, SuperExpr, Lindbladian}
 Base.show(io::IO, ::MIME"text/latex", x::QLaTeX) = write(io, latex_string(latexify(x)))
 Base.show(io::IO, ::MIME"text/markdown", x::QLaTeX) = show(io, MIME"text/latex"(), x)
 Base.show(io::IO, ::MIME"text/latex", x::AbstractArray{<:QLaTeX}) =

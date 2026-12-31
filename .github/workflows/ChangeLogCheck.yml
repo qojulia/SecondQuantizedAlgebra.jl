@@ -25,6 +25,9 @@ jobs:
             user_facing:
               - 'src/**'
               - 'ext/**'
+              - 'lib/*/src/**'
+              - 'lib/*/ext/**'
+              - 'lib/*/Project.toml'
               - 'Project.toml'
             changelog:
               - 'Changelog.md'

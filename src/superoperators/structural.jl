@@ -24,7 +24,7 @@ map_coefficients(f::F, S::SuperOperator) where {F} =
     superop_pruned(mapped_terms(f, S.arguments, S.indices), copy(S.indices))
 
 SymbolicUtils.simplify(S::SuperOperator; kwargs...) =
-    map_coefficients(c -> simplify_prefactor(c; kwargs...), normal_order(S))
+    map_coefficients(c -> simplify(c; kwargs...), normal_order(S))
 Symbolics.expand(S::SuperOperator; kwargs...) =
     map_coefficients(c -> expand_prefactor(c; kwargs...), S)
 exponential_form(S::SuperOperator) = map_coefficients(exponential_form, S)

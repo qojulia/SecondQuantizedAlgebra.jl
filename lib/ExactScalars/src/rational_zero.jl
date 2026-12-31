@@ -1,6 +1,6 @@
 struct RationalForm
-    num::Coeff
-    den::Coeff
+    num::ExactScalar
+    den::ExactScalar
 end
 
 const RATIONAL_FAIL = RationalForm(CNUM_ZERO, CNUM_ZERO)
@@ -8,14 +8,17 @@ const RATIONAL_TERM_BUDGET = 256
 const RATIONAL_INNER_SUM_BUDGET = 16
 
 @inline is_failed_form(r::RationalForm) = iszero(r.den)
-@inline polynomial_term_count(c::Coeff) = c.tail isa Poly ? length(c.tail.terms) : 1
-@inline within_term_budget(a::Coeff, b::Coeff, budget::Int = RATIONAL_TERM_BUDGET) =
+@inline polynomial_term_count(c::ExactScalar) = c.tail isa Poly ? poly_nterms(c.tail) : 1
+@inline within_term_budget(a::ExactScalar, b::ExactScalar, budget::Int = RATIONAL_TERM_BUDGET) =
     polynomial_term_count(a) * polynomial_term_count(b) <= budget
 
-function checked_rational_form(num::Coeff, den::Coeff)
-    (is_polynomial_coeff(num) && is_polynomial_coeff(den)) || return RATIONAL_FAIL
-    polynomial_term_count(num) <= RATIONAL_TERM_BUDGET || return RATIONAL_FAIL
-    polynomial_term_count(den) <= RATIONAL_TERM_BUDGET || return RATIONAL_FAIL
+function checked_rational_form(num::ExactScalar, den::ExactScalar)
+    (
+        is_polynomial(num) && is_polynomial(den) &&
+            !has_float(num) && !has_float(den) &&
+            polynomial_term_count(num) <= RATIONAL_TERM_BUDGET &&
+            polynomial_term_count(den) <= RATIONAL_TERM_BUDGET
+    ) || return RATIONAL_FAIL
     return RationalForm(num, den)
 end
 
@@ -30,23 +33,30 @@ function rational_form_add(a::RationalForm, b::RationalForm, budget::Int)
     (is_failed_form(a) || is_failed_form(b)) && return RATIONAL_FAIL
     isequal(a.den, b.den) && return checked_rational_form(a.num + b.num, a.den)
     (
-        within_term_budget(a.num, b.den, budget) && within_term_budget(b.num, a.den, budget) &&
+        within_term_budget(a.num, b.den, budget) &&
+            within_term_budget(b.num, a.den, budget) &&
             within_term_budget(a.den, b.den, budget)
     ) || return RATIONAL_FAIL
-    num = a.num * b.den + b.num * a.den
-    return checked_rational_form(num, a.den * b.den)
+    return checked_rational_form(a.num * b.den + b.num * a.den, a.den * b.den)
 end
 
 @inline Base.inv(a::RationalForm) =
     (is_failed_form(a) || iszero(a.num)) ? RATIONAL_FAIL : RationalForm(a.den, a.num)
 
 function Base.:^(base::RationalForm, n::Int)
-    n == typemin(Int) && return RATIONAL_FAIL
+    (n == typemin(Int) || is_failed_form(base)) && return RATIONAL_FAIL
     n < 0 && return inv(base)^(-n)
-    result = RationalForm(CNUM_ONE, CNUM_ONE)
-    for _ in 1:n
-        result *= base
-        is_failed_form(result) && return RATIONAL_FAIL
+    result, power, k = RationalForm(CNUM_ONE, CNUM_ONE), base, n
+    while k > 0
+        if isodd(k)
+            result *= power
+            is_failed_form(result) && return RATIONAL_FAIL
+        end
+        k >>= 1
+        if k > 0
+            power *= power
+            is_failed_form(power) && return RATIONAL_FAIL
+        end
     end
     return result
 end
@@ -54,15 +64,15 @@ end
 Base.:+(a::RationalForm, b::RationalForm) = rational_form_add(a, b, RATIONAL_INNER_SUM_BUDGET)
 Base.:/(a::RationalForm, b::RationalForm) = a * inv(b)
 
-function rational_form(c::Coeff)
-    tail = c.tail
+function rational_form(c::ExactScalar)
+    tail = coeff_tail(c)
     tail isa RawSymbolicCoeff && return rational_form(tail.expr)
-    return RationalForm(c, CNUM_ONE)
+    tail isa RatFunc &&
+        return checked_rational_form(poly_coeff(tail.num), poly_coeff(den_product_poly(tail.den)))
+    return checked_rational_form(c, CNUM_ONE)
 end
 
-rational_form(x::RawExpression) = fold_tree(rational_leaf, x)
-rational_leaf(x::RawExpression) = checked_rational_form(to_cnum(x), CNUM_ONE)
-rational_form(x) = RATIONAL_FAIL
+rational_form(x::RawExpression) = fold_tree(u -> checked_rational_form(to_cnum(u), CNUM_ONE), x)
 
 """
     sum_is_zero(a, b)
@@ -70,8 +80,8 @@ rational_form(x) = RATIONAL_FAIL
 Whether `a + b` is identically zero: two raw expressions that are structural negatives of each
 other, or two coefficients whose rational forms cancel within the term budget.
 """
-function sum_is_zero(a::Coeff, b::Coeff)
-    ta, tb = a.tail, b.tail
+function sum_is_zero(a::ExactScalar, b::ExactScalar)
+    ta, tb = coeff_tail(a), coeff_tail(b)
     if ta isa RawSymbolicCoeff && tb isa RawSymbolicCoeff && ta.known_real == tb.known_real
         (raw_is_negative_of(ta.expr, tb.expr) || raw_is_negative_of(tb.expr, ta.expr)) &&
             return true
@@ -88,35 +98,28 @@ end
     SymbolicUtils.isconst(positive) && SymbolicUtils.isconst(negative) &&
         return is_const_zero(positive + negative)
     SymbolicUtils.iscall(negative) || return false
-    op = SymbolicUtils.operation(negative)
-    args = SymbolicUtils.arguments(negative)
+    op, args = SymbolicUtils.operation(negative), SymbolicUtils.arguments(negative)
     if op === (*) && length(args) >= 2 && is_const_minus_one(args[1])
         if is_call_of(positive, *)
-            positive_args = SymbolicUtils.arguments(positive)
-            length(args) - 1 == length(positive_args) || return false
-            @inbounds for i in eachindex(positive_args)
-                isequal(args[i + 1], positive_args[i]) || return false
+            pargs = SymbolicUtils.arguments(positive)
+            length(args) - 1 == length(pargs) || return false
+            @inbounds for i in eachindex(pargs)
+                isequal(args[i + 1], pargs[i]) || return false
             end
             return true
         end
         return length(args) == 2 && isequal(args[2], positive)
-    end
-    if op === (+) && is_call_of(positive, +)
-        positive_args = SymbolicUtils.arguments(positive)
-        length(args) == length(positive_args) || return false
-        @inbounds for i in eachindex(positive_args)
-            raw_is_negative_of(positive_args[i], args[i]) || return false
+    elseif op === (+) && is_call_of(positive, +)
+        pargs = SymbolicUtils.arguments(positive)
+        length(args) == length(pargs) || return false
+        @inbounds for i in eachindex(pargs)
+            raw_is_negative_of(pargs[i], args[i]) || return false
         end
         return true
-    end
-    if op === (/) && length(args) == 2 &&
-            is_call_of(positive, /)
-        positive_args = SymbolicUtils.arguments(positive)
-        length(positive_args) == 2 || return false
-        return isequal(args[2], positive_args[2]) &&
-            (
-            raw_is_negative_of(positive_args[1], args[1]) ||
-                raw_is_negative_of(args[1], positive_args[1])
+    elseif op === (/) && length(args) == 2 && is_call_of(positive, /)
+        pargs = SymbolicUtils.arguments(positive)
+        return length(pargs) == 2 && isequal(args[2], pargs[2]) && (
+            raw_is_negative_of(pargs[1], args[1]) || raw_is_negative_of(args[1], pargs[1])
         )
     end
     return false

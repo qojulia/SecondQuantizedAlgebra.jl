@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'ext/**'
       - 'test/**'
+      - 'lib/**'
       - 'Project.toml'
   pull_request:
     branches:
@@ -18,6 +19,7 @@ on:
       - 'src/**'
       - 'ext/**'
       - 'test/**'
+      - 'lib/**'
       - 'Project.toml'
     types:
       - opened
@@ -37,22 +39,46 @@ env:
 
 jobs:
   test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
+    name: ${{ matrix.package }} - Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
+    timeout-minutes: ${{ matrix.timeout }}
     permissions: # needed to allow julia-actions/cache to proactively delete old caches that it has created
       actions: write
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        version:
-          - 'min'
-          - '1'
-        os:
-          - ubuntu-latest
-        arch:
-          - x64
+        include:
+          - package: SecondQuantizedAlgebra
+            is_root: true
+            version: 'min'
+            os: ubuntu-latest
+            arch: x64
+            timeout: 300
+          - package: SecondQuantizedAlgebra
+            is_root: true
+            version: '1'
+            os: ubuntu-latest
+            arch: x64
+            timeout: 300
+          - package: ExactScalars
+            is_root: false
+            version: 'min'
+            os: ubuntu-latest
+            arch: x64
+            timeout: 60
+            project: lib/ExactScalars/test
+            script: lib/ExactScalars/test/runtests.jl
+            develop: 'Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
+          - package: ExactScalars
+            is_root: false
+            version: '1'
+            os: ubuntu-latest
+            arch: x64
+            timeout: 60
+            project: lib/ExactScalars/test
+            script: lib/ExactScalars/test/runtests.jl
+            develop: 'Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,20 +89,63 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};package=${{ matrix.package }};version=${{ matrix.version }}
+          include-matrix: false
+
+      # Root package: develop workspace subpackages (needed on Julia 1.10 where [sources] is ignored),
+      # then build, test with coverage, and upload coverage report.
+      - name: Develop workspace packages
+        if: matrix.is_root
+        run: julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
       - uses: julia-actions/julia-buildpkg@v1
+        if: matrix.is_root
       - uses: julia-actions/julia-runtest@v1
+        if: matrix.is_root
         with:
           force_latest_compatible_version: ${{ matrix.version == 'min' && 'false' || 'auto' }}
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.is_root
+        with:
+          directories: src,ext,lib/ExactScalars/src,lib/ExactScalars/ext
       - uses: actions/upload-artifact@v7
+        if: ${{ matrix.is_root && matrix.version == 'min' }}
         with:
           name: coverage-lcov
           path: lcov.info
-        if: ${{ matrix.version == 'min' }}
       - uses: codecov/codecov-action@v7
+        if: ${{ matrix.is_root && matrix.version == 'min' }}
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
           name: codecov-umbrella
           fail_ci_if_error: false
-        if: ${{ matrix.version == 'min' }}
+
+      # Companion packages under lib/.
+      - name: Set up ${{ matrix.package }} test environment
+        if: ${{ !matrix.is_root }}
+        run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
+      - name: Run ${{ matrix.package }} suite
+        if: ${{ !matrix.is_root }}
+        run: |
+          start=$(date +%s)
+          julia --code-coverage=user --project=${{ matrix.project }} ${{ matrix.script }}
+          elapsed=$(( $(date +%s) - start ))
+          {
+            echo "### Test Suite: \`${{ matrix.package }}\`"
+            echo ""
+            echo "| Package | Julia | Duration |"
+            echo "| --- | --- | ---: |"
+            echo "| \`${{ matrix.package }}\` | ${{ matrix.version }} | ${elapsed}s |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: julia-actions/julia-processcoverage@v1
+        if: ${{ !matrix.is_root && matrix.version == '1' }}
+        with:
+          directories: lib/ExactScalars/src,lib/ExactScalars/ext
+      - uses: codecov/codecov-action@v7
+        if: ${{ !matrix.is_root && matrix.version == '1' }}
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          name: codecov-exact-coefficients
+          fail_ci_if_error: false

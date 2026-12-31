@@ -1,11 +1,11 @@
-using SecondQuantizedAlgebra
+using ExactScalars
+using ExactScalars: ExactScalar, expim, to_cnum
 using Latexify
 using LaTeXStrings
 using Symbolics: @variables
 using Test
-import SecondQuantizedAlgebra: expim, to_cnum
 
-@testset "Standalone Coeff LaTeX" begin
+@testset "Standalone ExactScalar LaTeX" begin
     @variables g κ θ
 
     cases = [
@@ -14,16 +14,19 @@ import SecondQuantizedAlgebra: expim, to_cnum
         (to_cnum(im * g), L"g ~ \mathit{i}"),
         (to_cnum(g + im * κ), L"g + \kappa ~ \mathit{i}"),
         (expim(θ), L"e^{i \theta}"),
+        (expim(g + κ), L"e^{i \left( g + \kappa \right)}"),
+        (expim(-g - κ), L"e^{-i \left( g + \kappa \right)}"),
     ]
 
     for (c, expected) in cases
-        @test c isa SecondQuantizedAlgebra.Coeff
+        @test c isa ExactScalar
         @test latexify(c) == expected
         @test repr(MIME"text/latex"(), c) == expected
+        @test repr(MIME"text/markdown"(), c) == expected
     end
 end
 
-@testset "Coeff arrays render as LaTeX arrays" begin
+@testset "ExactScalar arrays render as LaTeX arrays" begin
     @variables E γ ω
 
     M = fill(to_cnum(0), 3, 3)

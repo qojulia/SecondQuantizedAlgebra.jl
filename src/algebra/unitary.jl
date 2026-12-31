@@ -148,7 +148,7 @@ is_free_family(o::Op) = has_index(o.index) && iszero(index_slot(o.index))
 
 coefficient_is_real(c::CNum) = isequal(c, conj(c))
 
-qadd_depends_on(q::QAdd, variable) = any(((_, c),) -> coefficient_depends_on(c, variable), q)
+qadd_depends_on(q::QAdd, variable) = any(((_, c),) -> depends_on(c, variable), q)
 
 function validated_transform(
         action::AffineAction{A}, gauge::QAdd, time::T,
@@ -196,8 +196,7 @@ apply_rules(q::QAdd{A}, rules::Dict{Op{A}, QAdd{A}}) where {A} = substitute_with
 
 function reduce_params(q::QAdd, relations::Vector{ParamRelation})
     isempty(relations) && return q
-    scratch = ParamRelation[]
-    return map_coefficients(c -> reduce_all(c, relations, true, scratch), q)
+    return map_coefficients(c -> reduce_relations(c, relations), q)
 end
 
 """
@@ -450,7 +449,7 @@ end
 rule_qadd(pair::Tuple{CNum, Vector{Op{A}}}, pairs::Tuple{CNum, Vector{Op{A}}}...) where {A} =
     rule_qadd(Tuple{CNum, Vector{Op{A}}}[pair, pairs...])
 
-phase(ϕ::Real) = phase_coeff(as_num(ϕ))
+phase(ϕ::Real) = expim(Num(ϕ))
 conj_phase(ϕ::Real) = conj(phase(ϕ))
 trig_rel(θ::Real) = ParamRelation(cos(θ), sin(θ), -1)
 hyp_rel(r::Real) = ParamRelation(cosh(r), sinh(r), 1)

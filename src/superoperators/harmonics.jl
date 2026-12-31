@@ -5,16 +5,16 @@ harmonics(S::SuperOperator{A}, ω::Real, t::Num) where {A} = Dict{Int, SuperOper
 harmonic(S::SuperOperator, ω::Real, t::Num, n::Integer) = map_coefficients(harmonic_map(ω, t, n), S)
 
 function harmonics(L::Lindbladian{QAdd{A}}, ω::Real, t::Num) where {A}
+    harmonics(CNUM_ZERO, ω, t)
     builders = Dict{Int, typeof(LindbladianBuilder{QAdd{A}}())}()
     builder(n) = get!(LindbladianBuilder{QAdd{A}}, builders, n)
     for (n, Hn) in harmonics(L.hamiltonian, ω, t)
         add_hamiltonian!(builder(n).hamiltonian, Hn)
     end
-    frequency = harmonic_frequency_coeff(ω, t)
     for (ch, γ) in L.channels
         jumps = harmonics(ch.jump, ω, t)
         partners = is_diagonal(ch) ? jumps : harmonics(ch.partner, ω, t)
-        for (r, γr) in coefficient_harmonics(γ, Num(ω), frequency, t),
+        for (r, γr) in harmonics(γ, ω, t),
                 (m, Jm) in jumps, (l, Kl) in partners
             add_channel!(builder(r + m - l), Jm, Kl, γr, copy(ch.scope), ch.ne)
         end
@@ -31,13 +31,13 @@ harmonic(L::Lindbladian{QAdd{A}}, ω::Real, t::Num, n::Integer) where {A} =
     get(() -> zero(Lindbladian{QAdd{A}}), harmonics(L, ω, t), Int(n))
 
 """
-    secular(x, ω, t)
+    secular(x::Union{QSym, QAdd, SuperOperator, Lindbladian}, ω::Real, t::Num)
 
 The time-independent (rotating-wave) part of `x`, `harmonic(x, ω, t, 0)`. Every
 oscillating component must be an exact integer harmonic of `ω`; otherwise an
-`ArgumentError` is thrown. For a `Lindbladian` the result is again a `Lindbladian`. Its
-rate matrices are time averages of those of `L`, so they stay positive semidefinite when
-those of `L` are at all times. See [`harmonics`](@ref).
+`ArgumentError` is thrown. For a `Lindbladian` the result is again a `Lindbladian` whose
+rate matrices are time averages of those of `L`, so complete positivity is preserved.
+See [`harmonics`](@ref).
 """
-secular(x::Union{Number, Coeff, QSym, QAdd, SuperOperator, Lindbladian{<:QAdd}}, ω::Real, t::Num) =
+secular(x::Union{QSym, QAdd, SuperOperator, Lindbladian{<:QAdd}}, ω::Real, t::Num) =
     harmonic(x, ω, t, 0)

@@ -425,7 +425,7 @@ const StructuredMap = Union{SuperExpr, Lindbladian}
 
 normal_order(X::StructuredMap) = rewrite(normal_order, identity, X)
 SymbolicUtils.simplify(X::StructuredMap; kwargs...) = rewrite(
-    x -> SymbolicUtils.simplify(x; kwargs...), c -> simplify_prefactor(c; kwargs...), X,
+    x -> SymbolicUtils.simplify(x; kwargs...), c -> simplify(c; kwargs...), X,
 )
 Symbolics.expand(X::StructuredMap; kwargs...) =
     rewrite(x -> Symbolics.expand(x; kwargs...), c -> expand_prefactor(c; kwargs...), X)

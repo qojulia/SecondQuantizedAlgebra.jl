@@ -12,12 +12,56 @@ import TensorCore: ⊗, tensor
 using Combinatorics: combinations, with_replacement_combinations
 using Latexify: Latexify, latexify, @latexrecipe
 using LaTeXStrings: LaTeXString
-using LinearAlgebra: LinearAlgebra, dot, istriu, istril
+using LinearAlgebra: LinearAlgebra, dot
 using PrecompileTools: @setup_workload, @compile_workload
-using Primes: isprime
 using SciMLPublic: @public
 using SparseArrays: SparseMatrixCSC, nnz, nonzeros, nzrange, rowvals, sparse, spzeros
 import MutableArithmetics as MA
+
+import ExactScalars
+import ExactScalars: expim, exponential_form, harmonic, harmonics, has_float,
+    secular, trigonometric_form
+using ExactScalars: CoeffScalar, Coefficient, EvalProgram, ExactScalar, GaussianRational,
+    ParamRelation, PhaseTerm, ScalarOutput, cnum, compile_eval, compile_rules, const_complex,
+    depends_on, eval_scratch, evaluate, expim_symbolic, has_symbolic_complex, is_float_const,
+    is_native, is_negative_real, is_polynomial, is_usable_relation, monomial_content,
+    monomial_magnitude, monomials, native_scalar, phase_terms, raw_rule, realimag,
+    reduce_relations, to_cnum, to_num, to_symbolic, try_rational_sqrt, unit_scalar_content,
+    with_conjugate_rules
+
+"""
+    Coeff
+
+Alias for `ExactScalars.ExactScalar`, the canonical exact scalar coefficient of an operator
+term.
+
+Iterating an expression and [`exponential_form`](@ref) return coefficients in this form. It
+holds exact numbers, such as `1//2 + im`, polynomials and rational functions in parameters,
+and general symbolic expressions, supporting standard arithmetic with numbers, parameters,
+and other coefficients. [`to_num`](@ref) converts it to Symbolics. It is public but not
+exported.
+
+# Examples
+```jldoctest
+julia> using SecondQuantizedAlgebra: exponential_form, Coeff
+
+julia> @variables θ;
+
+julia> exponential_form(cos(θ)) isa Coeff
+true
+```
+
+See also [`CNum`](@ref), [`to_num`](@ref), [`get_prefactor`](@ref).
+"""
+const Coeff = ExactScalar
+
+"""
+    CNum
+
+Alias of [`Coeff`](@ref).
+"""
+const CNum = ExactScalar
+const ScalarSubstitutionRules = ExactScalars.SubstitutionRules
 
 include("types.jl")
 include("operators/hilbertspace.jl")
@@ -31,18 +75,7 @@ include("operators/nlevel.jl")
 include("operators/pauli.jl")
 include("operators/spin.jl")
 include("operators/phase_space.jl")
-include("expressions/gaussian.jl")
-include("expressions/exact.jl")
-include("expressions/monomial.jl")
-include("expressions/radicals.jl")
-include("expressions/coeff.jl")
-include("expressions/phase.jl")
-include("expressions/recognize.jl")
-include("expressions/lowering.jl")
-include("expressions/phase_forms.jl")
 include("operators/operators.jl")
-include("expressions/rational_zero.jl")
-include("expressions/reduce.jl")
 include("expressions/qterm.jl")
 include("expressions/qadd.jl")
 

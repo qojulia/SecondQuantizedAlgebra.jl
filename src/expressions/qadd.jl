@@ -135,7 +135,7 @@ Base.one(q::QField) = one(typeof(q))
 True iff `q` is structurally the multiplicative identity.
 """
 Base.isone(::QSym) = false
-function Base.isone(q::QAdd)
+function Base.isone(q::QAdd)::Bool
     length(q.arguments) == 1 || return false
     (term, c) = first(q.arguments)
     isempty(term.ops) || return false

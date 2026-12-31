@@ -46,6 +46,10 @@ jobs:
         with:
           version: 'lts'
       - uses: julia-actions/cache@v3
+      - name: Develop workspace packages
+        run: |
+          julia --project -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars"))'
+          julia --project=docs -e 'using Pkg; Pkg.develop([PackageSpec(path="lib/ExactScalars"), PackageSpec(path=".")])'
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-docdeploy@v1
         env:
@@ -54,3 +58,30 @@ jobs:
           JULIA_DEBUG: "Documenter"
           DATADEPS_ALWAYS_ACCEPT: true
           GKSwstype: "100" # headless GR backend for Plots.jl
+
+  build-exact-scalars:
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: ${{ !cancelled() }}
+    env:
+      DOCUMENTER_LITERATE_WORKERS: 4
+      JULIA_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      OMP_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: 'lts'
+      - uses: julia-actions/cache@v3
+      - name: Instantiate ExactScalars docs
+        run: |
+          julia --project=lib/ExactScalars/docs -e 'using Pkg; Pkg.develop(PackageSpec(path="lib/ExactScalars")); Pkg.instantiate()'
+      - name: Build and deploy ExactScalars docs
+        run: julia --project=lib/ExactScalars/docs lib/ExactScalars/docs/make.jl
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
+          JULIA_DEBUG: "Documenter"
+          DATADEPS_ALWAYS_ACCEPT: true
+          GKSwstype: "100"
