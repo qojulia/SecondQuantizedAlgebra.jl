@@ -1439,6 +1439,126 @@ function csr_mul_monomial_in_tier(
     return from_csr_poly(trim_unused_vars(vars, flags, out_s, out_off, out_ids, out_exps))
 end
 
+"""
+    leading_degree(p::Poly) -> Int
+
+Total degree of a polynomial with nonnegative integer exponents, read off its last term.
+"""
+leading_degree(p::Poly)::Int =
+    numerator(csr_term_degree(p.exps, Int(p.offsets[end - 1]), Int(p.offsets[end]) - 1))
+
+degree_bits(degree::Int)::Int = 8 * sizeof(Int) - leading_zeros(degree)
+
+"""
+    packed_width(a, b, nv) -> Int
+
+Bits per exponent field when every monomial of `a * b` packs into one unsigned integer over
+`nv` variables, or `0` when the product needs the general path.
+"""
+function packed_width(a::Poly, b::Poly, nv::Int)::Int
+    (csr_is_ufd_poly(a) && csr_is_ufd_poly(b)) || return 0
+    width = degree_bits(Base.Checked.checked_add(leading_degree(a), leading_degree(b)))
+    return (nv + 1) * width <= 128 ? width : 0
+end
+
+"""
+    packed_monomials(K, p, map, nv, width) -> Vector{K}
+
+Integer key `∑ᵥ eᵥ (2^(nv * width) - 2^((v - 1) * width))` of every monomial of `p`. The key is
+additive under monomial multiplication, and comparing keys gives the degrevlex term order.
+"""
+function packed_monomials(::Type{K}, p::Poly, map::M, nv::Int, width::Int)::Vector{K} where {K, M}
+    unit = one(K) << (nv * width)
+    keys = Vector{K}(undef, length(p.scalars))
+    @inbounds for i in eachindex(keys)
+        key = zero(K)
+        for k in Int(p.offsets[i]):(Int(p.offsets[i + 1]) - 1)
+            v = Int(map[p.var_ids[k]])
+            key += (numerator(p.exps[k]) % K) * (unit - (one(K) << ((v - 1) * width)))
+        end
+        keys[i] = key
+    end
+    return keys
+end
+
+function packed_poly(
+        keys::Vector{K}, scalars::Vector{E}, order::AbstractVector{Int}, vars::Vector{RawExpression},
+        flags::Vector{UInt8}, width::Int,
+    )::Poly where {K, E <: ExactGaussian}
+    nv = length(vars)
+    total = nv * width
+    low = (one(K) << total) - one(K)
+    field = (one(K) << width) - one(K)
+    out_s, out_off = E[], Int32[Int32(1)]
+    out_ids, out_exps = UInt32[], Rational{Int}[]
+    sizehint!(out_s, length(order))
+    sizehint!(out_off, length(order) + 1)
+    @inbounds for i in order
+        iszero(scalars[i]) && continue
+        push!(out_s, scalars[i])
+        exponents = (zero(K) - keys[i]) & low
+        for v in 1:nv
+            e = (exponents >> ((v - 1) * width)) & field
+            iszero(e) && continue
+            push!(out_ids, UInt32(v))
+            push!(out_exps, unsafe_rational(Int(e)))
+        end
+        push!(out_off, Int32(length(out_ids) + 1))
+    end
+    return Poly(vars, flags, out_s, out_off, out_ids, out_exps)
+end
+
+@inline unsafe_rational(n::Int)::Rational{Int} = Base.unsafe_rational(Int, n, 1)
+
+function csr_mul_packed(
+        ::Type{K}, ::Type{E}, a::Poly, b::Poly, vars::Vector{RawExpression},
+        flags::Vector{UInt8}, map_a::MA, map_b::MB, width::Int,
+    )::ExactScalar where {K, E <: ExactGaussian, MA, MB}
+    nv = length(vars)
+    keys_a, keys_b = packed_monomials(K, a, map_a, nv, width), packed_monomials(K, b, map_b, nv, width)
+    sa, sb = csr_scalars_in_tier(E, a.scalars), csr_scalars_in_tier(E, b.scalars)
+    if length(sa) * length(sb) <= 64
+        keys, scalars = packed_products(LinearIndex(), keys_a, sa, keys_b, sb)
+    else
+        keys, scalars = packed_products(Dict{K, Int}(), keys_a, sa, keys_b, sb)
+    end
+    return from_csr_poly(packed_poly(keys, scalars, sortperm(keys), vars, flags, width))
+end
+
+struct LinearIndex end
+
+"""
+    key_position!(index, keys, key) -> Int
+
+Position of `key` in `keys`, or `length(keys) + 1` when it is new.
+"""
+@inline key_position!(index::Dict{K, Int}, keys::Vector{K}, key::K) where {K} =
+    get!(index, key, length(keys) + 1)
+@inline function key_position!(::LinearIndex, keys::Vector{K}, key::K)::Int where {K}
+    @inbounds for pos in eachindex(keys)
+        keys[pos] == key && return pos
+    end
+    return length(keys) + 1
+end
+
+function packed_products(
+        index::I, keys_a::Vector{K}, sa::Vector{GaussianRational{T}},
+        keys_b::Vector{K}, sb::Vector{GaussianRational{T}},
+    )::Tuple{Vector{K}, Vector{GaussianRational{T}}} where {I, K, T <: Union{Int, BigInt}}
+    keys, scalars = K[], GaussianRational{T}[]
+    @inbounds for i in eachindex(sa), j in eachindex(sb)
+        key, v = keys_a[i] + keys_b[j], sa[i] * sb[j]
+        pos = key_position!(index, keys, key)
+        if pos <= length(keys)
+            scalars[pos] += v
+        else
+            push!(keys, key)
+            push!(scalars, v)
+        end
+    end
+    return (keys, scalars)
+end
+
 function csr_mul_in_tier(
         ::Type{E},
         a::Poly,
@@ -1465,6 +1585,12 @@ function csr_mul_in_tier(
         return csr_mul_monomial_in_tier(E, a, @inbounds(sa[1]), b, sb, vars, flags, map_a, map_b)
     elseif nb == 1
         return csr_mul_monomial_in_tier(E, b, @inbounds(sb[1]), a, sa, vars, flags, map_b, map_a)
+    end
+    width = packed_width(a, b, length(vars))
+    if width > 0
+        return (length(vars) + 1) * width <= 64 ?
+            csr_mul_packed(UInt64, E, a, b, vars, flags, map_a, map_b, width) :
+            csr_mul_packed(UInt128, E, a, b, vars, flags, map_a, map_b, width)
     end
     nprod = na * nb
     acc = Dict{CsrMonomialKey, Int}()
@@ -1518,10 +1644,85 @@ function csr_mul_general_in_tier(
     return csr_builder_finish!(builder)
 end
 
+"""
+    split_units(p::Poly) -> Vector{Pair{Poly, Poly}}
+
+Write `p` as `∑ᵢ uᵢ qᵢ` with distinct monomials `uᵢ` in phases and radicals and polynomials
+`qᵢ` in the remaining atoms.
+"""
+split_units(p::Poly)::Vector{Pair{Poly, Poly}} = split_units_typed(p, p.scalars)
+
+function split_units_typed(
+        p::Poly, scalars::Vector{E},
+    )::Vector{Pair{Poly, Poly}} where {E <: ExactGaussian}
+    is_unit(id::UInt32) = !iszero(p.var_flags[id] & (VAR_PHASE | VAR_RADICAL))
+    units, members, index = CsrMonomialKey[], Vector{Int}[], Dict{CsrMonomialKey, Int}()
+    for i in eachindex(scalars)
+        ids, exps = UInt32[], Rational{Int}[]
+        for k in Int(p.offsets[i]):(Int(p.offsets[i + 1]) - 1)
+            is_unit(p.var_ids[k]) || continue
+            push!(ids, p.var_ids[k])
+            push!(exps, p.exps[k])
+        end
+        key = CsrMonomialKey(ids, exps)
+        pos = get!(index, key, length(units) + 1)
+        pos > length(units) && (push!(units, key); push!(members, Int[]))
+        push!(members[pos], i)
+    end
+    return map(units, members) do unit, terms
+        out_s, out_off, out_ids, out_exps = E[], Int32[1], UInt32[], Rational{Int}[]
+        for i in terms
+            push!(out_s, scalars[i])
+            for k in Int(p.offsets[i]):(Int(p.offsets[i + 1]) - 1)
+                is_unit(p.var_ids[k]) && continue
+                push!(out_ids, p.var_ids[k])
+                push!(out_exps, p.exps[k])
+            end
+            push!(out_off, Int32(length(out_ids) + 1))
+        end
+        one_off = Int32[1, length(unit.syms) + 1]
+        monomial = trim_unused_vars(p.vars, p.var_flags, ExactComplex[EXACT_ONE], one_off, unit.syms, unit.exps)
+        monomial => trim_unused_vars(p.vars, p.var_flags, out_s, out_off, out_ids, out_exps)
+    end
+end
+
+"""
+    csr_mul_by_units(units_a, units_b) -> ExactScalar
+
+Product of two split polynomials. Every pair of phase and radical monomials is combined once,
+and the remaining factors multiply as ordinary polynomials.
+"""
+function csr_mul_by_units(
+        units_a::Vector{Pair{Poly, Poly}}, units_b::Vector{Pair{Poly, Poly}},
+    )::ExactScalar
+    parts = Poly[]
+    for (ua, qa) in units_a, (ub, qb) in units_b
+        unit, q = csr_tiered(csr_mul_general_in_tier, ua, ub), coeff_as_poly(csr_poly_mul(qa, qb))
+        part = is_native(unit) ? csr_poly_scale(q, native_scalar(unit)) :
+            csr_mul_ordinary(unit.tail::Poly, q)
+        push!(parts, coeff_as_poly(part))
+    end
+    return csr_tiered_polys(csr_sum_polys_in_tier, parts, zero(ExactComplex))
+end
+
 @noinline function csr_poly_mul(a::Poly, b::Poly)::ExactScalar
-    if csr_has_phase_or_radical(a) || csr_has_phase_or_radical(b)
+    if csr_has_phase_or_radical(a) && csr_has_phase_or_radical(b)
+        na, nb = length(a.scalars), length(b.scalars)
+        if na * nb > 4
+            units_a, units_b = split_units(a), split_units(b)
+            2 * length(units_a) * length(units_b) <= na * nb && return csr_mul_by_units(units_a, units_b)
+        end
         return csr_tiered(csr_mul_general_in_tier, a, b)
     end
+    return csr_mul_ordinary(a, b)
+end
+
+"""
+    csr_mul_ordinary(a::Poly, b::Poly) -> ExactScalar
+
+Product of polynomials whose phases and radicals, if any, appear in one of the two only.
+"""
+function csr_mul_ordinary(a::Poly, b::Poly)::ExactScalar
     if vars_identical(a.vars, b.vars)
         return csr_tiered(csr_mul_in_tier, a, b, a.vars, a.var_flags, ID_MAP, ID_MAP)
     end
