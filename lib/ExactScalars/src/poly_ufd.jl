@@ -72,8 +72,58 @@ function poly_primitive_content_typed(
     return (content, downcast_poly(Poly(p.vars, p.var_flags, big_scalars, p.offsets, p.var_ids, p.exps)))
 end
 
-poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly} =
-    poly_primitive_content_typed(p, p.scalars)
+"""
+    integer_primitive_content(p, scalars) -> (handled, content, primitive)
+
+`Int` version of [`poly_primitive_content`](@ref) for real integer coefficients. `handled` is
+`false` for any other input.
+"""
+function integer_primitive_content(
+        p::Poly, scalars::Vector{ExactComplex},
+    )::Tuple{Bool, BigExactComplex, Poly}
+    all(s -> isone(s.den) && iszero(s.im), scalars) || return (false, one(BigExactComplex), p)
+    g = 0
+    for s in scalars
+        g = gcd(g, s.re)
+        isone(g) && break
+    end
+    scalars[end].re < 0 && (g = -g)
+    isone(g) && return (true, one(BigExactComplex), p)
+    primitive = ExactComplex[unsafe_gaussian(div(s.re, g), 0, 1) for s in scalars]
+    return (
+        true, BigExactComplex(g, 0),
+        Poly(p.vars, p.var_flags, primitive, p.offsets, p.var_ids, p.exps),
+    )
+end
+
+"""
+    poly_primitive_content(p) -> (content, primitive)
+
+Split `p` into its content and its primitive part with canonical leading unit.
+"""
+function poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly}
+    scalars = p.scalars
+    if scalars isa Vector{ExactComplex} && !isempty(scalars)
+        handled, content, primitive = integer_primitive_content(p, scalars)
+        handled && return (content, primitive)
+    end
+    return poly_primitive_content_typed(p, scalars)
+end
+
+"""
+    poly_tiered(f, a::Poly, b::Poly, arg)
+
+`f(E, a, b, arg)` in the `Int` tier when both polynomials fit, redone in `BigInt` on overflow.
+"""
+@inline function poly_tiered(f::F, a::Poly, b::Poly, arg::T) where {F, T}
+    (is_big(a) || is_big(b)) && return f(BigExactComplex, a, b, arg)
+    try
+        return f(ExactComplex, a, b, arg)
+    catch err
+        err isa OverflowError || rethrow()
+        return f(BigExactComplex, a, b, arg)
+    end
+end
 
 function csr_divide_factors(
         ids_a::Vector{UInt32}, exps_a::Vector{Rational{Int}}, loa::Int, hia::Int,
@@ -135,12 +185,18 @@ function poly_divexact(a::Poly, b::Poly)::Union{Nothing, Poly}
     isequal(a, b) && return POLY_ONE
     b_ids = remap_subset_var_ids(a, b)
     b_ids === nothing && return nothing
-    a_s, b_s = csr_big_scalars(a), csr_big_scalars(b)
+    return poly_tiered(poly_divexact_in_tier, a, b, b_ids)
+end
+
+function poly_divexact_in_tier(
+        ::Type{E}, a::Poly, b::Poly, b_ids::Vector{UInt32},
+    )::Union{Nothing, Poly} where {E <: ExactGaussian}
+    a_s, b_s = csr_scalars_in_tier(E, a.scalars), csr_scalars_in_tier(E, b.scalars)
     na, nb = length(a_s), length(b_s)
     if nb == 1
         inv_bs = inv(b_s[1])
         lob, hib = Int(b.offsets[1]), Int(b.offsets[2]) - 1
-        out_s, out_off = BigExactComplex[], Int32[Int32(1)]
+        out_s, out_off = E[], Int32[Int32(1)]
         out_ids, out_exps = UInt32[], Rational{Int}[]
         sizehint!(out_s, na)
         sizehint!(out_off, na + 1)
@@ -160,7 +216,7 @@ function poly_divexact(a::Poly, b::Poly)::Union{Nothing, Poly}
     csr_term_degree(a.exps, Int(a.offsets[na]), Int(a.offsets[na + 1]) - 1) < deg_b && return nothing
     inv_lt_b = inv(b_s[nb])
     r_s, r_off, r_ids, r_exps = a_s, a.offsets, a.var_ids, a.exps
-    q_s, q_keys = BigExactComplex[], CsrMonomialKey[]
+    q_s, q_keys = E[], CsrMonomialKey[]
     steps = 0
     while !isempty(r_s)
         steps += 1
@@ -175,7 +231,7 @@ function poly_divexact(a::Poly, b::Poly)::Union{Nothing, Poly}
         push!(q_keys, isempty(q_ids) ? EMPTY_CSR_KEY : CsrMonomialKey(q_ids, q_exps))
         neg_q_sc = -q_sc
         # degrevlex is multiplicative, so multiplying sorted `b` by `-q_term` preserves order.
-        sub_s = Vector{BigExactComplex}(undef, nb)
+        sub_s = Vector{E}(undef, nb)
         sub_off = Vector{Int32}(undef, nb + 1)
         sub_ids, sub_exps = UInt32[], Rational{Int}[]
         sizehint!(sub_ids, length(b_ids) + nb * length(q_ids))
@@ -190,7 +246,7 @@ function poly_divexact(a::Poly, b::Poly)::Union{Nothing, Poly}
         end
         @inbounds sub_off[nb + 1] = Int32(length(sub_ids) + 1)
         r_s, r_off, r_ids, r_exps, _ = csr_merge_sorted_terms(
-            BigExactComplex, r_s, r_off, r_ids, r_exps, ID_MAP,
+            E, r_s, r_off, r_ids, r_exps, ID_MAP,
             sub_s, sub_off, sub_ids, sub_exps, ID_MAP,
         )
     end
@@ -203,28 +259,25 @@ function single_ufd_var(p::Poly)::Tuple{Bool, Union{Nothing, RawExpression}}
     return (true, isempty(p.vars) ? nothing : p.vars[1])
 end
 
-function poly_to_dense_uni_typed(
-        p::Poly, scalars::Vector{E},
-    )::Vector{BigExactComplex} where {E <: ExactGaussian}
+function poly_to_dense_uni(::Type{E}, p::Poly)::Vector{E} where {E <: ExactGaussian}
+    scalars = csr_scalars_in_tier(E, p.scalars)
     n = length(scalars)
-    n == 0 && return BigExactComplex[]
+    n == 0 && return E[]
     max_d = 0
     @inbounds for i in 1:n
         lo = Int(p.offsets[i])
         lo < Int(p.offsets[i + 1]) && (max_d = max(max_d, Int(numerator(p.exps[lo]))))
     end
-    coeffs = fill(zero(BigExactComplex), max_d + 1)
+    coeffs = fill(zero(E), max_d + 1)
     @inbounds for i in 1:n
         lo = Int(p.offsets[i])
         d = lo == Int(p.offsets[i + 1]) ? 0 : Int(numerator(p.exps[lo]))
-        coeffs[d + 1] += as_tier(BigExactComplex, unpack_scalar(scalars[i]))::BigExactComplex
+        coeffs[d + 1] += scalars[i]
     end
     return uni_trim!(coeffs)
 end
 
-poly_to_dense_uni(p::Poly)::Vector{BigExactComplex} = poly_to_dense_uni_typed(p, p.scalars)
-
-function uni_trim!(c::Vector{T})::Vector{T} where {T <: Union{BigExactComplex, ExactScalar}}
+function uni_trim!(c::Vector{T})::Vector{T} where {T <: Union{ExactGaussian, ExactScalar}}
     n = length(c)
     @inbounds while n > 0 && iszero(c[n])
         n -= 1
@@ -233,7 +286,7 @@ function uni_trim!(c::Vector{T})::Vector{T} where {T <: Union{BigExactComplex, E
     return c
 end
 
-function uni_monic!(c::Vector{T})::Vector{T} where {T <: Union{BigExactComplex, ExactScalar}}
+function uni_monic!(c::Vector{T})::Vector{T} where {T <: Union{ExactGaussian, ExactScalar}}
     uni_trim!(c)
     isempty(c) && return c
     inv_lead = inv(c[end])
@@ -243,8 +296,8 @@ function uni_monic!(c::Vector{T})::Vector{T} where {T <: Union{BigExactComplex, 
     return c
 end
 
-function dense_uni_to_poly(c::Vector{BigExactComplex}, var::RawExpression)::Poly
-    scalars, offsets = BigExactComplex[], Int32[Int32(1)]
+function dense_uni_to_poly(c::Vector{E}, var::RawExpression)::Poly where {E <: ExactGaussian}
+    scalars, offsets = E[], Int32[Int32(1)]
     var_ids, exps = UInt32[], Rational{Int}[]
     @inbounds for i in eachindex(c)
         s = c[i]
@@ -265,7 +318,7 @@ end
 
 function uni_divmod(
         a::Vector{T}, b::Vector{T},
-    )::Tuple{Vector{T}, Vector{T}} where {T <: Union{BigExactComplex, ExactScalar}}
+    )::Tuple{Vector{T}, Vector{T}} where {T <: Union{ExactGaussian, ExactScalar}}
     isempty(b) && throw(DivideError())
     rem = uni_trim!(copy(a))
     db = length(b) - 1
@@ -286,7 +339,7 @@ end
 
 function uni_gcd(
         a::Vector{T}, b::Vector{T},
-    )::Vector{T} where {T <: Union{BigExactComplex, ExactScalar}}
+    )::Vector{T} where {T <: Union{ExactGaussian, ExactScalar}}
     u, v = uni_trim!(copy(a)), uni_trim!(copy(b))
     while !isempty(v)
         _, r = uni_divmod(u, v)
@@ -295,7 +348,12 @@ function uni_gcd(
     return uni_monic!(u)
 end
 
+poly_gcd_univariate_in_tier(
+    ::Type{E}, a::Poly, b::Poly, var::RawExpression,
+) where {E <: ExactGaussian} =
+    dense_uni_to_poly(uni_gcd(poly_to_dense_uni(E, a), poly_to_dense_uni(E, b)), var)
+
 function poly_gcd_univariate(a::Poly, b::Poly, var::RawExpression)::Poly
-    gp = dense_uni_to_poly(uni_gcd(poly_to_dense_uni(a), poly_to_dense_uni(b)), var)
+    gp = poly_tiered(poly_gcd_univariate_in_tier, a, b, var)
     return poly_is_empty(gp) ? gp : poly_primitive_content(gp)[2]
 end

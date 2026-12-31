@@ -689,16 +689,9 @@ end
 
 @inline find_var_id(p::Poly, atom::RawExpression)::UInt32 = find_var_id(p.vars, atom)
 
-function csr_big_scalars_typed(scalars::Vector{E})::Vector{BigExactComplex} where {E <: ExactGaussian}
-    n = length(scalars)
-    out = Vector{BigExactComplex}(undef, n)
-    @inbounds for i in 1:n
-        out[i] = as_tier(BigExactComplex, unpack_scalar(scalars[i]))::BigExactComplex
-    end
-    return out
-end
-
-csr_big_scalars(p::Poly)::Vector{BigExactComplex} = csr_big_scalars_typed(p.scalars)
+csr_scalars_in_tier(::Type{E}, scalars::Vector{E}) where {E <: ExactGaussian} = scalars
+csr_scalars_in_tier(::Type{E}, scalars::Vector{<:ExactGaussian}) where {E <: ExactGaussian} =
+    E[as_tier(E, s) for s in scalars]
 
 function downcast_poly(p::Poly)::Poly
     s = p.scalars

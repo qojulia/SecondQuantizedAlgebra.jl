@@ -22,6 +22,16 @@ using Test
         @test isequal(r, prod(inv((cx + k)^2 * (cx + 20 + k) * (cx + 40 + k)) for k in 1:10))
     end
 
+    @testset "Exact division and GCD redo an Int overflow in BigInt" begin
+        big = 3 * 10^9
+        a = ExactScalars.coeff_as_poly((cx + big)^2 * (cx + 1))
+        b = ExactScalars.coeff_as_poly((cx + big) * (cx - big))
+        shared = ExactScalars.coeff_as_poly(cx + big)
+        @test a.scalars isa Vector{ExactScalars.ExactComplex}
+        @test isequal(ExactScalars.poly_gcd_univariate(a, b, only(a.vars)), shared)
+        @test isequal((cx + big)^2 * (cx + 1) / ((cx + big) * (cx - big)), (cx + big) * (cx + 1) / (cx - big))
+    end
+
     @testset "Struct size and union-splitting invariant" begin
         @test sizeof(ExactScalar) == 32
         r = inv(cΔ + cω)
