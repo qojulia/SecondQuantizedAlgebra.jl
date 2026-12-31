@@ -96,7 +96,7 @@ end
 function refine_den_coprime!(den::DenFactors)::Tuple{BigExactComplex, DenFactors}
     sort_merge_den!(den)
     scale = one(BigExactComplex)
-    for _ in 1:8
+    while true
         changed, step_scale = refine_den_step!(den)
         changed || break
         scale *= step_scale
@@ -179,10 +179,17 @@ end
 function cancel_ratfunc(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
     poly_is_empty(num) && return (num, DenFactors())
     scale, den = refine_den_coprime!(den)
-    if !isone(scale)
-        num = coeff_as_poly(csr_poly_scale(num, inv(scale)))
-        poly_is_empty(num) && return (num, DenFactors())
-    end
+    isone(scale) || (num = coeff_as_poly(csr_poly_scale(num, inv(scale))))
+    return cancel_coprime_den(num, den)
+end
+
+"""
+    cancel_coprime_den(num, den)
+
+Cancel common factors of `num` and `den`, whose factors must already be pairwise coprime.
+"""
+function cancel_coprime_den(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
+    poly_is_empty(num) && return (num, DenFactors())
     changed = true
     passes = 0
     while changed && passes < 8
@@ -208,7 +215,11 @@ function cancel_ratfunc(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
                     cf_pow = replace_den_factor!(den, i, qf, e)
                     num = isone(cf_pow) ? qn : coeff_as_poly(csr_poly_scale(qn, inv(cf_pow)))
                     poly_is_empty(num) && return (num, DenFactors())
-                    e > 1 && push!(den, g => (e - 1))
+                    if e > 1
+                        push!(den, g => (e - 1))
+                        scale, den = refine_den_coprime!(den)
+                        isone(scale) || (num = coeff_as_poly(csr_poly_scale(num, inv(scale))))
+                    end
                     changed = true
                     break
                 end
@@ -225,6 +236,37 @@ function ratfunc_build(num::Poly, den::DenFactors)::ExactScalar
     cnum_p, cden = cancel_ratfunc(num, den)
     poly_is_empty(cnum_p) && return CNUM_ZERO
     return isempty(cden) ? from_csr_poly(cnum_p) : ratfunc_coeff(RatFunc(cnum_p, cden))
+end
+
+"""
+    is_linear_factor(f::Poly) -> Bool
+
+Whether `f` has total degree one, which makes it irreducible.
+"""
+is_linear_factor(f::Poly)::Bool = csr_is_ufd_poly(f) &&
+    csr_term_degree(f.exps, Int(f.offsets[end - 1]), Int(f.offsets[end]) - 1) == 1
+
+function are_coprime(a::DenFactors, b::DenFactors)::Bool
+    for (f, _) in a, (g, _) in b
+        is_linear_factor(f) && is_linear_factor(g) && continue
+        (
+            poly_divexact(f, g) === nothing && poly_divexact(g, f) === nothing &&
+                shared_univariate_gcd(f, g) === nothing
+        ) || return false
+    end
+    return true
+end
+
+"""
+    ratfunc_build_settled(num, settled, open)
+
+Build `num / (settled * open)` when all factors are pairwise coprime and no `settled` factor
+divides `num`, so only `open` is tested for cancellation.
+"""
+function ratfunc_build_settled(num::Poly, settled::DenFactors, open::DenFactors)::ExactScalar
+    num, open = cancel_coprime_den(num, open)
+    den = sort_merge_den!(append!(settled, open))
+    return isempty(den) ? from_csr_poly(num) : ratfunc_coeff(RatFunc(num, den))
 end
 
 function extract_ufd_denominator(p::Poly)::Tuple{Bool, ExactScalar, Poly}
@@ -284,25 +326,36 @@ function ratfunc_add_poly(r::RatFunc, x::ExactScalar)::ExactScalar
     return iszero(num_c) ? CNUM_ZERO : ratfunc_build(coeff_as_poly(num_c), copy(r.den))
 end
 
+"""
+    ratfunc_add(a::RatFunc, b::RatFunc) -> ExactScalar
+
+Add two reduced fractions over the LCM of their denominators. Each operand's factors are
+already pairwise coprime, so only cross pairs are checked, and an irreducible factor can
+cancel only if both operands carry it to the same power.
+"""
 function ratfunc_add(a::RatFunc, b::RatFunc)::ExactScalar
-    # Factorwise O(k) merge to compute LCM denominator and minimal cofactors.
     da, db = a.den, b.den
     na, nb = length(da), length(db)
     ia, ib = 1, 1
-    lcm_den, mul_a, mul_b = DenFactors(), DenFactors(), DenFactors()
-    sizehint!(lcm_den, na + nb)
+    only_a, only_b = DenFactors(), DenFactors()
+    settled, open = DenFactors(), DenFactors()
+    mul_a, mul_b = DenFactors(), DenFactors()
+    polynomial = csr_is_ufd_poly(a.num) && csr_is_ufd_poly(b.num)
+    file!(p) = push!(polynomial && is_linear_factor(p.first) ? settled : open, p)
     @inbounds while ia <= na || ib <= nb
         if ib > nb || (ia <= na && poly_isless(da[ia].first, db[ib].first))
-            push!(lcm_den, da[ia])
+            push!(only_a, da[ia])
             push!(mul_b, da[ia])
+            file!(da[ia])
             ia += 1
         elseif ia > na || poly_isless(db[ib].first, da[ia].first)
-            push!(lcm_den, db[ib])
+            push!(only_b, db[ib])
             push!(mul_a, db[ib])
+            file!(db[ib])
             ib += 1
         else
             f, ea, eb = da[ia].first, da[ia].second, db[ib].second
-            push!(lcm_den, f => max(ea, eb))
+            ea == eb ? push!(open, f => ea) : file!(f => max(ea, eb))
             ea > eb && push!(mul_b, f => (ea - eb))
             eb > ea && push!(mul_a, f => (eb - ea))
             ia += 1
@@ -311,10 +364,11 @@ function ratfunc_add(a::RatFunc, b::RatFunc)::ExactScalar
     end
     term_a = isempty(mul_a) ? a.num : poly_mul_exact(a.num, den_product_poly(mul_a))
     term_b = isempty(mul_b) ? b.num : poly_mul_exact(b.num, den_product_poly(mul_b))
-    poly_is_empty(term_a) && return ratfunc_build(term_b, lcm_den)
-    poly_is_empty(term_b) && return ratfunc_build(term_a, lcm_den)
     num_c = csr_poly_add(term_a, term_b)
-    return iszero(num_c) ? CNUM_ZERO : ratfunc_build(coeff_as_poly(num_c), lcm_den)
+    iszero(num_c) && return CNUM_ZERO
+    num = coeff_as_poly(num_c)
+    are_coprime(only_a, only_b) && return ratfunc_build_settled(num, settled, open)
+    return ratfunc_build(num, append!(settled, open))
 end
 
 function ratfunc_inv(r::RatFunc)::ExactScalar

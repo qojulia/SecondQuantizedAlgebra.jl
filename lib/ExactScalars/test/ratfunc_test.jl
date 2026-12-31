@@ -14,6 +14,14 @@ using Test
     cΔ, cΔ1, cΔ2, cω, cγ = to_cnum(Δ), to_cnum(Δ1), to_cnum(Δ2), to_cnum(ω), to_cnum(γ)
     cg, cλ = to_cnum(g), to_cnum(λ)
 
+    @testset "Denominators with many shared factors stay canonical" begin
+        p = prod(inv((cx + k) * (cx + 20 + k)) for k in 1:10)
+        q = prod(inv(to_cnum(Symbolics.expand((x + k) * (x + 40 + k)))) for k in 1:10)
+        r = p * q
+        @test length(denominator_factors(r)) == 30
+        @test isequal(r, prod(inv((cx + k)^2 * (cx + 20 + k) * (cx + 40 + k)) for k in 1:10))
+    end
+
     @testset "Struct size and union-splitting invariant" begin
         @test sizeof(ExactScalar) == 32
         r = inv(cΔ + cω)
