@@ -54,7 +54,7 @@ end
     ta, tb = a.tail, b.tail
     if ta isa Poly && tb isa Poly
         q = poly_divexact_by_ufd(ta, tb)
-        q !== nothing && return from_csr_poly(q)
+        poly_is_empty(q) || return from_csr_poly(q)
     end
     return a / b
 end

@@ -43,18 +43,17 @@ function sort_merge_den!(den::DenFactors)::DenFactors
     return den
 end
 
-function shared_univariate_gcd(a::Poly, b::Poly)::Union{Nothing, Tuple{Poly, Poly, Poly}}
-    oka, va = single_ufd_var(a)
-    (oka && va !== nothing) || return nothing
-    okb, vb = single_ufd_var(b)
-    (okb && vb !== nothing && (va === vb || isequal(va, vb))) || return nothing
-    g = poly_gcd_univariate(a, b, va)
-    is_constant_poly(g) && return nothing
-    qa = poly_divexact(a, g)
-    qa === nothing && return nothing
-    qb = poly_divexact(b, g)
-    qb === nothing && return nothing
-    return (g, qa, qb)
+"""
+    shared_univariate_gcd(a::Poly, b::Poly) -> (found, g, a / g, b / g)
+
+Nonconstant GCD of two polynomials in the same single variable. `found` is `false` otherwise.
+"""
+function shared_univariate_gcd(a::Poly, b::Poly)::Tuple{Bool, Poly, Poly, Poly}
+    none = (false, POLY_ONE, a, b)
+    (is_univariate(a) && is_univariate(b) && isequal(a.vars[1], b.vars[1])) || return none
+    g = poly_gcd_univariate(a, b, a.vars[1])
+    is_constant_poly(g) && return none
+    return (true, g, poly_divexact(a, g), poly_divexact(b, g))
 end
 
 function replace_den_factor!(den::DenFactors, idx::Int, q::Poly, e::Int)::BigExactComplex
@@ -75,15 +74,14 @@ function refine_den_step!(den::DenFactors)::Tuple{Bool, BigExactComplex}
                 f_div, e_div = den[div_idx]
                 f_quo, e_quo = den[quo_idx]
                 q = poly_divexact(f_quo, f_div)
-                if q !== nothing
+                if !poly_is_empty(q)
                     s = replace_den_factor!(den, quo_idx, q, e_quo)
                     den[div_idx] = f_div => (e_div + e_quo)
                     return (true, s)
                 end
             end
-            ug = shared_univariate_gcd(fi, fj)
-            if ug !== nothing
-                g, qi, qj = ug
+            found, g, qi, qj = shared_univariate_gcd(fi, fj)
+            if found
                 s = replace_den_factor!(den, i, qi, ei) * replace_den_factor!(den, j, qj, ej)
                 push!(den, g => (ei + ej))
                 return (true, s)
@@ -110,7 +108,7 @@ end
 
 function poly_divexact_by_ufd_typed(
         num::Poly, scalars::Vector{E}, f::Poly,
-    )::Union{Nothing, Poly} where {E <: ExactGaussian}
+    )::Poly where {E <: ExactGaussian}
     # Group numerator terms by their non-UFD cofactor signature (phases, radicals, negative/fractional powers).
     groups = Dict{CsrMonomialKey, Vector{Int}}()
     n = length(scalars)
@@ -147,7 +145,7 @@ function poly_divexact_by_ufd_typed(
         q = poly_divexact(
             trim_unused_vars(num.vars, num.var_flags, b_scalars, b_offsets, b_ids, b_exps), f,
         )
-        q === nothing && return nothing
+        poly_is_empty(q) && return EMPTY_POLY
         if isempty(key.syms)
             csr_builder_add_poly!(builder, q)
         else
@@ -169,10 +167,10 @@ function poly_divexact_by_ufd_typed(
     return coeff_as_poly(csr_builder_finish!(builder))
 end
 
-function poly_divexact_by_ufd(num::Poly, f::Poly)::Union{Nothing, Poly}
-    csr_is_ufd_poly(f) || return nothing
+function poly_divexact_by_ufd(num::Poly, f::Poly)::Poly
+    csr_is_ufd_poly(f) || return EMPTY_POLY
     csr_is_ufd_poly(num) && return poly_divexact(num, f)
-    csr_has_float(num) && return nothing
+    csr_has_float(num) && return EMPTY_POLY
     return poly_divexact_by_ufd_typed(num, num.scalars, f)
 end
 
@@ -199,19 +197,17 @@ function cancel_coprime_den(num::Poly, den::DenFactors)::Tuple{Poly, DenFactors}
             f, e = den[i]
             while e > 0
                 q = poly_divexact_by_ufd(num, f)
-                q === nothing && break
+                poly_is_empty(q) && break
                 num = q
                 e -= 1
-                poly_is_empty(num) && return (num, DenFactors())
             end
             if e != den[i].second
                 den[i] = f => e
                 changed = true
             end
             if e > 0
-                ug = shared_univariate_gcd(num, f)
-                if ug !== nothing
-                    g, qn, qf = ug
+                found, g, qn, qf = shared_univariate_gcd(num, f)
+                if found
                     cf_pow = replace_den_factor!(den, i, qf, e)
                     num = isone(cf_pow) ? qn : coeff_as_poly(csr_poly_scale(qn, inv(cf_pow)))
                     poly_is_empty(num) && return (num, DenFactors())
@@ -250,8 +246,8 @@ function are_coprime(a::DenFactors, b::DenFactors)::Bool
     for (f, _) in a, (g, _) in b
         is_linear_factor(f) && is_linear_factor(g) && continue
         (
-            poly_divexact(f, g) === nothing && poly_divexact(g, f) === nothing &&
-                shared_univariate_gcd(f, g) === nothing
+            poly_is_empty(poly_divexact(f, g)) && poly_is_empty(poly_divexact(g, f)) &&
+                !shared_univariate_gcd(f, g)[1]
         ) || return false
     end
     return true

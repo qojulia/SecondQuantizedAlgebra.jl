@@ -111,18 +111,22 @@ function poly_primitive_content(p::Poly)::Tuple{BigExactComplex, Poly}
 end
 
 """
-    poly_tiered(f, a::Poly, b::Poly, arg)
+    poly_tiered(f, a::Poly, b::Poly, args...)
 
-`f(E, a, b, arg)` in the `Int` tier when both polynomials fit, redone in `BigInt` on overflow.
+`f(a, sa, b, sb, args...)`, with `sa` and `sb` the coefficients in one tier, run in the `Int` tier when both polynomials fit, redone in `BigInt` on overflow.
 """
-@inline function poly_tiered(f::F, a::Poly, b::Poly, arg::T) where {F, T}
-    (is_big(a) || is_big(b)) && return f(BigExactComplex, a, b, arg)
-    try
-        return f(ExactComplex, a, b, arg)
-    catch err
-        err isa OverflowError || rethrow()
-        return f(BigExactComplex, a, b, arg)
+@inline function poly_tiered(f::F, a::Poly, b::Poly, args::Vararg{Any, N}) where {F, N}
+    sa, sb = a.scalars, b.scalars
+    if sa isa Vector{ExactComplex} && sb isa Vector{ExactComplex}
+        try
+            return f(a, sa, b, sb, args...)
+        catch err
+            err isa OverflowError || rethrow()
+        end
     end
+    return f(
+        a, csr_scalars_in_tier(BigExactComplex, sa), b, csr_scalars_in_tier(BigExactComplex, sb), args...,
+    )
 end
 
 function csr_divide_factors(
@@ -164,8 +168,14 @@ end
 
 const MAX_DIVEXACT_STEPS = 4096
 
-function remap_subset_var_ids(a::Poly, b::Poly)::Union{Nothing, Vector{UInt32}}
-    vars_identical(a.vars, b.vars) && return b.var_ids
+"""
+    reindexed(b::Poly, a::Poly) -> Poly
+
+`b` with its variable ids rewritten to the variable table of `a`, or `EMPTY_POLY` when `b` has
+a variable that `a` lacks.
+"""
+function reindexed(b::Poly, a::Poly)::Poly
+    vars_identical(a.vars, b.vars) && return b
     map_b = Vector{UInt32}(undef, length(b.vars))
     ia, na_vars = 1, length(a.vars)
     @inbounds for ib in eachindex(b.vars)
@@ -173,25 +183,122 @@ function remap_subset_var_ids(a::Poly, b::Poly)::Union{Nothing, Vector{UInt32}}
         while ia <= na_vars && atom_less(a.vars[ia], vb)
             ia += 1
         end
-        (ia <= na_vars && (a.vars[ia] === vb || isequal(a.vars[ia], vb))) || return nothing
+        (ia <= na_vars && (a.vars[ia] === vb || isequal(a.vars[ia], vb))) || return EMPTY_POLY
         map_b[ib] = UInt32(ia)
         ia += 1
     end
-    return UInt32[@inbounds map_b[id] for id in b.var_ids]
+    ids = UInt32[@inbounds map_b[id] for id in b.var_ids]
+    return Poly(a.vars, a.var_flags, b.scalars, b.offsets, ids, b.exps)
 end
 
-function poly_divexact(a::Poly, b::Poly)::Union{Nothing, Poly}
-    (csr_is_ufd_poly(a) && csr_is_ufd_poly(b)) || return nothing
+"""
+    poly_divexact(a::Poly, b::Poly) -> Poly
+
+Exact quotient `a / b`, or `EMPTY_POLY` when `b` does not divide `a`.
+"""
+function poly_divexact(a::Poly, b::Poly)::Poly
+    (csr_is_ufd_poly(a) && csr_is_ufd_poly(b)) || return EMPTY_POLY
     isequal(a, b) && return POLY_ONE
-    b_ids = remap_subset_var_ids(a, b)
-    b_ids === nothing && return nothing
-    return poly_tiered(poly_divexact_in_tier, a, b, b_ids)
+    leading_degree(b) <= leading_degree(a) || return EMPTY_POLY
+    divisor = reindexed(b, a)
+    poly_is_empty(divisor) && return EMPTY_POLY
+    nv = length(a.vars)
+    width = 1 + degree_bits(leading_degree(a))
+    if length(b.scalars) > 1 && (nv + 1) * width <= 128
+        return (nv + 1) * width <= 64 ? poly_tiered(packed_divexact, a, divisor, UInt64, width) :
+            poly_tiered(packed_divexact, a, divisor, UInt128, width)
+    end
+    return poly_tiered(poly_divexact_in_tier, a, divisor)
+end
+
+function guard_bits(::Type{K}, nv::Int, width::Int)::K where {K}
+    bits = zero(K)
+    for v in 1:nv
+        bits |= one(K) << (v * width - 1)
+    end
+    return bits
+end
+
+"""
+    packed_divexact(a, sa, b, sb, K, width) -> Poly
+
+Exact division on packed monomial keys. The top bit of every `width`-bit field is a guard bit,
+so one subtraction tests whether a monomial divides another.
+"""
+function packed_divexact(
+        a::Poly, sa::Vector{GaussianRational{T}}, b::Poly, sb::Vector{GaussianRational{T}},
+        ::Type{K}, width::Int,
+    )::Poly where {T <: Union{Int, BigInt}, K}
+    E = GaussianRational{T}
+    nv = length(a.vars)
+    rem_keys, keys_b = packed_monomials(K, a, ID_MAP, nv, width), packed_monomials(K, b, ID_MAP, nv, width)
+    rem = copy(sa)
+    guard = guard_bits(K, nv, width)
+    low = (one(K) << (nv * width)) - one(K)
+    exponents(key::K) = (zero(K) - key) & low
+    divides(small::K, large::K) = large >= small &&
+        ((exponents(large) | guard) - exponents(small)) & guard == guard
+    lead_key, inv_lead = keys_b[end], inv(sb[end])
+    divides(keys_b[1], rem_keys[1]) || return EMPTY_POLY
+    quo_keys, quo = K[], E[]
+    tail_keys, tail = K[], E[]
+    while !isempty(rem)
+        top = rem_keys[end]
+        divides(lead_key, top) || return EMPTY_POLY
+        qk, q = top - lead_key, rem[end] * inv_lead
+        push!(quo_keys, qk)
+        push!(quo, q)
+        pop!(rem_keys)
+        pop!(rem)
+        start = searchsortedfirst(rem_keys, qk + keys_b[1])
+        subtract_multiple!(tail_keys, tail, rem_keys, rem, start, keys_b, sb, qk, -q)
+        resize!(rem_keys, start - 1)
+        resize!(rem, start - 1)
+        append!(rem_keys, tail_keys)
+        append!(rem, tail)
+    end
+    p = packed_poly(quo_keys, quo, length(quo):-1:1, a.vars, a.var_flags, width)
+    return downcast_poly(trim_unused_vars(p.vars, p.var_flags, p.scalars::Vector{E}, p.offsets, p.var_ids, p.exps))
+end
+
+"""
+    subtract_multiple!(out_keys, out, keys, scalars, start, keys_b, sb, shift, factor)
+
+Merge `keys[start:end]` with every term but the last of `b` times `factor` and monomial
+`shift` into the reused buffers `out_keys` and `out`.
+"""
+function subtract_multiple!(
+        out_keys::Vector{K}, out::Vector{GaussianRational{T}},
+        keys::Vector{K}, scalars::Vector{GaussianRational{T}}, start::Int,
+        keys_b::Vector{K}, sb::Vector{GaussianRational{T}}, shift::K, factor::GaussianRational{T},
+    )::Nothing where {K, T <: Union{Int, BigInt}}
+    empty!(out_keys)
+    empty!(out)
+    ia, ib, na, nb = start, 1, length(keys), length(sb) - 1
+    @inbounds while ia <= na || ib <= nb
+        if ib > nb || (ia <= na && keys[ia] < keys_b[ib] + shift)
+            push!(out_keys, keys[ia])
+            push!(out, scalars[ia])
+            ia += 1
+            continue
+        end
+        key, v = keys_b[ib] + shift, factor * sb[ib]
+        ib += 1
+        if ia <= na && keys[ia] == key
+            v += scalars[ia]
+            ia += 1
+            iszero(v) && continue
+        end
+        push!(out_keys, key)
+        push!(out, v)
+    end
+    return nothing
 end
 
 function poly_divexact_in_tier(
-        ::Type{E}, a::Poly, b::Poly, b_ids::Vector{UInt32},
-    )::Union{Nothing, Poly} where {E <: ExactGaussian}
-    a_s, b_s = csr_scalars_in_tier(E, a.scalars), csr_scalars_in_tier(E, b.scalars)
+        a::Poly, a_s::Vector{GaussianRational{T}}, b::Poly, b_s::Vector{GaussianRational{T}},
+    )::Poly where {T <: Union{Int, BigInt}}
+    E = GaussianRational{T}
     na, nb = length(a_s), length(b_s)
     if nb == 1
         inv_bs = inv(b_s[1])
@@ -202,8 +309,8 @@ function poly_divexact_in_tier(
         sizehint!(out_off, na + 1)
         @inbounds for i in 1:na
             loa, hia = Int(a.offsets[i]), Int(a.offsets[i + 1]) - 1
-            ok, qids, qexps = csr_divide_factors(a.var_ids, a.exps, loa, hia, b_ids, b.exps, lob, hib)
-            ok || return nothing
+            ok, qids, qexps = csr_divide_factors(a.var_ids, a.exps, loa, hia, b.var_ids, b.exps, lob, hib)
+            ok || return EMPTY_POLY
             push_csr_term!(
                 out_s, out_off, out_ids, out_exps, a_s[i] * inv_bs,
                 qids, qexps, 1, length(qids), ID_MAP,
@@ -213,19 +320,19 @@ function poly_divexact_in_tier(
     end
     lob_lt, hib_lt = Int(b.offsets[nb]), Int(b.offsets[nb + 1]) - 1
     deg_b = csr_term_degree(b.exps, lob_lt, hib_lt)
-    csr_term_degree(a.exps, Int(a.offsets[na]), Int(a.offsets[na + 1]) - 1) < deg_b && return nothing
+    csr_term_degree(a.exps, Int(a.offsets[na]), Int(a.offsets[na + 1]) - 1) < deg_b && return EMPTY_POLY
     inv_lt_b = inv(b_s[nb])
     r_s, r_off, r_ids, r_exps = a_s, a.offsets, a.var_ids, a.exps
     q_s, q_keys = E[], CsrMonomialKey[]
     steps = 0
     while !isempty(r_s)
         steps += 1
-        steps > MAX_DIVEXACT_STEPS && return nothing
+        steps > MAX_DIVEXACT_STEPS && return EMPTY_POLY
         nr = length(r_s)
         lor, hir = Int(@inbounds r_off[nr]), Int(@inbounds r_off[nr + 1]) - 1
-        csr_term_degree(r_exps, lor, hir) < deg_b && return nothing
-        ok, q_ids, q_exps = csr_divide_factors(r_ids, r_exps, lor, hir, b_ids, b.exps, lob_lt, hib_lt)
-        ok || return nothing
+        csr_term_degree(r_exps, lor, hir) < deg_b && return EMPTY_POLY
+        ok, q_ids, q_exps = csr_divide_factors(r_ids, r_exps, lor, hir, b.var_ids, b.exps, lob_lt, hib_lt)
+        ok || return EMPTY_POLY
         q_sc = (@inbounds r_s[nr]) * inv_lt_b
         push!(q_s, q_sc)
         push!(q_keys, isempty(q_ids) ? EMPTY_CSR_KEY : CsrMonomialKey(q_ids, q_exps))
@@ -234,14 +341,14 @@ function poly_divexact_in_tier(
         sub_s = Vector{E}(undef, nb)
         sub_off = Vector{Int32}(undef, nb + 1)
         sub_ids, sub_exps = UInt32[], Rational{Int}[]
-        sizehint!(sub_ids, length(b_ids) + nb * length(q_ids))
+        sizehint!(sub_ids, length(b.var_ids) + nb * length(q_ids))
         sizehint!(sub_exps, length(b.exps) + nb * length(q_exps))
         @inbounds for j in 1:nb
             sub_s[j] = neg_q_sc * b_s[j]
             sub_off[j] = Int32(length(sub_ids) + 1)
             csr_append_merged_factors!(
                 sub_ids, sub_exps, q_ids, q_exps, 1, length(q_ids), ID_MAP,
-                b_ids, b.exps, Int(b.offsets[j]), Int(b.offsets[j + 1]) - 1, ID_MAP,
+                b.var_ids, b.exps, Int(b.offsets[j]), Int(b.offsets[j + 1]) - 1, ID_MAP,
             )
         end
         @inbounds sub_off[nb + 1] = Int32(length(sub_ids) + 1)
@@ -254,13 +361,9 @@ function poly_divexact_in_tier(
     return downcast_poly(csr_pack_ordered_poly(a.vars, a.var_flags, q_keys, q_s, true))
 end
 
-function single_ufd_var(p::Poly)::Tuple{Bool, Union{Nothing, RawExpression}}
-    (csr_is_ufd_poly(p) && length(p.vars) <= 1) || return (false, nothing)
-    return (true, isempty(p.vars) ? nothing : p.vars[1])
-end
+is_univariate(p::Poly)::Bool = length(p.vars) == 1 && csr_is_ufd_poly(p)
 
-function poly_to_dense_uni(::Type{E}, p::Poly)::Vector{E} where {E <: ExactGaussian}
-    scalars = csr_scalars_in_tier(E, p.scalars)
+function poly_to_dense_uni(p::Poly, scalars::Vector{E})::Vector{E} where {E <: ExactGaussian}
     n = length(scalars)
     n == 0 && return E[]
     max_d = 0
@@ -349,9 +452,9 @@ function uni_gcd(
 end
 
 poly_gcd_univariate_in_tier(
-    ::Type{E}, a::Poly, b::Poly, var::RawExpression,
+    a::Poly, sa::Vector{E}, b::Poly, sb::Vector{E}, var::RawExpression,
 ) where {E <: ExactGaussian} =
-    dense_uni_to_poly(uni_gcd(poly_to_dense_uni(E, a), poly_to_dense_uni(E, b)), var)
+    dense_uni_to_poly(uni_gcd(poly_to_dense_uni(a, sa), poly_to_dense_uni(b, sb)), var)
 
 function poly_gcd_univariate(a::Poly, b::Poly, var::RawExpression)::Poly
     gp = poly_tiered(poly_gcd_univariate_in_tier, a, b, var)
